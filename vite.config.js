@@ -3,8 +3,8 @@ import { resolve } from 'path';
 
 export default defineConfig({
   base: './',
-  server: { port: 8090, host: true },
-  preview: { port: 8090, host: true },
+  server: { port: 5180, host: true },
+  preview: { port: 5180, host: true },
   build: {
     target: 'es2020',
     chunkSizeWarningLimit: 1500,

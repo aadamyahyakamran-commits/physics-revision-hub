@@ -1,6 +1,6 @@
 # PROGRESS
 
-Run it: `npm install` then `npm run dev` → http://localhost:8090
+Run it: `npm install` then `npm run dev` → http://localhost:5180
 
 ## Done
 - **Hub**: home page with all five games, player stats, coin wallet, account menu (Google sign-in button, local profiles, rename). Shared header on every game.

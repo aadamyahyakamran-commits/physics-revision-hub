@@ -3,9 +3,9 @@
 ## Run it
 ```
 npm install
-npm run dev        # http://localhost:8090
+npm run dev        # http://localhost:5180
 npm run build      # production build in dist/
-npm run preview    # serve the build on :8090
+npm run preview    # serve the build on :5180
 ```
 
 ## Switch on Google sign-in (about 5 minutes, free)
