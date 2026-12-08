@@ -27,7 +27,7 @@ let Q = getQuality();
 const renderer = new THREE.WebGLRenderer({ antialias: Q.antialias, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio * Q.pixelRatio, Q.maxPR));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.55;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.42;
 renderer.shadowMap.enabled = Q.shadows; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 stage.appendChild(renderer.domElement);
 const canvas = renderer.domElement;
@@ -207,14 +207,19 @@ function onRound(t) {
 }
 
 // ---------------------------------------------------------------- networking: one shared world
+const QS = new URLSearchParams(location.search);
+const WORLD_CODE = (QS.get('world') || 'WORLD').toUpperCase();   // ?world=XYZ only for testing; everyone else shares WORLD
+const NORENDER = QS.has('norender');
 async function connect() {
   const room = new Room('skyfront');
   const meta = { name: Account.user?.name || 'Pilot' };
   try {
-    await room.join('WORLD', meta);
+    await room.join(WORLD_CODE, meta);
     S.host = false; S.myId = room.myId;
+    // the host runs the bots now; drop the ones we started while connecting
+    for (const p of [...S.planes]) if (p.kind === 'bot') removePlane(p);
   } catch {
-    try { await room.host(MAX_PLANES, 'WORLD'); S.host = true; S.myId = room.id; }
+    try { await room.host(MAX_PLANES, WORLD_CODE); S.host = true; S.myId = room.id; }
     catch { S.online = false; S.host = true; ui.querySelector('#net') && (ui.querySelector('#net').textContent = 'Offline: just you and the bots'); return; }
   }
   S.room = room; S.online = true;
@@ -776,6 +781,7 @@ function frame(now) {
   drawHUD(dt);
   if (Math.floor(now / 100) !== Math.floor((now - dt * 1000) / 100)) updateDomHud();
   const cm = ui.querySelector('.clickme'); if (cm) cm.style.display = S.mode === 'fly' && document.pointerLockElement !== canvas ? 'block' : 'none';
+  if (NORENDER) return;
   if (composer) composer.render(); else renderer.render(scene, camera);
 }
 // everything except drawing: also used by the headless tests to fast-forward the war

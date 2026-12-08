@@ -72,7 +72,7 @@ export function buildWorld(scene, renderer, Q) {
   // ---------- sky + sun
   const sky = new Sky(); sky.scale.setScalar(450000);
   const su = sky.material.uniforms;
-  su.turbidity.value = 4.5; su.rayleigh.value = 1.4; su.mieCoefficient.value = 0.004; su.mieDirectionalG.value = 0.82;
+  su.turbidity.value = 2.2; su.rayleigh.value = 2.4; su.mieCoefficient.value = 0.0022; su.mieDirectionalG.value = 0.86;
   const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 32), THREE.MathUtils.degToRad(205));
   su.sunPosition.value.copy(sunDir);
   group.add(sky);
@@ -80,8 +80,8 @@ export function buildWorld(scene, renderer, Q) {
   const envScene = new THREE.Scene(); const sky2 = sky.clone(); envScene.add(sky2);
   const env = pm.fromScene(envScene, 0, 1, 500000).texture; pm.dispose();
   scene.environment = env; scene.environmentIntensity = 0.32;
-  const fogCol = new THREE.Color(0xa9c4dd);
-  scene.fog = new THREE.FogExp2(fogCol, 0.000038);
+  const fogCol = new THREE.Color(0x8fb2d6);
+  scene.fog = new THREE.FogExp2(fogCol, 0.00003);
 
   const sun = new THREE.DirectionalLight(0xfff1dc, 3.2);
   sun.position.copy(sunDir).multiplyScalar(1000);
