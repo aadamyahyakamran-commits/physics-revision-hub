@@ -1,0 +1,421 @@
+// Match simulation: actors, weapons, damage, abilities, scoring.
+import * as THREE from 'three';
+import { Mover } from './mover.js';
+import { WEAPONS, AGENTS, BOT_NAMES, skinById } from './data.js';
+import { makeCharacter, setRigGun, animateRig } from './models.js';
+import { BotBrain } from './bot.js';
+import { snd } from './fx.js';
+
+const rand = (a, b) => a + Math.random() * (b - a);
+
+export class Actor {
+  constructor(m, o) {
+    this.m = m;
+    Object.assign(this, { id: o.id, name: o.name, team: o.team, isBot: !!o.isBot, local: !!o.local, owner: o.owner });
+    this.agent = AGENTS.find(a => a.id === o.agent) || AGENTS[0];
+    this.primary = o.primary || 'rifle';
+    this.skins = o.skins || {};
+    this.mover = new Mover(m.world);
+    this.hp = 100; this.shield = 0; this.dead = false; this.respawnT = 0; this.protect = 0;
+    this.slot = 1; this.ammo = { [this.primary]: WEAPONS[this.primary].mag, pistol: WEAPONS.pistol.mag };
+    this.reloadT = 0; this.fireCd = 0; this.wantFire = false; this.firedHeld = false; this.shots = 0; this.recoil = 0;
+    this.cd = { q: 0, e: 0 }; this.healT = 0; this.grapple = null; this.revealUntil = 0;
+    this.kills = 0; this.deaths = 0; this.streak = 0; this.headshots = 0; this.damage = 0;
+    this.scoped = false;
+    this.rig = makeCharacter(this.agent, this.team, null);
+    m.scene.add(this.rig.root);
+    this.refreshGun();
+    this.net = null; // interpolation target for remote actors
+    if (this.isBot && m.isAuthority) this.brain = new BotBrain(this, m, m.diff);
+    this.stepT = 0;
+  }
+  weapon() { return WEAPONS[this.slot === 1 ? this.primary : 'pistol']; }
+  refreshGun() {
+    const w = this.weapon();
+    const sk = skinById(this.skins[w.id]);
+    setRigGun(this.rig, w.id, sk?.look);
+    this.rig.root.visible = !this.local || this.m.thirdPerson;
+  }
+  switchTo(slot) { if (this.slot === slot || this.dead) return; this.slot = slot; this.reloadT = 0; this.fireCd = 0.35; this.scoped = false; this.refreshGun(); this.m.onSwitch?.(this); }
+  startReload() {
+    const w = this.weapon();
+    if (this.reloadT > 0 || this.ammo[w.id] >= w.mag) return;
+    this.reloadT = w.reload; this.scoped = false;
+    if (this.local) snd.reload();
+  }
+  spawn(p, yaw) {
+    const mv = this.mover;
+    mv.p = [...p]; mv.v = [0, 0, 0]; mv.yaw = yaw; mv.pitch = 0; mv.wall = null; mv.slide = 0; mv.crouch = false;
+    this.hp = 100; this.shield = 0; this.dead = false; this.protect = 1.6;
+    this.ammo = { [this.primary]: WEAPONS[this.primary].mag, pistol: WEAPONS.pistol.mag };
+    this.reloadT = 0; this.healT = 0; this.grapple = null; this.cd.q = Math.min(this.cd.q, 2); this.cd.e = Math.min(this.cd.e, 2);
+    if (this.slot !== 1) { this.slot = 1; this.refreshGun(); }
+    this.rig.root.rotation.x = 0;
+  }
+  state() {
+    const mv = this.mover;
+    return { p: mv.p, yaw: mv.yaw, pitch: mv.pitch, speed: mv.hspeed(), crouch: mv.crouch, slide: mv.slide > 0, air: !mv.grounded && !mv.wall, wall: mv.wall ? 1 : 0, dead: this.dead };
+  }
+}
+
+export class Match {
+  constructor({ scene, world, fx, cfg, roster, myId, isAuthority, net }) {
+    Object.assign(this, { scene, world, fx, cfg, myId, isAuthority, net });
+    this.diff = cfg.diff;
+    this.actors = [];
+    this.time = 0; this.over = false; this.feed = []; this.score = { a: 0, b: 0 };
+    this.projectiles = []; this.zones = []; this.tempPads = [];
+    this.thirdPerson = false;
+    for (const r of roster) this.addActor(r);
+    this.me = this.actors.find(a => a.id === myId);
+    this.limit = cfg.mode === 'ffa' ? 20 : 40;
+    this.duration = cfg.duration || 480;
+    for (const a of this.actors) if (a.local || (a.isBot && isAuthority)) this.respawn(a, true);
+  }
+  addActor(r) {
+    const a = new Actor(this, { ...r, local: r.id === this.myId });
+    this.actors.push(a);
+    return a;
+  }
+  removeActor(id) {
+    const i = this.actors.findIndex(a => a.id === id);
+    if (i < 0) return;
+    this.scene.remove(this.actors[i].rig.root);
+    this.actors.splice(i, 1);
+  }
+  isEnemy(a, b) { return this.cfg.mode === 'ffa' ? a !== b : a.team !== b.team; }
+  spawnPoint(a) {
+    const sp = this.world.def.spawns;
+    let pool = this.cfg.mode === 'ffa' ? [...sp.a, ...sp.b, ...this.world.nodes.filter((_, i) => i % 37 === 0).map(n => n.p)] : sp[a.team];
+    // farthest from enemies
+    let best = pool[0], bd = -1;
+    for (const p of pool) {
+      let md = 1e9;
+      for (const e of this.actors) if (!e.dead && e !== a && this.isEnemy(a, e)) md = Math.min(md, Math.hypot(e.mover.p[0] - p[0], e.mover.p[2] - p[2]));
+      const sc = md + Math.random() * 6;
+      if (sc > bd) { bd = sc; best = p; }
+    }
+    return best;
+  }
+  respawn(a, first) {
+    const p = this.spawnPoint(a);
+    const yaw = Math.atan2(p[0], p[2]); // face map centre
+    a.spawn([p[0] + rand(-0.5, 0.5), p[1] + 0.05, p[2] + rand(-0.5, 0.5)], yaw);
+  }
+
+  // ---------- shooting
+  fire(a) {
+    const w = a.weapon();
+    if (a.reloadT > 0 || a.fireCd > 0 || a.dead) return false;
+    if (a.ammo[w.id] <= 0) { if (a.local) snd.empty(); a.startReload(); a.fireCd = 0.25; return false; }
+    if (!w.auto && a.firedHeld) return false;
+    a.firedHeld = true;
+    a.ammo[w.id]--; a.fireCd = 60 / w.rpm; a.shots++;
+    const mv = a.mover;
+    const moving = Math.min(1, mv.hspeed() / 7);
+    let spread = w.spread + moving * w.moveSpread + (!mv.grounded && !mv.wall ? w.airSpread : 0) + Math.min(a.shots, 10) * w.recoil * 0.25;
+    if (mv.crouch && mv.grounded) spread *= 0.7;
+    if (w.id === 'sniper') spread = a.scoped ? moving * 0.02 + (!mv.grounded ? 0.08 : 0) : 0.06 + moving * 0.05;
+    const eye = mv.eye();
+    const yaw = mv.yaw + (Math.random() - .5) * 2 * spread, pitch = mv.pitch + a.recoil + (Math.random() - .5) * 2 * spread;
+    const dir = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
+    const res = this.trace(a, eye, dir, w.range);
+    a.recoil += w.recoil * (0.6 + Math.random() * 0.5);
+    if (a.local) this.onLocalShot?.(w);
+    const end = res.point;
+    this.shotFx(a, end, res);
+    if (res.actor) this.applyHit(a, res.actor, w, res.head, res.dist);
+    this.net?.send({ t: 'shot', from: a.id, b: end.map(v => +v.toFixed(2)), w: w.id, n: res.n || null, hitActor: !!res.actor });
+    if (a.ammo[w.id] === 0) setTimeout(() => a.startReload(), 150);
+    return true;
+  }
+  shotFx(a, end, res) {
+    const muzzle = a.local && !this.thirdPerson ? this.vmMuzzle?.() : null;
+    const start = muzzle || (a.rig.gun ? a.rig.gun.userData.muzzle.getWorldPosition(new THREE.Vector3()).toArray() : a.mover.eye());
+    this.fx.tracer(start, end);
+    if (res.n) this.fx.impact(end, res.n);
+    else if (res.hitActor || res.actor) this.fx.blood(end);
+    if (!a.local) {
+      const me = this.me?.mover.p || [0, 0, 0];
+      const d = Math.hypot(me[0] - a.mover.p[0], me[2] - a.mover.p[2]);
+      snd.shot(a.weapon().id, Math.max(0.05, 1 - d / 70) * 0.8);
+      if (a.rig.gun) this.fx.flash(a.rig.gun.userData.muzzle);
+    }
+  }
+  trace(a, o, d, range) {
+    const wall = this.world.ray(o, d, range, true);
+    let maxT = wall ? wall.t : range, hitA = null, head = false;
+    for (const e of this.actors) {
+      if (e === a || e.dead || !this.isEnemy(a, e)) continue;
+      const mv = e.mover, crouch = mv.crouch || mv.slide > 0;
+      // head sphere
+      const hc = [mv.p[0], mv.p[1] + (crouch ? 0.98 : 1.66), mv.p[2]];
+      const th = raySphere(o, d, hc, 0.21);
+      if (th != null && th < maxT) { maxT = th; hitA = e; head = true; }
+      const tb = rayBox(o, d, [mv.p[0] - 0.36, mv.p[1], mv.p[2] - 0.36], [mv.p[0] + 0.36, mv.p[1] + (crouch ? 0.85 : 1.48), mv.p[2] + 0.36]);
+      if (tb != null && tb < maxT) { maxT = tb; hitA = e; head = false; }
+    }
+    const point = [o[0] + d[0] * maxT, o[1] + d[1] * maxT, o[2] + d[2] * maxT];
+    return { point, actor: hitA, head, dist: maxT, n: hitA ? null : wall?.n };
+  }
+  applyHit(from, to, w, head, dist) {
+    let dmg = w.dmg * (head ? w.head : 1);
+    if ((w.id === 'smg' || w.id === 'pistol') && dist > 30) dmg *= 0.8;
+    dmg = Math.round(dmg);
+    if (from.local) this.onLocalHit?.(to, dmg, head);
+    // authority over the victim: owner client (humans) or host (bots)
+    if (this.owns(to)) this.damage(to, dmg, from, head, w.id);
+    else this.net?.send({ t: 'hit', to: to.id, from: from.id, dmg, head, w: w.id });
+  }
+  owns(a) { return a.local || (a.isBot && this.isAuthority); }
+  damage(to, dmg, from, head, weapon) {
+    if (to.dead || to.protect > 0 || this.over) return;
+    if (to.shield > 0) { const s = Math.min(to.shield, dmg); to.shield -= s; dmg -= s; }
+    to.hp -= dmg;
+    if (from) { from.damage += dmg; to.lastHitBy = from.id; }
+    if (to.local) this.onLocalHurt?.(from, dmg);
+    if (to.isBot && to.brain && from && !to.brain.target && from !== to) { to.brain.lastSeen = [...from.mover.p]; to.brain.lastSeenT = this.time; }
+    if (to.hp <= 0) {
+      const killer = from || this.actors.find(x => x.id === to.lastHitBy);
+      this.kill(to.id, killer?.id || null, head, weapon);
+      this.net?.send({ t: 'kill', victim: to.id, killer: killer?.id || null, head, w: weapon });
+    }
+  }
+  kill(victimId, killerId, head, weapon) {
+    const v = this.actors.find(a => a.id === victimId);
+    if (!v || v.dead) return;
+    const k = this.actors.find(a => a.id === killerId);
+    v.dead = true; v.hp = 0; v.deaths++; v.streak = 0; v.respawnT = 3; v.reloadT = 0; v.grapple = null; v.mover.wall = null;
+    if (k && k !== v) {
+      k.kills++; k.streak++; if (head) k.headshots++;
+      if (this.cfg.mode === 'tdm') this.score[k.team]++;
+    } else if (this.cfg.mode === 'tdm') this.score[v.team === 'a' ? 'b' : 'a']++;
+    this.feed.unshift({ k: k?.name || '', kt: k?.team, v: v.name, vt: v.team, head, w: weapon, t: this.time, mine: k?.local || v.local });
+    this.feed = this.feed.slice(0, 6);
+    this.onKill?.(k, v, head);
+    if (this.isAuthority) this.checkEnd();
+  }
+  checkEnd() {
+    if (this.over) return;
+    const top = Math.max(...this.actors.map(a => a.kills));
+    const reached = this.cfg.mode === 'ffa' ? top >= this.limit : Math.max(this.score.a, this.score.b) >= this.limit;
+    if (reached || this.time >= this.duration) { this.end(); this.net?.send({ t: 'end', score: this.score }); }
+  }
+  end() { if (this.over) return; this.over = true; this.onEnd?.(); }
+
+  // ---------- abilities
+  useAbility(a, key) {
+    if (a.dead || a.cd[key] > 0 || this.over) return false;
+    const ab = a.agent[key];
+    a.cd[key] = ab.cd;
+    const mv = a.mover, eye = mv.eye();
+    const dir = [-Math.sin(mv.yaw) * Math.cos(mv.pitch), Math.sin(mv.pitch), -Math.cos(mv.yaw) * Math.cos(mv.pitch)];
+    const flat = [-Math.sin(mv.yaw), 0, -Math.cos(mv.yaw)];
+    if (a.local) snd.ability();
+    const send = (extra = {}) => this.net?.send({ t: 'abil', id: ab.id, from: a.id, ...extra });
+    switch (ab.id) {
+      case 'dash': mv.v[0] = flat[0] * 19; mv.v[2] = flat[2] * 19; mv.v[1] = Math.max(mv.v[1], 2.5); this.fx.ring(mv.p, 0xc6ff2e, 3); break;
+      case 'blink': {
+        const hit = this.world.ray(eye, dir, 9);
+        let t = hit ? hit.t - 0.7 : 9;
+        for (; t > 0; t -= 0.5) {
+          const p = [eye[0] + dir[0] * t, eye[1] + dir[1] * t - 1.6, eye[2] + dir[2] * t];
+          if (!mv.blocked(p, mv.height())) { this.fx.sphere(mv.eye(), 0.8, 0x9b7bff, 0.4); mv.p = p; mv.v[1] = Math.max(0, mv.v[1]); break; }
+        }
+        this.fx.sphere(mv.eye(), 0.8, 0x9b7bff, 0.4);
+        break;
+      }
+      case 'overshield': a.shield = Math.min(100, a.shield + 50); this.fx.sphere(mv.eye(), 1.2, 0x36dcff, 0.5, 0.4); break;
+      case 'heal': a.healT = 3; this.fx.sphere(mv.eye(), 1.2, 0x5dffb0, 0.6, 0.4); break;
+      case 'updraft': mv.v[1] = 16.5; mv.grounded = false; this.fx.ring(mv.p, 0xff4d5e, 3); break;
+      case 'recon': {
+        const until = this.time + 4;
+        for (const e of this.actors) if (this.isEnemy(a, e)) e.revealUntil = until;
+        this.fx.ring(mv.p, 0xffa531, 40);
+        send({ until: 4 });
+        return true;
+      }
+      case 'grapple': {
+        const hit = this.world.ray(eye, dir, 45);
+        if (hit) a.grapple = { p: [eye[0] + dir[0] * hit.t, eye[1] + dir[1] * hit.t, eye[2] + dir[2] * hit.t], t: 0 };
+        else a.cd[key] = 1;
+        break;
+      }
+      case 'wall': {
+        const hit = this.world.ray(eye, dir, 7);
+        const dist = hit ? Math.max(2, hit.t - 0.5) : 6;
+        const c = [eye[0] + flat[0] * dist, mv.p[1], eye[2] + flat[2] * dist];
+        const alongX = Math.abs(flat[2]) > Math.abs(flat[0]);
+        const bx = { min: [c[0] - (alongX ? 2.6 : 0.25), c[1], c[2] - (alongX ? 0.25 : 2.6)], max: [c[0] + (alongX ? 2.6 : 0.25), c[1] + 3, c[2] + (alongX ? 0.25 : 2.6)], mat: 'barrier' };
+        this.addBarrier(bx, 8);
+        send({ box: bx });
+        return true;
+      }
+      case 'pad': {
+        const p = [mv.p[0] + flat[0] * 1.6, mv.p[1], mv.p[2] + flat[2] * 1.6];
+        this.addPad(p, flat, 12);
+        send({ p, flat });
+        return true;
+      }
+      case 'shock': case 'smoke': case 'fire': {
+        const v = [dir[0] * 20, dir[1] * 20 + 4, dir[2] * 20];
+        this.throwProj(a, ab.id, eye, v);
+        send({ p: eye, v });
+        return true;
+      }
+    }
+    send();
+    return true;
+  }
+  addBarrier(bx, life) { bx.until = this.time + life; this.world.dynamic.push(bx); this.fx.wall(bx, life); }
+  addPad(p, flat, life) { const pad = { p, v: [flat[0] * 8, 17, flat[2] * 8], until: this.time + life }; this.world.def.pads.push(pad); this.tempPads.push(pad); this.fx.pad(p, life); }
+  throwProj(a, kind, p, v) {
+    const col = { shock: 0xc6ff2e, smoke: 0x9b7bff, fire: 0xff5a1f }[kind];
+    this.projectiles.push({ owner: a, kind, p: [...p], v: [...v], t: 0, mesh: this.fx.projectile(col) });
+  }
+  remoteAbility(m) {
+    const a = this.actors.find(x => x.id === m.from);
+    if (!a) return;
+    if (m.id === 'wall') this.addBarrier(m.box, 8);
+    else if (m.id === 'pad') this.addPad(m.p, m.flat, 12);
+    else if (m.id === 'recon') { for (const e of this.actors) if (this.isEnemy(a, e)) e.revealUntil = this.time + m.until; }
+    else if (m.p && m.v) this.throwProj(a, m.id, m.p, m.v);
+    else if (m.id === 'heal' || m.id === 'overshield') this.fx.sphere(a.mover.eye(), 1.2, m.id === 'heal' ? 0x5dffb0 : 0x36dcff, 0.5, 0.4);
+  }
+  explode(pr) {
+    const p = pr.p;
+    if (pr.kind === 'shock') {
+      this.fx.sphere(p, 5, 0xc6ff2e, 0.35, 0.5); this.fx.spark(p, 40, [0.8, 1, 0.3], 10); snd.boom();
+      for (const e of this.actors) {
+        if (e.dead || !this.isEnemy(pr.owner, e)) continue;
+        const c = [e.mover.p[0], e.mover.p[1] + 1, e.mover.p[2]];
+        const d = Math.hypot(c[0] - p[0], c[1] - p[1], c[2] - p[2]);
+        if (d < 5 && this.world.los(p, c) && pr.owner.local) this.applyHit(pr.owner, e, { id: 'shock', dmg: Math.round(70 * (1 - d / 10)), head: 1 }, false, 0);
+        else if (d < 5 && this.world.los(p, c) && pr.owner.isBot && this.isAuthority) this.applyHit(pr.owner, e, { id: 'shock', dmg: Math.round(70 * (1 - d / 10)), head: 1 }, false, 0);
+      }
+    } else if (pr.kind === 'smoke') {
+      const sp = [p[0], p[1] + 1.4, p[2]];
+      this.world.smokes.push({ p: sp, r: 4.6, until: performance.now() / 1000 + 9 });
+      this.fx.smoke(sp, 4.6, 9);
+    } else if (pr.kind === 'fire') {
+      this.zones.push({ p: [...p], r: 3.6, until: this.time + 5, owner: pr.owner });
+      this.fx.fire(p, 3.6, 5); snd.boom();
+    }
+  }
+
+  // ---------- per-step update (dt fixed)
+  step(dt, localInput) {
+    if (this.over) return;
+    this.time += dt;
+    this.pathBudget = 1;
+    for (const a of this.actors) {
+      a.fireCd -= dt; a.protect -= dt; a.cd.q = Math.max(0, a.cd.q - dt); a.cd.e = Math.max(0, a.cd.e - dt);
+      a.recoil *= Math.exp(-dt * 7);
+      if (!a.wantFire && !(a.local && localInput?.fire)) { a.firedHeld = false; a.shots = Math.max(0, a.shots - dt * 12); }
+      if (a.reloadT > 0) { a.reloadT -= dt; if (a.reloadT <= 0) { a.ammo[a.weapon().id] = a.weapon().mag; a.shots = 0; } }
+      if (a.healT > 0 && !a.dead) { a.healT -= dt; a.hp = Math.min(100, a.hp + 70 / 3 * dt); }
+      if (!this.owns(a)) continue;
+      if (a.dead) {
+        a.respawnT -= dt;
+        if (a.respawnT <= 0) this.respawn(a);
+        continue;
+      }
+      let inp;
+      if (a.local) inp = localInput;
+      else inp = a.brain.update(dt);
+      a.mover.speedMul = a.weapon().speedMul * (a.scoped ? 0.55 : 1);
+      // grapple pull
+      if (a.grapple) {
+        const g = a.grapple, mv = a.mover; g.t += dt;
+        const d = [g.p[0] - mv.p[0], g.p[1] - mv.p[1] - 1, g.p[2] - mv.p[2]], L = Math.hypot(...d);
+        if (L < 2 || g.t > 1.3) a.grapple = null;
+        else { for (let i = 0; i < 3; i++) mv.v[i] += d[i] / L * 70 * dt; mv.v[1] += 22 * dt * 0.8; const sp = Math.hypot(...mv.v); if (sp > 26) mv.v = mv.v.map(x => x * 26 / sp); mv.grounded = false; }
+      }
+      a.mover.step(dt, inp);
+      if (a.local && localInput.fire) a.wantFire = true; else if (a.local) a.wantFire = false;
+      if (a.wantFire) this.fire(a);
+      // fire zones
+      for (const z of this.zones) if (this.isEnemy(z.owner, a) && Math.hypot(a.mover.p[0] - z.p[0], a.mover.p[2] - z.p[2]) < z.r && Math.abs(a.mover.p[1] - z.p[1]) < 2) { a.burn = (a.burn || 0) + 30 * dt; if (a.burn >= 5) { this.damage(a, 5, z.owner, false, 'fire'); a.burn = 0; } }
+      // falling out of the map
+      if (a.mover.p[1] < this.world.def.killY) this.damage(a, 999, null, false, 'fall');
+    }
+    // projectiles
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const pr = this.projectiles[i];
+      pr.t += dt; pr.v[1] -= 18 * dt;
+      const np = [pr.p[0] + pr.v[0] * dt, pr.p[1] + pr.v[1] * dt, pr.p[2] + pr.v[2] * dt];
+      const d = [np[0] - pr.p[0], np[1] - pr.p[1], np[2] - pr.p[2]], L = Math.hypot(...d) || 1e-6;
+      const hit = this.world.ray(pr.p, d.map(x => x / L), L);
+      if (hit) {
+        pr.p = [pr.p[0] + d[0] / L * (hit.t - 0.05), pr.p[1] + d[1] / L * (hit.t - 0.05), pr.p[2] + d[2] / L * (hit.t - 0.05)];
+        if (hit.n[1] > 0.5 || pr.t > 1.4 || pr.kind === 'shock') { this.explode(pr); this.scene.remove(pr.mesh); this.projectiles.splice(i, 1); continue; }
+        pr.v[hit.n.findIndex(x => x !== 0)] *= -0.4;
+      } else pr.p = np;
+      pr.mesh.position.set(...pr.p);
+      if (pr.t > 2.2) { this.explode(pr); this.scene.remove(pr.mesh); this.projectiles.splice(i, 1); }
+    }
+    // expire temp stuff
+    this.zones = this.zones.filter(z => z.until > this.time);
+    this.world.dynamic = this.world.dynamic.filter(b => b.until > this.time);
+    if (this.tempPads.length) { const dead = this.tempPads.filter(p => p.until <= this.time); if (dead.length) { this.world.def.pads = this.world.def.pads.filter(p => !dead.includes(p)); this.tempPads = this.tempPads.filter(p => p.until > this.time); } }
+    if (this.isAuthority && Math.floor(this.time) !== Math.floor(this.time - dt)) this.checkEnd();
+  }
+  // visual update every frame
+  animate(dt) {
+    for (const a of this.actors) {
+      if (a.net && !this.owns(a)) {
+        const n = a.net, mv = a.mover;
+        const k = 1 - Math.exp(-dt * 14);
+        for (let i = 0; i < 3; i++) mv.p[i] += (n.p[i] - mv.p[i]) * k;
+        let dy = n.yaw - mv.yaw; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
+        mv.yaw += dy * k; mv.pitch += (n.pitch - mv.pitch) * k;
+        mv.crouch = n.crouch; mv.slide = n.slide ? 1 : 0; mv.grounded = !n.air;
+        mv.v = n.v || [0, 0, 0];
+      }
+      if (a.local && !this.thirdPerson) { a.rig.root.visible = false; continue; }
+      a.rig.root.visible = true;
+      animateRig(a.rig, a.state(), dt);
+      // footsteps for nearby enemies
+      if (!a.local && !a.dead && a.mover.grounded && a.mover.hspeed() > 5) {
+        a.stepT -= dt;
+        if (a.stepT <= 0) { a.stepT = 0.34; const me = this.me?.mover.p; if (me) { const d = Math.hypot(me[0] - a.mover.p[0], me[2] - a.mover.p[2]); if (d < 30) snd.step(0.12 * (1 - d / 30)); } }
+      }
+    }
+  }
+  dispose() {
+    for (const a of this.actors) this.scene.remove(a.rig.root);
+    for (const p of this.projectiles) this.scene.remove(p.mesh);
+  }
+}
+
+function raySphere(o, d, c, r) {
+  const oc = [o[0] - c[0], o[1] - c[1], o[2] - c[2]];
+  const b = oc[0] * d[0] + oc[1] * d[1] + oc[2] * d[2];
+  const cc = oc[0] ** 2 + oc[1] ** 2 + oc[2] ** 2 - r * r;
+  const disc = b * b - cc;
+  if (disc < 0) return null;
+  const t = -b - Math.sqrt(disc);
+  return t > 0 ? t : null;
+}
+function rayBox(o, d, mn, mx) {
+  let t0 = 0, t1 = 1e9;
+  for (let a = 0; a < 3; a++) {
+    if (Math.abs(d[a]) < 1e-9) { if (o[a] < mn[a] || o[a] > mx[a]) return null; continue; }
+    let x = (mn[a] - o[a]) / d[a], y = (mx[a] - o[a]) / d[a];
+    if (x > y) [x, y] = [y, x];
+    t0 = Math.max(t0, x); t1 = Math.min(t1, y);
+    if (t0 > t1) return null;
+  }
+  return t0 > 0 ? t0 : null;
+}
+
+export function makeBots(n, teamOf, used = new Set()) {
+  const out = [];
+  const names = BOT_NAMES.filter(x => !used.has(x));
+  for (let i = 0; i < n; i++) {
+    const agent = AGENTS[(Math.random() * AGENTS.length) | 0];
+    const r = Math.random();
+    out.push({ id: 'bot' + i + '_' + Math.random().toString(36).slice(2, 5), name: names[i % names.length], team: teamOf(i), isBot: true, agent: agent.id, primary: r < 0.65 ? 'rifle' : r < 0.88 ? 'smg' : 'sniper', skins: {} });
+  }
+  return out;
+}

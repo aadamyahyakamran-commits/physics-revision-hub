@@ -1,0 +1,139 @@
+// Bot brain: perception, aiming with human-like reaction and error, strafing,
+// path following over the nav graph and ability use.
+const TAU = Math.PI * 2;
+const wrap = a => { while (a > Math.PI) a -= TAU; while (a < -Math.PI) a += TAU; return a; };
+const rand = (a, b) => a + Math.random() * (b - a);
+
+export class BotBrain {
+  constructor(actor, match, diff) {
+    this.a = actor; this.m = match; this.d = diff;
+    this.target = null; this.reactT = 0; this.seenT = 0; this.lastSeen = null; this.lastSeenT = -99;
+    this.path = null; this.pi = 0; this.goal = null; this.stuckT = 0; this.lastPos = [0, 0, 0];
+    this.strafe = 1; this.strafeT = 0; this.burstT = 0; this.pauseT = 0; this.think = Math.random() * 0.1;
+    this.err = [0, 0]; this.jumpT = rand(1, 3); this.crouchT = 0; this.abilT = rand(3, 8);
+    this.aimHead = Math.random() < diff.burst * 0.6;
+    this.inp = { fwd: 0, right: 0, jump: false, crouch: false, yaw: actor.mover.yaw, pitch: 0 };
+  }
+  enemiesVisible() {
+    const a = this.a, eye = a.mover.eye(), out = [];
+    for (const e of this.m.actors) {
+      if (e === a || e.dead || !this.m.isEnemy(a, e) || e.protect > 0) continue;
+      const dx = e.mover.p[0] - eye[0], dz = e.mover.p[2] - eye[2], dist = Math.hypot(dx, dz);
+      if (dist > 75) continue;
+      const ang = Math.abs(wrap(Math.atan2(-dx, -dz) - a.mover.yaw));
+      if (ang > 1.25 && dist > 9 && !(this.target === e)) continue;
+      const tgt = [e.mover.p[0], e.mover.p[1] + 1.25, e.mover.p[2]];
+      if (!this.m.world.los(eye, tgt)) continue;
+      out.push({ e, dist });
+    }
+    out.sort((x, y) => x.dist - y.dist);
+    return out;
+  }
+  update(dt) {
+    const a = this.a, mv = a.mover, inp = this.inp, now = this.m.time;
+    if (a.dead) { inp.fwd = inp.right = 0; inp.jump = false; return inp; }
+    this.think -= dt;
+    if (this.think <= 0) {
+      this.think = 0.1;
+      const vis = this.enemiesVisible();
+      const best = vis[0]?.e || null;
+      if (best && best !== this.target) { this.target = best; this.reactT = this.d.react * rand(0.8, 1.35); this.seenT = 0; this.err = [rand(-1, 1) * 0.25, rand(-0.5, 0.5) * 0.15]; this.aimHead = Math.random() < this.d.burst * 0.55; }
+      if (!best && this.target) { this.lastSeen = [...this.target.mover.p]; this.lastSeenT = now; this.target = null; this.path = null; }
+      if (best) { this.lastSeen = [...best.mover.p]; this.lastSeenT = now; }
+      // stuck detection
+      const moved = Math.hypot(mv.p[0] - this.lastPos[0], mv.p[2] - this.lastPos[2]);
+      this.lastPos = [...mv.p];
+      if (!this.target && inp.fwd > 0 && moved < 0.05) this.stuckT += 0.1; else this.stuckT = 0;
+    }
+    const w = a.weapon();
+    if (this.target && !this.target.dead) {
+      const t = this.target;
+      this.seenT += dt; this.reactT -= dt;
+      const eye = mv.eye();
+      const tp = t.mover.p;
+      const aimY = tp[1] + (t.mover.crouch || t.mover.slide > 0 ? 0.6 : 1.1) + (this.aimHead ? (t.mover.crouch ? 0.32 : 0.52) : 0);
+      // lead a little
+      const lead = 0.04;
+      const dx = tp[0] + t.mover.v[0] * lead - eye[0], dy = aimY - eye[1], dz = tp[2] + t.mover.v[2] * lead - eye[2];
+      const hd = Math.hypot(dx, dz);
+      const errShrink = Math.max(0.12, 1 - this.seenT * 1.6);
+      const wantYaw = Math.atan2(-dx, -dz) + this.err[0] * this.d.err * 6 * errShrink;
+      const wantPitch = Math.atan2(dy, hd) + this.err[1] * this.d.err * 4 * errShrink;
+      const k = Math.min(1, this.d.aim * dt);
+      inp.yaw = mv.yaw + wrap(wantYaw - mv.yaw) * k;
+      inp.pitch = mv.pitch + (wantPitch - mv.pitch) * k;
+      const offYaw = Math.abs(wrap(wantYaw - inp.yaw)), offPitch = Math.abs(wantPitch - inp.pitch);
+      // combat movement
+      this.strafeT -= dt;
+      if (this.strafeT <= 0) { this.strafe = Math.random() < 0.5 ? -1 : 1; this.strafeT = rand(0.35, 1.2); }
+      // don't strafe off ledges
+      const sy = Math.sin(mv.yaw), cy = Math.cos(mv.yaw);
+      const probe = [mv.p[0] + cy * this.strafe * 1.4, mv.p[1] + 0.3, mv.p[2] - sy * this.strafe * 1.4];
+      if (!this.m.world.ray(probe, [0, -1, 0], 3.5)) { this.strafe = -this.strafe; this.strafeT = 0.6; }
+      inp.right = this.strafe;
+      inp.fwd = hd > 28 ? 1 : hd < 9 ? -0.6 : 0;
+      if (inp.fwd) { const f = inp.fwd > 0 ? 1 : -1; const pr = [mv.p[0] - sy * f * 1.4, mv.p[1] + 0.3, mv.p[2] - cy * f * 1.4]; if (!this.m.world.ray(pr, [0, -1, 0], 3.5)) inp.fwd = 0; }
+      if (w.id === 'sniper') inp.fwd = hd < 18 ? -1 : 0;
+      this.jumpT -= dt;
+      inp.jump = false;
+      if (this.jumpT <= 0) { inp.jump = this.d.burst > 0.5 && Math.random() < 0.5; this.jumpT = rand(1.2, 3.5); }
+      this.crouchT -= dt;
+      if (this.crouchT <= 0) { inp.crouch = Math.random() < 0.18 && hd > 10; this.crouchT = rand(0.6, 1.8); }
+      // fire control with bursts
+      let fire = false;
+      if (this.reactT <= 0 && offYaw < 0.06 + 0.5 / Math.max(4, hd) && offPitch < 0.08) {
+        if (this.pauseT > 0) this.pauseT -= dt;
+        else {
+          fire = true;
+          this.burstT += dt;
+          if (this.burstT > 0.25 + this.d.burst * 0.9) { this.burstT = 0; this.pauseT = rand(0.15, 0.5) * (1.2 - this.d.burst); }
+        }
+      }
+      a.wantFire = fire;
+      // abilities
+      this.abilT -= dt;
+      if (this.abilT <= 0) {
+        this.abilT = rand(4, 10);
+        const pick = Math.random() < 0.5 ? 'q' : 'e';
+        const id = a.agent[pick].id;
+        const useful = { heal: a.hp < 60, overshield: true, dash: hd < 25, blink: hd < 30, shock: hd < 25 && hd > 4, smoke: a.hp < 50, wall: a.hp < 70, recon: false, grapple: false, pad: false, fire: hd < 22 && hd > 4, updraft: Math.random() < 0.3 }[id];
+        if (useful) this.m.useAbility(a, pick);
+      }
+      if (a.ammo[w.id] === 0) a.startReload();
+    } else {
+      a.wantFire = false;
+      this.target = null;
+      // navigate
+      const dest = (this.lastSeen && now - this.lastSeenT < 6) ? this.lastSeen : null;
+      this.pathCd = (this.pathCd || 0) - dt;
+      if ((!this.path || this.pi >= this.path.length || this.stuckT > 1.2) && this.pathCd <= 0 && this.m.pathBudget > 0) {
+        this.pathCd = 0.6; this.m.pathBudget--;
+        if (this.stuckT > 1.2) { inp.jump = true; this.stuckT = 0; }
+        let goalP = dest;
+        if (!goalP) {
+          // drift towards likely enemy areas
+          const enemies = this.m.actors.filter(e => !e.dead && this.m.isEnemy(a, e));
+          const pickE = enemies.length && Math.random() < 0.55 ? enemies[(Math.random() * enemies.length) | 0] : null;
+          goalP = pickE ? pickE.mover.p : this.m.world.randomNode().p;
+        }
+        this.path = this.m.world.path(mv.p, goalP) || null;
+        this.pi = 1;
+        if (!this.path) { const r = this.m.world.randomNode(); this.path = this.m.world.path(mv.p, r.p); this.pi = 1; }
+      }
+      if (this.path && this.pi < this.path.length) {
+        const node = this.path[this.pi];
+        const dx = node.p[0] - mv.p[0], dz = node.p[2] - mv.p[2], d = Math.hypot(dx, dz);
+        const want = Math.atan2(-dx, -dz);
+        inp.yaw = mv.yaw + wrap(want - mv.yaw) * Math.min(1, 8 * dt);
+        inp.pitch *= 0.9;
+        inp.fwd = Math.abs(wrap(want - mv.yaw)) < 1.2 ? 1 : 0.2;
+        inp.right = 0;
+        inp.crouch = false;
+        inp.jump = (node.p[1] - mv.p[1] > 0.65 && d < 2.6) || (this.d.burst > 0.7 && d > 6 && mv.grounded && Math.random() < 0.01);
+        if (d < 1.1 || (Math.abs(node.p[1] - mv.p[1]) > 2.5 && d < 1.8)) this.pi++;
+      } else { inp.fwd = 0; inp.jump = false; }
+      if (a.ammo[w.id] < w.mag * 0.4) a.startReload();
+    }
+    return inp;
+  }
+}
