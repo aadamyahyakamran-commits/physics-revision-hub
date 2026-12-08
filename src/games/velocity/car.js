@@ -1,4 +1,39 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+
+let carGLTF = null;
+export async function loadCar() {
+  if (carGLTF) return true;
+  try { carGLTF = await new GLTFLoader().loadAsync(new URL('../models/car.glb', location.href).href); return true; }
+  catch (e) { console.warn('car model failed, using fallback', e); return false; }
+}
+function makeGLBCar(color, ghost) {
+  const root = carGLTF.scene.clone(true);
+  const car = new THREE.Group();
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    const mats = (Array.isArray(o.material) ? o.material : [o.material]).map(m => {
+      const c = m.clone();
+      if (m.name === 'CarPaint') { c.color.set(color); c.metalness = 0.55; c.roughness = 0.28; c.envMapIntensity = 1.4; }
+      if (m.name === 'CarHead' || m.name === 'CarTail') { c.toneMapped = false; c.emissiveIntensity = 3; }
+      if (ghost) { c.transparent = true; c.opacity = 0.4; c.depthWrite = false; }
+      return c;
+    });
+    o.material = Array.isArray(o.material) ? mats : mats[0];
+    o.castShadow = !ghost;
+  });
+  car.add(root);
+  const wheels = [];
+  for (const n of ['FL', 'FR', 'RL', 'RR']) {
+    const w = root.getObjectByName('CAR_wheel' + n);
+    if (!w) continue;
+    const pivot = new THREE.Group(); pivot.position.copy(w.position);
+    root.add(pivot); w.position.set(0, 0, 0); pivot.add(w);
+    wheels.push({ pivot, spin: w, front: n[0] === 'F' });
+  }
+  car.userData.wheels = wheels;
+  return car;
+}
 
 export const CAR_COLORS = [
   { id: 'lime', hex: 0xc6ff2e, name: 'Volt' },
@@ -11,6 +46,7 @@ export const CAR_COLORS = [
 
 // Stylised low-poly racer built from extruded profiles.
 export function makeCarModel(color = 0xc6ff2e, { ghost = false } = {}) {
+  if (carGLTF) return makeGLBCar(color, ghost);
   const car = new THREE.Group();
   const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.35, transparent: ghost, opacity: ghost ? 0.45 : 1 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x15171d, roughness: 0.6, transparent: ghost, opacity: ghost ? 0.4 : 1 });

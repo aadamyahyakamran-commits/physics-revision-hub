@@ -2,11 +2,11 @@ import { mountHeader, esc, fmt } from './core/ui.js';
 import { Account } from './core/account.js';
 
 const GAMES = [
-  { id: 'rift', name: 'RIFT PROTOCOL', tag: 'Tactical arena shooter', blurb: 'Slide, wall-run, bunny-hop and blink across neon arenas. Six agents, real abilities, smart bots, crates full of skins.', chips: ['3D', 'Bots', 'Friends', 'Crates'], color: '#ff3d7f', stat: d => `${fmt(d.shooter.kills)} kills · ${d.shooter.inventory.length} skins` },
+  { id: 'rift', name: 'RIFT PROTOCOL', tag: 'Tactical arena shooter', blurb: 'Slide, wall-run, bunny-hop and blink across two arenas. Six armoured agents, real abilities, smart bots, crates full of skins.', chips: ['3D', 'Bots', 'Friends', 'Crates'], color: '#ff3d7f', stat: d => `${fmt(d.shooter.kills)} kills · ${d.shooter.inventory.length} skins` },
   { id: 'gambit', name: 'GAMBIT', tag: 'Chess with move ratings', blurb: 'Climb a ladder of ten bots, get every move rated live, and earn the Brilliant.', chips: ['Bots', 'Friends', 'Analysis'], color: '#81b64c', stat: d => `Rating ${d.chess.rating} · ${d.chess.wins} wins` },
-  { id: 'velocity', name: 'VELOCITY LINE', tag: '3D time-trial racer', blurb: 'Loops, jumps and banked turns. Chase your PB, the world record, or your friends.', chips: ['3D', 'Records', 'Friends'], color: '#36dcff', stat: d => `${Object.keys(d.racer.pbs).length} tracks with a PB` },
-  { id: 'starforge', name: 'STARFORGE', tag: 'Idle clicker', blurb: 'Click a dying star back to life, build a stellar empire, then go supernova for more.', chips: ['Idle', 'Prestige'], color: '#ffc531', stat: d => d.clicker ? `${fmt(d.clicker.supernovas || 0)} supernovas` : 'Not started' },
-  { id: 'orbit', name: 'ORBIT GOLF', tag: 'Gravity mini-golf', blurb: 'Slingshot a ball around planets and black holes into the cup. 15 holes, 3 stars each.', chips: ['Puzzle', 'Arcade'], color: '#b18cff', stat: d => `${Object.values(d.golf.stars).reduce((a, b) => a + b, 0)} / 45 stars` },
+  { id: 'velocity', name: 'VELOCITY LINE', tag: '3D time-trial racer', blurb: 'Loops, jumps and banked turns at 300 km/h. Chase your PB, the world record, or your friends.', chips: ['3D', 'Records', 'Friends'], color: '#36dcff', stat: d => `${Object.keys(d.racer.pbs).length} tracks with a PB` },
+  { id: 'starforge', name: 'STARFORGE', tag: 'Idle clicker', blurb: 'Click a dying star back to life, build an empire around it, then blow it up for more.', chips: ['Idle', 'Prestige'], color: '#ffc531', stat: d => d.clicker ? `${fmt(d.clicker.supernovas || 0)} supernovas` : 'Not started' },
+  { id: 'horde', name: 'HORDEBREAKER', tag: 'Neon horde survival', blurb: 'Survive ten minutes against an endless neon swarm. Stack weapons, break the boss, go again.', chips: ['Roguelite', 'Arcade'], color: '#ff7a3d', stat: d => d.horde.runs ? `Best ${Math.floor(d.horde.bestTime / 60)}:${String(d.horde.bestTime % 60).padStart(2, '0')} · ${d.horde.wins} wins` : 'Not played yet' },
 ];
 
 const css = `

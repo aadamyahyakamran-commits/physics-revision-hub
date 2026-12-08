@@ -5,7 +5,11 @@ import { Room } from '../../core/net.js';
 import { getQuality, getQualityName, setQuality, fpsWatch } from '../../core/quality.js';
 import { TRACKS, buildTrack } from './tracks.js';
 import { buildWorld } from './world.js';
-import { makeCarModel, CarPhysics, CAR_COLORS } from './car.js';
+import { makeCarModel, CarPhysics, CAR_COLORS, loadCar } from './car.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import './style.css';
 
 mountHeader({ crumb: 'Velocity Line', home: '../index.html' });
@@ -25,7 +29,9 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 stage.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(72, 1, 0.3, 3500);
-function resize() { const w = stage.clientWidth, h = stage.clientHeight; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+let composer = null;
+if (Q.level !== 'low') { composer = new EffectComposer(renderer); composer.addPass(new RenderPass(scene, camera)); composer.addPass(new UnrealBloomPass(new THREE.Vector2(512, 512), 0.45, 0.45, 0.85)); composer.addPass(new OutputPass()); }
+function resize() { const w = stage.clientWidth, h = stage.clientHeight; renderer.setSize(w, h); composer?.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize); resize();
 
 const hud = document.createElement('div'); hud.className = 'hud'; stage.appendChild(hud);
@@ -149,7 +155,7 @@ function loadTrack() {
   if (st.carModel) scene.remove(st.carModel);
   if (st.ghostModel) scene.remove(st.ghostModel);
   st.track = buildTrackCached(def);
-  st.world = buildWorld(st.track, scene, Q);
+  st.world = buildWorld(st.track, scene, Q, renderer);
   st.carColor = st.color;
   st.carModel = makeCarModel(CAR_COLORS.find(c => c.id === st.color).hex);
   scene.add(st.carModel);
@@ -182,7 +188,7 @@ function startRace() {
   loadGhost();
   st.ghostModel.visible = !!st.ghost && !st.multi;
   const touchUI = ('ontouchstart' in window) ? `<div class="touch" style="left:18px"><button data-t="l">◀</button><button data-t="r">▶</button></div><div class="touch" style="right:18px;bottom:110px"><button data-t="b">▼</button><button data-t="g">▲</button></div>` : '';
-  hud.innerHTML = `<div class="boostflash"></div><div class="timer" id="tm">0:00.000</div><div class="cpinfo" id="cp"></div><div class="split" id="split"></div>
+  hud.innerHTML = `<div class="speedlines"></div><div class="boostflash"></div><div class="timer" id="tm">0:00.000</div><div class="cpinfo" id="cp"></div><div class="split" id="split"></div>
     <div class="speedo"><b id="spd">0</b><span>km/h</span></div><div class="count" id="cd"></div>
     <div class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> drive · <kbd>Space</kbd> drift · <kbd>R</kbd> checkpoint${st.multi ? '' : ' · <kbd>Enter</kbd> restart · <kbd>Esc</kbd> menu'}</div>
     ${st.multi ? '<div class="standings" id="stnd"></div>' : ''}${touchUI}`;
@@ -356,7 +362,7 @@ function syncCarModel(dt) {
 function placeCamera(snap, dt = 0.016) {
   const ph = st.phys;
   const sp = ph.speed();
-  const back = 8.5 + sp * 0.03, upOff = 3.2 + sp * 0.012;
+  const back = 6.6 + sp * 0.028, upOff = 2.3 + sp * 0.01;
   const dir = ph.grounded ? ph.f : tmpV.copy(ph.v).setLength(1).lerp(ph.f, 0.5).normalize();
   const want = ph.p.clone().addScaledVector(dir, -back).addScaledVector(ph.n, upOff);
   const look = ph.p.clone().addScaledVector(dir, 6).addScaledVector(ph.n, 1.4);
@@ -451,11 +457,10 @@ function frame(now) {
     if (sd) sd.innerHTML = `<b>Racers</b>${[{ name: 'You', fin: st.finishers.find(f => f.me) }, ...[...st.players.values()].map(p => ({ name: p.name, fin: st.finishers.find(f => f.name === p.name) }))].map(r => `<div><span>${esc(r.name)}</span><span>${r.fin ? fmtT(r.fin.ms) : '…'}</span></div>`).join('')}`;
   }
   updateRemoteCars();
-  renderer.render(scene, camera);
+  if (composer) composer.render(); else renderer.render(scene, camera);
+  const sl = hud.querySelector('.speedlines'); if (sl) sl.style.opacity = st.mode === 'race' ? Math.max(0, Math.min(0.7, (st.phys.speed() - 45) / 40)) : 0;
 }
 
 // ---------------- boot
-loadTrack();
-showMenu();
-requestAnimationFrame(frame);
+loadCar().then(() => { loadTrack(); showMenu(); requestAnimationFrame(frame); });
 window.__vel = { st, startRace, keys, TRACKS };

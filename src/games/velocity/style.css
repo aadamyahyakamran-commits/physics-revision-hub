@@ -50,3 +50,6 @@ body { overflow: hidden; background: #000; }
 .boostflash { position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 160px 40px #ff9a00aa; opacity: 0; transition: opacity .5s; }
 .boostflash.on { opacity: 1; transition: none; }
 @media (max-width: 800px) { .tracks { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.speedlines { position: absolute; inset: -20%; opacity: 0; pointer-events: none; background: repeating-conic-gradient(from 0deg at 50% 55%, transparent 0deg 3deg, rgba(255,255,255,.55) 3.2deg 3.5deg, transparent 3.7deg 9deg); -webkit-mask-image: radial-gradient(circle at 50% 55%, transparent 28%, #000 70%); mask-image: radial-gradient(circle at 50% 55%, transparent 28%, #000 70%); animation: slspin 0.35s linear infinite; transition: opacity .2s; }
+@keyframes slspin { to { transform: rotate(6deg); } }

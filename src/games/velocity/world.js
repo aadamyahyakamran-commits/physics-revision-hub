@@ -1,4 +1,31 @@
 import * as THREE from 'three';
+import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
+import { mergeGeometries as mergeGeo } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+const TEX = new URL('../tex/', location.href).href;
+const tl = new THREE.TextureLoader();
+const hdrCache = {};
+function envFor(file, renderer, scene, intensity) {
+  const apply = t => { if (!t.userData.pm) { const pm = new THREE.PMREMGenerator(renderer); t.userData.pm = pm.fromEquirectangular(t).texture; pm.dispose(); } scene.environment = t.userData.pm; scene.environmentIntensity = intensity; };
+  if (hdrCache[file]) return apply(hdrCache[file]);
+  new HDRLoader().load(TEX + file, t => { t.mapping = THREE.EquirectangularReflectionMapping; hdrCache[file] = t; apply(t); });
+}
+function asphaltRoad(night, mat) {
+  // tile the Poly Haven asphalt into a canvas, then paint the lane markings over it
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas'); c.width = 1024; c.height = 640; const g = c.getContext('2d');
+    for (let x = 0; x < 8; x++) for (let y = 0; y < 5; y++) g.drawImage(img, x * 128, y * 128, 128, 128);
+    if (night) { g.fillStyle = 'rgba(20,10,60,0.55)'; g.fillRect(0, 0, 1024, 640); }
+    g.fillStyle = night ? '#ff3df2' : '#f2f2f2'; g.fillRect(30, 0, 14, 640); g.fillRect(1024 - 44, 0, 14, 640);
+    g.fillStyle = night ? '#47e6ff' : '#f4d03f'; g.fillRect(505, 0, 14, 280);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
+    mat.map = t; mat.needsUpdate = true;
+  };
+  img.src = TEX + 'asphalt_01_diff.jpg';
+  const n = tl.load(TEX + 'asphalt_01_nor.jpg'); n.wrapS = n.wrapT = THREE.RepeatWrapping; n.repeat.set(8, 5);
+  const r = tl.load(TEX + 'asphalt_01_rough.jpg'); r.wrapS = r.wrapT = THREE.RepeatWrapping; r.repeat.set(8, 5);
+  mat.normalMap = n; mat.roughnessMap = r; mat.normalScale = new THREE.Vector2(0.8, 0.8);
+}
 
 function canvasTex(w, h, draw, repeat = true) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -48,7 +75,7 @@ function groundTexture(color, night) {
   });
 }
 
-export function buildWorld(track, scene, quality) {
+export function buildWorld(track, scene, quality, renderer) {
   const def = track.def;
   const night = !!def.night;
   const group = new THREE.Group();
@@ -68,6 +95,7 @@ export function buildWorld(track, scene, quality) {
   scene.background = new THREE.Color(def.sky[1]);
 
   // ---------- lights
+  if (renderer) envFor(night ? 'sky_night.hdr' : 'sky_day.hdr', renderer, scene, night ? 0.8 : 0.7);
   const hemi = new THREE.HemisphereLight(night ? 0x8a7dff : 0xdcefff, night ? 0x221133 : 0x6b8a4a, night ? 1.1 : 1.6);
   group.add(hemi);
   const sun = new THREE.DirectionalLight(night ? 0xb9a8ff : 0xfff1dd, night ? 1.2 : 2.6);
@@ -82,9 +110,14 @@ export function buildWorld(track, scene, quality) {
 
   // ---------- ground
   const groundY = track.minY - 8;
-  const gtex = groundTexture(def.ground, night);
-  gtex.repeat.set(60, 60);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.MeshLambertMaterial({ map: gtex }));
+  let groundMat;
+  if (night) { const gtex = groundTexture(def.ground, night); gtex.repeat.set(60, 60); groundMat = new THREE.MeshLambertMaterial({ map: gtex }); }
+  else {
+    const lt = (f, srgb) => { const t = tl.load(TEX + f); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1400, 1400); t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
+    groundMat = new THREE.MeshStandardMaterial({ map: lt('leafy_grass_diff.jpg', true), roughness: 1, color: new THREE.Color(def.ground).lerp(new THREE.Color(0xffffff), 0.35) });
+    if (quality.level !== 'low') groundMat.normalMap = lt('leafy_grass_nor.jpg');
+  }
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), groundMat);
   ground.rotation.x = -Math.PI / 2; ground.position.y = groundY; ground.receiveShadow = quality.shadows;
   group.add(ground);
 
@@ -137,7 +170,9 @@ export function buildWorld(track, scene, quality) {
     g.setIndex(idx); g.computeVertexNormals(); return g;
   };
   const roadTex = roadTexture(night);
-  const roadMesh = new THREE.Mesh(mk(road, roadIdx, { uv: [roadUV, 2] }), new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.82, metalness: 0.05, side: THREE.DoubleSide }));
+  const roadMat = new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.9, metalness: 0.05, side: THREE.DoubleSide });
+  asphaltRoad(night, roadMat);
+  const roadMesh = new THREE.Mesh(mk(road, roadIdx, { uv: [roadUV, 2] }), roadMat);
   roadMesh.receiveShadow = quality.shadows;
   const sideMesh = new THREE.Mesh(mk(side, sideIdx), new THREE.MeshStandardMaterial({ color: night ? 0x2b1d55 : 0xdfe6ee, roughness: 0.7, side: THREE.DoubleSide }));
   const curbMesh = new THREE.Mesh(mk(curb, curbIdx, { color: [curbCol, 3] }), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, side: THREE.DoubleSide }));
@@ -206,8 +241,13 @@ export function buildWorld(track, scene, quality) {
   const farEnough = (x, z, d) => coarse.every(p => (p.x - x) ** 2 + (p.z - z) ** 2 > d * d);
   const nTrees = quality.level === 'low' ? 140 : 380;
   const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.4, 0.6, 3, 6), new THREE.MeshLambertMaterial({ color: night ? 0x2a1d4a : 0x7a5235 }), nTrees);
-  const crownGeo = night ? new THREE.OctahedronGeometry(2.4, 0) : new THREE.ConeGeometry(3, 7, 7);
-  const crown = new THREE.InstancedMesh(crownGeo, new THREE.MeshLambertMaterial({ color: night ? 0x47e6ff : 0x3f8f4a, emissive: night ? 0x1b5a7a : 0x000000 }), nTrees);
+  let crownGeo;
+  if (night) crownGeo = new THREE.OctahedronGeometry(2.4, 0);
+  else {
+    const tiers = [new THREE.ConeGeometry(3.2, 4.2, 9).translate(0, -1.6, 0), new THREE.ConeGeometry(2.5, 3.6, 9).translate(0, 0.4, 0), new THREE.ConeGeometry(1.6, 3, 9).translate(0, 2.3, 0)];
+    crownGeo = mergeGeo(tiers);
+  }
+  const crown = new THREE.InstancedMesh(crownGeo, new THREE.MeshStandardMaterial({ color: night ? 0x47e6ff : 0x2f6e3a, emissive: night ? 0x1b5a7a : 0x000000, roughness: 0.9, flatShading: true }), nTrees);
   const rock = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(2.2, 0), new THREE.MeshLambertMaterial({ color: night ? 0x50407a : 0xb7a48a }), 80);
   let ti = 0, ri = 0, guard = 0;
   const q = new THREE.Quaternion();
@@ -227,8 +267,19 @@ export function buildWorld(track, scene, quality) {
   group.add(trunk, crown, rock);
 
   // distant mountains
-  const mtnGeo = new THREE.ConeGeometry(1, 1, 6);
-  const mtn = new THREE.InstancedMesh(mtnGeo, new THREE.MeshLambertMaterial({ color: night ? 0x2c1f63 : new THREE.Color(def.sky[0]).lerp(new THREE.Color(def.ground), 0.5) }), 40);
+  const mtnGeo = new THREE.ConeGeometry(1, 1, 14, 6);
+  { const pos = mtnGeo.attributes.position, col = [];
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      const k = 0.5 - y; // 0 at top .. 1 at base
+      const n = Math.sin(x * 9.1 + z * 4.3) * 0.08 + Math.sin(z * 13.7 - x * 6.1) * 0.06;
+      if (y < 0.49) { pos.setX(i, x * (1 + n * 2)); pos.setZ(i, z * (1 + n * 2)); pos.setY(i, y + n * 0.25 * (1 - k)); }
+      const snow = !night && y > 0.18 + n;
+      const c = snow ? [0.95, 0.96, 1] : night ? [0.2, 0.14, 0.42] : [0.42 + n, 0.47 + n, 0.55 + n];
+      col.push(...c);
+    }
+    mtnGeo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); mtnGeo.computeVertexNormals(); }
+  const mtn = new THREE.InstancedMesh(mtnGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true, color: night ? 0xffffff : new THREE.Color(0xffffff).lerp(new THREE.Color(def.sky[1]), 0.25) }), 40);
   const cx = (minX + maxX) / 2, cz = (minZ + maxZ) / 2;
   for (let i = 0; i < 40; i++) {
     const a = i / 40 * Math.PI * 2 + Math.random() * 0.1, r = 1300 + Math.random() * 300;

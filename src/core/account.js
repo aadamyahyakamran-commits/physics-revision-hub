@@ -16,6 +16,7 @@ export function defaultData() {
     racer: { pbs: {}, races: 0 },
     clicker: null,
     golf: { stars: {}, best: {} },
+    horde: { bestTime: 0, bestKills: 0, wins: 0, runs: 0 },
     createdAt: Date.now(),
   };
 }

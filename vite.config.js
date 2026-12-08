@@ -15,7 +15,7 @@ export default defineConfig({
         gambit: resolve(__dirname, 'games/gambit.html'),
         velocity: resolve(__dirname, 'games/velocity.html'),
         starforge: resolve(__dirname, 'games/starforge.html'),
-        orbit: resolve(__dirname, 'games/orbit.html'),
+        horde: resolve(__dirname, 'games/horde.html'),
       },
     },
   },
