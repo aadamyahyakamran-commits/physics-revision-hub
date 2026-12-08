@@ -15,6 +15,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { createChat } from './chat.js';
 import './style.css';
 
 const header = mountHeader({ crumb: 'Rift Protocol', home: '../index.html' });
@@ -96,6 +97,9 @@ addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
   keys[e.code] = true;
   if (!G.match && e.code === 'Enter') { const go = ui.querySelector('#go'); if (go) { e.preventDefault(); go.click(); return; } }
+  if (G.match && !G.match.over && (e.code === 'Enter' || e.code === 'NumpadEnter' || (e.code === 'KeyY' && G.match.cfg.mode === 'tdm'))) {
+    e.preventDefault(); keys[e.code] = false; chat.open(e.code === 'KeyY' ? 'team' : 'all'); return;
+  }
   if (G.match && locked) {
     if (['Space', 'Tab', 'ControlLeft', 'KeyQ', 'KeyE'].includes(e.code)) e.preventDefault();
     const me = G.match.me;
@@ -127,11 +131,19 @@ function lockPointer() {
 }
 document.addEventListener('pointerlockchange', () => {
   locked = document.pointerLockElement === canvas;
-  if (G.match && !G.match.over) { if (!locked) showPause(); else hidePause(); }
+  if (G.match && !G.match.over) { if (!locked) { if (!chat.isOpen) showPause(); } else hidePause(); }
 });
 
 // ---------------- game state
 const G = { match: null, world: null, map: null, fx: null, room: null, look: { yaw: 0, pitch: 0 }, vm: null, vmGun: null, bob: 0, dip: 0, roll: 0, kick: 0, hud: null, earned: 0, lobby: null };
+
+const chat = createChat({
+  ui, getRoom: () => G.room,
+  me: () => G.match ? { name: G.match.me.name, team: G.match.cfg.mode === 'tdm' ? G.match.me.team : null } : { name: Account.user?.name || 'Guest', team: null },
+  teamOf: a => a.team,
+  onOpenChange: open => { if (open) { for (const k in keys) keys[k] = false; mouse.l = mouse.r = false; } },
+});
+G.chat = chat;
 
 function startMatch(cfg, roster, myId, isAuthority) {
   endMatchCleanup();
@@ -168,8 +180,13 @@ function startMatch(cfg, roster, myId, isAuthority) {
       killBanner(`ELIMINATED ${v.name}`, `${head ? 'Headshot · ' : ''}${streakTxt || `+${c} coins`}`);
     }
     if (v.local) { Account.update(d => { d.shooter.deaths++; }); }
+    if (m.isAuthority && k && k !== v) {
+      if (k.isBot) chat.botSay(k, head ? 'head' : 'kill', 0.18);
+      else if (v.isBot) chat.botSay(v, 'died', 0.22);
+    }
   };
-  m.onEnd = () => showEnd();
+  m.onEnd = () => { if (m.isAuthority) { const bots = m.actors.filter(a => a.isBot); for (const b of bots.slice(0, 2)) chat.botSay(b, 'end', 0.7); } showEnd(); };
+  if (isAuthority) setTimeout(() => { const b = m.actors.filter(a => a.isBot); if (b.length) chat.botSay(b[(Math.random() * b.length) | 0], 'start', 0.8); }, 1500);
   buildHUD();
   ui.querySelector('.screen')?.remove(); ui.querySelector('.lobby')?.remove();
   stage.classList.add('full'); header.style.display = 'none'; resize();
@@ -178,6 +195,7 @@ function startMatch(cfg, roster, myId, isAuthority) {
 function endMatchCleanup() {
   if (G.match) { G.match.dispose(); G.match = null; }
   if (G.map) { G.map.dispose(); G.map = null; }
+  chat.detach();
   G.hud?.remove(); G.hud = null;
   ui.querySelectorAll('.pause,.endscr').forEach(x => x.remove());
 }
@@ -230,6 +248,7 @@ function buildHUD() {
     <div class="deadwrap"></div>
     <div class="sbwrap"></div>`;
   ui.appendChild(h);
+  chat.attach(h);
 }
 function flashHit(head) { const hm = G.hud?.querySelector('.hm'); if (!hm) return; hm.classList.toggle('head', head); hm.classList.add('on'); clearTimeout(flashHit.t); flashHit.t = setTimeout(() => hm.classList.remove('on'), 90); }
 function killBanner(a, b) { const k = G.hud?.querySelector('.killban'); if (!k) return; k.querySelector('b').textContent = a; k.querySelector('span').textContent = b; k.classList.remove('on'); void k.offsetWidth; k.classList.add('on'); }
@@ -452,6 +471,7 @@ function frame(now) {
 
 // ---------------- menus
 function showMenu(tab = menu.tab) {
+  chat.detach(); if (!G.room) chat.clear();
   menu.tab = tab;
   stage.classList.remove('full'); header.style.display = ''; resize();
   if (!menu.rig || menu.preview === 'gun') setMenuAgent();
@@ -575,7 +595,8 @@ function setupRoomHandlers(room) {
   room.on('msg', (msg, from) => {
     const m = G.match;
     switch (msg.t) {
-      case 'hello': if (room.isHost) { G.lobby.players.set(msg.from, { id: msg.from, name: msg.name, agent: msg.agent, primary: msg.primary, skins: msg.skins }); pushLobby(); showLobby(); } break;
+      case 'hello': if (room.isHost) { G.lobby.players.set(msg.from, { id: msg.from, name: msg.name, agent: msg.agent, primary: msg.primary, skins: msg.skins }); pushLobby(); showLobby(); chat.system(`${msg.name} joined`); room.send({ t: 'sys', text: `${msg.name} joined` }); } break;
+      case 'sys': chat.system(msg.text); break;
       case 'lobbyState': if (!room.isHost) { G.lobby = { players: new Map(msg.players.map(p => [p.id, p])), cfg: msg.cfg }; if (!G.match) showLobby(); } break;
       case 'lobby': if (!room.isHost) { endMatchCleanup(); showLobby(); } break;
       case 'start': startMatch(msg.cfg, msg.roster, room.id, room.isHost); break;
@@ -588,11 +609,14 @@ function setupRoomHandlers(room) {
       case 'hit': if (m) { const to = m.actors.find(x => x.id === msg.to), fr = m.actors.find(x => x.id === msg.from); if (to && m.owns(to)) m.damage(to, msg.dmg, fr, msg.head, msg.w); } break;
       case 'kill': if (m) m.kill(msg.victim, msg.killer, msg.head, msg.w); break;
       case 'abil': if (m) m.remoteAbility(msg); break;
+      case 'chat': chat.push(msg); break;
       case 'end': if (m && !m.over) { m.score = msg.score; m.end(); } break;
       case 'bye': if (room.isHost) { G.lobby?.players.delete(msg.from); pushLobby(); if (!G.match) showLobby(); } if (m) m.removeActor(msg.from); break;
     }
   });
-  room.on('leave', id => { G.lobby?.players.delete(id); if (G.match) G.match.removeActor(id); else if (room.isHost) { pushLobby(); showLobby(); } });
+  room.on('leave', id => {
+    const who = G.lobby?.players.get(id)?.name || G.match?.actors.find(a => a.id === id)?.name;
+    if (who) { chat.system(`${who} left`); if (room.isHost) room.send({ t: 'sys', text: `${who} left` }); } G.lobby?.players.delete(id); if (G.match) G.match.removeActor(id); else if (room.isHost) { pushLobby(); showLobby(); } });
   room.on('hostleft', () => { toast('Host left'); G.room = null; endMatchCleanup(); document.exitPointerLock?.(); showMenu(); });
 }
 async function hostRoom() {
@@ -637,6 +661,7 @@ function showLobby() {
     <button class="btn go" id="start">START MATCH</button>` : ''}
     <button class="btn ghost" id="leave">Leave room</button></div>`;
   ui.appendChild(l);
+  chat.attach(l.querySelector('.pbox'), { lobby: true }); l.querySelector('.pbox').insertBefore(chat.el, l.querySelector('#start') || l.querySelector('#leave'));
   l.querySelectorAll('.seg[data-g] button').forEach(b => b.onclick = () => { const g = b.parentElement.dataset.g; cfg[g] = ['fill'].includes(g) ? +b.dataset.v : b.dataset.v; if (g === 'mode') cfg.fill = cfg.mode === 'tdm' ? 5 : 6; pushLobby(); showLobby(); });
   l.querySelector('#leave').onclick = () => { G.room?.send({ t: 'bye' }); G.room?.close(); G.room = null; l.remove(); showMenu('friends'); };
   l.querySelector('#start')?.addEventListener('click', () => {

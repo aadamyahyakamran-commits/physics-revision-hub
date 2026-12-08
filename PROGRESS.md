@@ -36,6 +36,13 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 ## Stubbed / not done
 - Google sign-in needs your own Firebase project (SETUP.md, ~5 minutes). Until then: local profiles, and the racing "world record" only covers profiles in that browser.
 
+## Rift: chat
+- Lobby chat: a chat box in the friend lobby, everyone in the room sees it, plus "joined"/"left" notices.
+- In-match chat: Enter = all chat, Y = team chat (team deathmatch only, only your team sees it). Messages fade after 10 s and come back when you open chat. Movement keys are released while you type, so you don't run off.
+- Bots chat a bit too (glhf at the start, gg at the end, the odd "ns" or "ez" after kills), sparingly and only on the host.
+- Messages go through the friend room (host relays), 120 characters max, short cooldown against spam.
+- Tested: two browsers in a room chatting both ways in the lobby; in a match, all and team chat, keys not stuck while typing, bot lines showing up.
+
 ## Chess: cutscenes and stylised moves
 - No more hovering: your piece launches toward its square the instant you move. Stockfish rates the move while it's in the air (about 0.3-0.5 s) and the rest of the flight switches to that rating's style mid-air. If the rating is slow the piece keeps gliding forward instead of stopping. The bot's moves are rated while it's "thinking", so they fly in style with no delay at all. The rating badge only appears once the piece lands.
   - Brilliant: blasts off the top of the board, the board goes dark, then it comes back down as a flaming meteor. Impact flash, cracks in the board, the captured piece gets launched, every other piece hops, the screen shakes.
