@@ -172,7 +172,7 @@ export function makeFPArms(agent, team) {
     o.castShadow = false;
     const keep = /^P_(bracer|glove)/.test(o.name);
     o.visible = keep;
-    if (o.name.startsWith('P_bracer')) { o.material = o.material.clone(); o.material.color.set(agent.color).multiplyScalar(0.85); }
+    if (o.name.startsWith('P_bracer')) { o.material = o.material.clone(); o.material.color.set(agent.accent).lerp(new THREE.Color(0x3a3f4c), 0.5); }
   });
   rig.leftArm = [];
   rig.model.traverse(o => { if (o.isMesh && /^P_(bracer|glove)L/.test(o.name)) rig.leftArm.push(o); });
