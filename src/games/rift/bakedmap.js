@@ -91,6 +91,14 @@ export function makeMaterials(low) {
     shelf: pbr('metal_plate_02', { low, metalMap: true, rough: 0.6, color: 0x5a6070 }),
     rack: (() => { const m = new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.35, metalness: 0.7, emissive: 0xffffff, emissiveIntensity: 2.5, emissiveMap: rackLeds() }); return m; })(),
     machine: pbr('metal_plate_02', { low, metalMap: true, rough: 0.5, color: 0x6a7684 }),
+    desk: pbr('metal_plate_02', { low, metalMap: true, rough: 0.55, color: 0x4c525e, sat: 0.4 }),
+    locker: (() => { const m = new THREE.MeshStandardMaterial({ map: legacyTex('painted_metal_shutter_diff.jpg', true), normalMap: low ? null : legacyTex('painted_metal_shutter_nor.jpg'), roughnessMap: legacyTex('painted_metal_shutter_rough.jpg'), color: 0x7f9bbd, metalness: 0.45 }); return m; })(),
+    labbench: new THREE.MeshStandardMaterial({ color: 0xd2d6da, roughness: 0.32, metalness: 0.05 }),
+    cubicle: new THREE.MeshStandardMaterial({ color: 0x5b6676, roughness: 0.95 }),
+    pillar: pbr('concrete_slab_wall_02', { low, color: 0xb4b4b0, sat: 0.25 }),
+    planter: pbr('concrete_wall_008', { low, color: 0x8f8d86, sat: 0.4 }),
+    plant: new THREE.MeshStandardMaterial({ color: 0x2f6a35, roughness: 0.8 }),
+    dark: new THREE.MeshStandardMaterial({ color: 0x0d0e10, roughness: 0.4, metalness: 0.3 }),
   };
 }
 
@@ -101,7 +109,7 @@ export function bakedProgress() {
   return t.filter(x => x.image && (x.image.complete ?? true) && (x.image.naturalWidth ?? 1) > 0).length / t.length;
 }
 
-const EMIT = { emit_white: [1, 0.97, 0.92, 7], emit_cool: [0.85, 0.95, 1, 2.6], emit_blue: [0.2, 0.55, 1, 9], emit_red: [1, 0.25, 0.3, 9] };
+const EMIT = { emit_white: [1, 0.97, 0.92, 7], emit_cool: [0.85, 0.95, 1, 2.6], emit_warm: [1, 0.86, 0.68, 3], emit_blue: [0.2, 0.55, 1, 9], emit_red: [1, 0.25, 0.3, 9], emit_screen: [0.35, 0.8, 1, 2.2], emit_green: [0.25, 1, 0.5, 4], emit_amber: [1, 0.65, 0.15, 4] };
 
 export function buildBaked(name, def, scene, renderer, group, quality) {
   const low = quality.level === 'low';
@@ -193,9 +201,10 @@ export function buildBaked(name, def, scene, renderer, group, quality) {
         const env = pm.fromCubemap(rt.texture).texture; rt.dispose();
         return env;
       };
-      const hall = probe([0, 2.6, -8]), wing = probe([-22, 2.2, 0]);
+      const pr = def.probes || { main: [0, 2.6, -8], side: [-22, 2.2, 0], sideMats: ['floor2', 'wall2', 'ceil2', 'shelf', 'rack'] };
+      const hall = probe(pr.main), wing = probe(pr.side);
       pm.dispose();
-      for (const [k, m] of Object.entries(mats)) { m.envMap = ['floor2', 'wall2', 'ceil2', 'shelf', 'rack'].includes(k) ? wing : hall; if (!m.userData.refl) m.envMapIntensity = m.userData.env ?? 1; m.needsUpdate = true; }
+      for (const [k, m] of Object.entries(mats)) { m.envMap = pr.sideMats.includes(k) ? wing : hall; if (!m.userData.refl) m.envMapIntensity = m.userData.env ?? 1; m.needsUpdate = true; }
       scene.environment = hall; scene.environmentIntensity = 0.9;
       state.probes = [hall, wing]; state.ready = true;
       state.onReady?.();

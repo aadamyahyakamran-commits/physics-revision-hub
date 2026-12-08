@@ -128,13 +128,14 @@ export class BotBrain {
         const node = this.path[this.pi];
         const dx = node.p[0] - mv.p[0], dz = node.p[2] - mv.p[2], d = Math.hypot(dx, dz);
         const want = Math.atan2(-dx, -dz);
-        inp.yaw = mv.yaw + wrap(want - mv.yaw) * Math.min(1, 8 * dt);
+        inp.yaw = mv.yaw + wrap(want - mv.yaw) * Math.min(1, 12 * dt);
         inp.pitch *= 0.9;
-        inp.fwd = Math.abs(wrap(want - mv.yaw)) < 1.2 ? 1 : 0.2;
+        const off = Math.abs(wrap(want - mv.yaw));
+        inp.fwd = off < 0.6 ? 1 : off < 1.2 && d > 2.5 ? 0.6 : 0;      // slow down to turn instead of orbiting the waypoint
         inp.right = 0;
         inp.crouch = false;
         inp.jump = (node.p[1] - mv.p[1] > 0.65 && d < 2.6) || (this.d.burst > 0.7 && d > 6 && mv.grounded && Math.random() < 0.01);
-        if (d < 1.1 || (Math.abs(node.p[1] - mv.p[1]) > 2.5 && d < 1.8)) this.pi++;
+        if (d < 1.25 || (Math.abs(node.p[1] - mv.p[1]) > 2.5 && d < 1.8)) this.pi++;
       } else { inp.fwd = 0; inp.jump = false; }
       if (a.ammo[w.id] < w.mag * 0.4) a.startReload();
     }

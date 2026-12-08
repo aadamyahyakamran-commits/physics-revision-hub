@@ -47,18 +47,14 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 - Holo sights on the new guns have a red dot + ring drawn on top; aiming lines up the gun's own sight point with the crosshair.
 - Tested: weapon screenshots for every gun, ADS, swings and strafing tilt on the real GPU; headless bot match with every weapon dealing damage (melee hits included) and no errors.
 
-## Rift: SANGUINE-level visuals (new map FACILITY)
-- New default map **Facility**: an indoor research complex. A 13 m tall main hall with glossy concrete floor, catwalks on both long walls at 5 m (stairs at opposite ends), a bridge across the middle, containers, crates and concrete barriers; a storage wing (shelving) and a server wing (racks with blinking LEDs) on the sides; team spawn rooms at each end with blue/red neon. Point-symmetric so neither team has an advantage.
-- Built in Blender from the same collision boxes the game uses (src/games/rift/facility.js -> art/facility_layout.json -> tools/facility_build.py), with detail on top: pipes, cable trays, roof trusses, hanging strip lights, wall ribs, door frames, real railings, floor lines.
-- **Baked lighting**: 57 area lights baked in Cycles on the RTX into a 4096x4096 lightmap (tools/facility_bake.py), so every surface has soft shadows, bounce light and ambient occlusion like the reference. In-game the static world gets its light only from the lightmap.
-- **Reflections**: two reflection probes captured in-engine (hall and wings) for glossy metal and concrete, dimmed in dark corners using the lightmap. The hall floor has a real-time **planar mirror reflection** (half resolution), so lights, barriers and players reflect in the polished floor.
-- Proper PBR textures (Poly Haven, 2K) for floors, walls, ceilings, metal; desaturated toward the reference's grey palette.
-- **Tactical HUD** (all maps): mono type, thin mint panels with corner brackets. REC timer + operator tag, COMMS panel (this is where chat shows, "NO TRANSMISSIONS" when quiet), compass tape with heading, OBJECTIVE panel with progress, HULL panel with segmented suit-integrity bar (NOMINAL / DAMAGED / CRITICAL), SUIT panel (speed, altitude, movement mode, ability readiness), ARMS panel (slots, weapon, ammo, READY / RELOADING / LOW AMMO), scanlines and vignette, screen-corner brackets.
-- **Boot sequence**: on spawn the suit "powers up" with a terminal log ([ OK ] lines) that fades out after ~2 s, without blocking play.
-- First-person: gun and arm materials switched to real metal / rubber / armour values so the map's reflections show on them.
-- Indoor exposure and bloom tuned so the lights read as bright bars without haze.
-- Loading: the Facility files (~6 MB: lightmap, GLB, textures cut down to 2K/1K) start downloading while you're in the menu, and if you deploy before they're in, an ESTABLISHING LINK screen with a progress bar shows until the map is ready.
-- Tested: bots path through the doors, catwalks and wings and fight (headless sim), screenshots on the real GPU in the hall, wings and spawn.
+## Rift: Facility rebuilt as a close-quarters map
+- New layout (src/games/rift/facility.js): 48 x 68 m, 4 m ceilings, rooms and corridors instead of one big hall. Longest sightline is about 24 m. Still point-symmetric.
+- Zones per team side: spawn room with lockers and benches, a security lobby (reception counter, pillars, planters), two labs (lab benches with analysers, lockers, fume hood, gas tank) joined by a service corridor with pipes, an open-plan office (cubicle clusters with desks and monitors, plus a manager's office). In the middle: a server room with rack aisles on one side, storage shelving on the other, and an 8.5 m atrium with a core machine, mezzanines on both sides and stairs.
+- Detail modelled in Blender on top of the collision boxes (tools/facility_build.py): locker doors, vents and handles, desk tops with monitors (lit screens) and keyboards, lab bench cabinets and sample tubes, cubicle frames, rack doors with LEDs, shelves full of boxes, crate frames, pillar bases and caps, planters with plants, skirting boards, door frames with hazard thresholds, ceiling vents, pipes and cable trays on hangers, stair nosings.
+- Re-baked: 106 area lights, 4096 lightmap, 768 samples (about 3 minutes on the RTX 5070). Lobby panels are warm, labs and servers cool, team neon in the spawns. The atrium floor is the polished one with the live mirror reflection.
+- Bots: navigation grid is finer on this map (1.25 m) so they get through 2.8 m doors, stair steps get their own nav points so bots can climb to the mezzanines, and they slow down to turn instead of circling waypoints at the new speeds.
+- Tested: screenshots on the real GPU in every zone; headless bot matches with kills in every area and paths spawn to spawn and up both mezzanines.
+- Still from the first Facility version: PBR textures, tactical HUD, boot sequence, preload + loading screen, reflection probes.
 
 ## Rift: chat
 - Lobby chat: a chat box in the friend lobby, everyone in the room sees it, plus "joined"/"left" notices.
@@ -95,7 +91,7 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 - Medals: author / gold / silver / bronze. Author times are a clean autopilot lap on the real physics (tools/velbot.mjs); gold +6%, silver +20%, bronze +45%. Next medal target shows under the timer, medals on the track cards and finish screen, coins per medal (doubled the first time).
 
 ## Known limitations
-- Facility lighting is baked, so muzzle flashes and abilities don't cast new light on the walls, and players don't cast shadows on the floor (the floor reflection grounds them instead). Only the hall floor has the live mirror reflection; the wings use the reflection probes.
+- Facility lighting is baked, so muzzle flashes and abilities don't cast new light on the walls, and players don't cast shadows on the floor (the floor reflection grounds them instead). Only the atrium floor has the live mirror reflection; the rest use two reflection probes.
 - The other two maps (Neon Yard, Skyline) keep their old real-time lighting; only Facility is baked so far.
 - First-person arms are rigid (hand + forearm aimed at an elbow point), no reload hand animation: the gun just dips. Other players still see the agent's body with the gun in one hand.
 - Melee hit detection is a cone check from the attacker's side (no lag compensation), same trust model as guns.

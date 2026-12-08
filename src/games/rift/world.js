@@ -74,7 +74,7 @@ export class World {
   // ---------- navigation graph
   buildNav() {
     const nodes = [];
-    const S = 2.2, R = 0.42, H = 1.8;
+    const S = this.def?.navStep || 2.2, R = 0.42, H = 1.8;
     const tops = this.static.filter(b => b.max[1] < 40 && !b.nonav);
     const seen = new Set();
     for (const b of tops) {
@@ -87,6 +87,13 @@ export class World {
           seen.add(key);
           nodes.push({ p: [x, y, z], n: [] });
         }
+    }
+    // stair steps get a node at their centre: grid points tend to straddle two steps and get rejected
+    for (const b of tops) {
+      if (!b.stair) continue;
+      const x = (b.min[0] + b.max[0]) / 2, z = (b.min[2] + b.max[2]) / 2, y = b.max[1];
+      if (this.overlaps([x - R, y + 0.05, z - R], [x + R, y + H, z + R])) continue;
+      nodes.push({ p: [x, y, z], n: [] });
     }
     // grid by xz for neighbours
     const g = new Map();
