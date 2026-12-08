@@ -128,7 +128,8 @@ function towerMaterial(neon, haze) {
           float topD = 1.0 - smoothstep(0.0, 0.006, 0.5 - vLocal.y);
           col += mix(uNeonA, uNeonB, step(0.5, fract(vSeed * 3.7))) * topD * 2.2 * step(0.55, vSeed);
           // vertical neon edge strip on some towers
-          float edge = max(step(0.495, abs(vLocal.x)), step(0.495, abs(vLocal.z)));
+          float across = abs(n.x) > 0.5 ? abs(vLocal.z) : abs(vLocal.x);
+          float edge = step(0.488, across);
           col += vTint * edge * 1.6 * step(0.78, fract(vSeed * 9.1));
         } else if (n.y > 0.5) {
           col = vec3(0.03, 0.025, 0.05) + vTint * 0.08 * step(0.7, fract(vSeed * 5.3)) * step(0.4, h21(floor(vW.xz / 3.0)));
