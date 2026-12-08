@@ -131,13 +131,13 @@ export function buildWorld(scene, renderer, Q) {
       .replace('#include <color_fragment>', `#include <color_fragment>
       float d1 = vn(vWP.xz * 0.05) * 0.5 + vn(vWP.xz * 0.21) * 0.3 + vn(vWP.xz * 0.9) * 0.2;
       diffuseColor.rgb *= 0.78 + d1 * 0.42;
-      // beaches decided per pixel so coastlines are smooth instead of following the 100 m grid
-      float beach = 1.0 - smoothstep(6.0 + d1 * 8.0, 16.0 + d1 * 10.0, vWP.y);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.73, 0.55) * (0.85 + d1 * 0.3), beach);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.42, 0.45), smoothstep(1.5, -2.0, vWP.y) * 0.8);
-      // fields: faint patchwork on low flat grass
+      // fields: faint patchwork on low, flat grass only
       float fld = step(0.5, vn(floor(vWP.xz / 160.0) * 1.7));
-      diffuseColor.rgb *= mix(1.0, mix(0.9, 1.12, fld), smoothstep(30.0, 15.0, abs(vWP.y - 80.0) * 0.1));`);
+      float beach = 1.0 - smoothstep(3.0 + d1 * 3.0, 7.0 + d1 * 5.0, vWP.y);
+      diffuseColor.rgb *= mix(1.0, mix(0.9, 1.1, fld), smoothstep(14.0, 30.0, vWP.y) * (1.0 - smoothstep(250.0, 400.0, vWP.y)));
+      // beaches decided per pixel so coastlines are smooth instead of following the 100 m grid
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.73, 0.55) * (0.85 + d1 * 0.3), beach);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.42, 0.45), smoothstep(1.0, -2.0, vWP.y) * 0.8);`);
   };
   const terrain = new THREE.Mesh(tg, terrainMat);
   terrain.receiveShadow = false;
