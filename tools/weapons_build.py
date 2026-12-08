@@ -42,12 +42,14 @@ M = {
 
 # ---------------------------------------------------------------- part builders (each returns an object)
 PARTS = []
+MAGP = []
+MODE = [0]   # 1 while building the magazine (exported as its own mesh so reloads can pull it)
 def finish(o, mat, bevel=0.0025, segs=2, smooth=True):
     o.data.materials.clear(); o.data.materials.append(M[mat])
     if bevel > 0:
         md = o.modifiers.new('bv', 'BEVEL'); md.width = bevel; md.segments = segs; md.limit_method = 'ANGLE'; md.angle_limit = math.radians(35)
         md.harden_normals = False
-    PARTS.append(o)
+    (MAGP if MODE[0] else PARTS).append(o)
     return o
 def new_obj(name, bm):
     me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free()
@@ -166,7 +168,9 @@ def build_rifle():   # Arc Rifle: modern AR with holo
     cyl(0.011, 0.36, (0, 0.62, 0.05), 'metal', verts=20)                                                 # barrel
     box((0.026, 0.03, 0.03), (0, 0.5, 0.05), 'metal', 0.003)                                            # gas block
     muzzle_brake(0.79, 0.05, 0.015, 0.055)
+    MODE[0] = 1
     curved_mag(0.075, -0.02, 0.026, 0.06, 0.15, 0.5)
+    MODE[0] = 0
     box((0.03, 0.03, 0.015), (0, 0.075, -0.03), 'body', 0.002)                                           # mag well
     pistol_grip(); trigger_group()
     stock(-0.32, 0.0)
@@ -181,8 +185,10 @@ def build_smg():     # Viper SMG: compact, folding stock
     rail(-0.05, 0.28, 0.09)
     cyl(0.012, 0.1, (0, 0.34, 0.048), 'metal', verts=20)
     cyl(0.02, 0.07, (0, 0.33, 0.048), 'metal', verts=24)                                                # shroud
+    MODE[0] = 1
     box((0.022, 0.035, 0.15), (0, 0.09, -0.09), 'metal', 0.003, rot=(8, 0, 0))                          # straight mag
     box((0.026, 0.04, 0.012), (0, 0.098, -0.17), 'grip', 0.002, rot=(8, 0, 0))
+    MODE[0] = 0
     pistol_grip(y=-0.02); trigger_group(y=0.02)
     for sx in (-1, 1): box((0.004, 0.2, 0.012), (sx * 0.018, -0.16, 0.04), 'metal', 0.0015)              # folding stock rods
     box((0.04, 0.012, 0.09), (0, -0.265, 0.0), 'grip', 0.003)
@@ -197,7 +203,9 @@ def build_sniper():  # Longshot: bolt action, big scope, bipod
     muzzle_brake(1.06, 0.045, 0.02, 0.07)
     cyl(0.008, 0.05, (0.03, -0.02, 0.06), 'metal', axis='X', verts=12)                                  # bolt handle
     cyl(0.012, 0.012, (0.055, -0.02, 0.06), 'metal', axis='X', verts=16)
+    MODE[0] = 1
     box((0.03, 0.05, 0.08), (0, 0.06, -0.06), 'metal', 0.003)                                           # mag
+    MODE[0] = 0
     pistol_grip(y=-0.02, ang=22); trigger_group(y=0.02)
     pts = [(-0.14, 0.075), (-0.45, 0.07), (-0.46, -0.08), (-0.4, -0.09), (-0.24, -0.02), (-0.14, -0.03)]
     profile(pts, 0.044, 'body', 0, 0.006)
@@ -224,7 +232,7 @@ def build_shotgun():  # Breacher: pump shotgun with tube mag and shell carrier
     stock(-0.33, 0.0, 0.26, 0.12, 'body')
     box((0.012, 0.03, 0.018), (0, -0.03, 0.09), 'metal', 0.002)                                        # ghost ring
     accent_strip(0.0, 0.16, 0.06, 0.0262)
-    return dict(muzzle=(0, 0.68, 0.058), sight=(0, -0.03, 0.105))
+    return dict(muzzle=(0, 0.68, 0.058), sight=(0, -0.03, 0.105), port=(0, 0.1, -0.03))
 
 def build_lmg():     # Torrent: belt-fed LMG with box mag and heat shroud
     profile([(-0.1, 0.11), (0.24, 0.11), (0.25, 0.0), (0.12, -0.04), (-0.1, -0.04)], 0.064, 'body', 0, 0.005)
@@ -233,9 +241,11 @@ def build_lmg():     # Torrent: belt-fed LMG with box mag and heat shroud
     for i in range(8): box((0.064, 0.014, 0.01), (0, 0.27 + i * 0.04, 0.085), 'metal', 0.001)
     cyl(0.013, 0.56, (0, 0.55, 0.055), 'metal', verts=20)
     muzzle_brake(0.83, 0.055, 0.02, 0.06)
+    MODE[0] = 1
     box((0.1, 0.11, 0.12), (0.03, 0.07, -0.085), 'body', 0.008)                                         # box mag
     for i in range(3): box((0.102, 0.004, 0.11), (0.03, 0.03 + i * 0.04, -0.085), 'metal', 0.001)
     for i in range(6): box((0.012, 0.01, 0.02), (0.045, 0.02 + i * 0.012, 0.04 + i * 0.006), 'brass', 0.002, rot=(0, 0, 90))   # belt
+    MODE[0] = 0
     box((0.024, 0.08, 0.03), (0, 0.15, 0.16), 'metal', 0.004)                                           # carry handle
     for sy in (0.12, 0.18): box((0.012, 0.012, 0.03), (0, sy, 0.14), 'metal', 0.002)
     pistol_grip(y=-0.02, ang=18, w=0.036); trigger_group(y=0.02)
@@ -253,7 +263,9 @@ def build_dmr():     # Lancer: marksman rifle with long rail and compact sight
     cyl(0.012, 0.32, (0, 0.74, 0.05), 'metal', verts=20)
     cyl(0.02, 0.09, (0, 0.92, 0.05), 'metal', verts=24)                                                  # suppressor-ish brake
     for i in range(4): cyl(0.021, 0.004, (0, 0.89 + i * 0.018, 0.05), 'grip', verts=24, bevel=0)
+    MODE[0] = 1
     box((0.026, 0.05, 0.11), (0, 0.08, -0.07), 'metal', 0.003, rot=(4, 0, 0))                           # straight 20 rd mag
+    MODE[0] = 0
     pistol_grip(); trigger_group()
     pts = [(-0.09, 0.07), (-0.36, 0.07), (-0.37, -0.08), (-0.3, -0.08), (-0.18, -0.01), (-0.09, -0.02)]
     profile(pts, 0.04, 'body', 0, 0.005)
@@ -267,7 +279,9 @@ def build_burst():   # Triad: bullpup burst rifle, mag behind the grip
     rail(-0.1, 0.2, 0.105)
     cyl(0.012, 0.18, (0, 0.34, 0.05), 'metal', verts=20)
     muzzle_brake(0.42, 0.05, 0.014, 0.05)
+    MODE[0] = 1
     curved_mag(-0.13, -0.035, 0.026, 0.055, 0.12, 0.35)
+    MODE[0] = 0
     pistol_grip(y=0.03); trigger_group(y=0.07)
     box((0.06, 0.03, 0.12), (0, -0.34, 0.03), 'grip', 0.006)                                           # butt
     box((0.04, 0.05, 0.05), (0, 0.18, -0.02), 'grip', 0.004)                                           # forward grip
@@ -280,6 +294,10 @@ def build_pistol():  # Flicker: modern striker pistol
     for i in range(6): box((0.031, 0.003, 0.03), (0, -0.065 + i * 0.006, 0.05), 'grip', 0.0006)
     profile([(-0.06, 0.03), (0.1, 0.03), (0.1, 0.012), (0.03, 0.005), (-0.06, 0.005)], 0.028, 'body', 0, 0.003)
     pistol_grip(y=-0.035, z=-0.04, h=0.1, ang=18, w=0.03); trigger_group(y=0.0, z=0.01)
+    MODE[0] = 1
+    box((0.02, 0.026, 0.09), (0, -0.056, -0.05), 'metal', 0.002, rot=(-18, 0, 0))
+    box((0.03, 0.04, 0.01), (0, -0.072, -0.098), 'grip', 0.002, rot=(-18, 0, 0))
+    MODE[0] = 0
     box((0.008, 0.008, 0.008), (0, 0.105, 0.077), 'accent', 0.001)
     box((0.016, 0.008, 0.008), (0, -0.068, 0.077), 'metal', 0.001)
     accent_strip(0.0, 0.09, 0.02, 0.0142)
@@ -299,7 +317,7 @@ def build_revolver():  # Judge: heavy revolver
     box((0.008, 0.02, 0.02), (0, -0.045, 0.07), 'metal', 0.002, rot=(-30, 0, 0))                     # hammer
     pistol_grip(y=-0.03, z=-0.035, h=0.1, ang=25, w=0.03); trigger_group(y=0.0, z=0.015)
     accent_strip(-0.035, 0.055, 0.02, 0.0172)
-    return dict(muzzle=(0, 0.23, 0.05), sight=(0, -0.035, 0.083))
+    return dict(muzzle=(0, 0.23, 0.05), sight=(0, -0.035, 0.083), port=(-0.03, 0.03, 0.035))
 
 def build_hornet():  # Hornet: machine pistol with extended mag and foregrip
     profile([(-0.07, 0.07), (0.13, 0.07), (0.135, 0.03), (-0.07, 0.03)], 0.032, 'body', 0, 0.003)
@@ -307,7 +325,9 @@ def build_hornet():  # Hornet: machine pistol with extended mag and foregrip
     cyl(0.012, 0.05, (0, 0.16, 0.052), 'metal', verts=20)
     for i in range(3): cyl(0.0125, 0.004, (0, 0.145 + i * 0.012, 0.052), 'grip', verts=20, bevel=0)
     pistol_grip(y=-0.035, z=-0.04, h=0.1, ang=18, w=0.032); trigger_group(y=0.0, z=0.01)
+    MODE[0] = 1
     box((0.024, 0.03, 0.12), (0, -0.04, -0.15), 'metal', 0.002, rot=(18, 0, 0))                       # extended mag
+    MODE[0] = 0
     box((0.022, 0.026, 0.06), (0, 0.09, -0.02), 'grip', 0.003)                                         # foregrip
     box((0.008, 0.008, 0.008), (0, 0.12, 0.077), 'accent', 0.001)
     accent_strip(-0.05, 0.12, 0.05, 0.0162); accent_strip(-0.05, 0.12, 0.05, -0.0162)
@@ -354,14 +374,10 @@ WEAPONS = {'rifle': build_rifle, 'smg': build_smg, 'sniper': build_sniper, 'shot
            'burst': build_burst, 'pistol': build_pistol, 'revolver': build_revolver, 'hornet': build_hornet,
            'knife': build_knife, 'katana': build_katana, 'hammer': build_hammer}
 
-roots = []
-for i, (wid, fn) in enumerate(WEAPONS.items()):
-    PARTS.clear()
-    info = fn()
-    # apply modifiers and join (without operators, which need a UI context)
+def join(parts, name):
     dg = bpy.context.evaluated_depsgraph_get()
     bmj = bmesh.new(); mats = []
-    for o in PARTS:
+    for o in parts:
         oe = o.evaluated_get(dg); tm = oe.to_mesh()
         tm.transform(o.matrix_world)
         mat = o.data.materials[0]
@@ -371,16 +387,29 @@ for i, (wid, fn) in enumerate(WEAPONS.items()):
         bmj.faces.ensure_lookup_table()
         for f in bmj.faces[n0:]: f.material_index = mats.index(mat)
         oe.to_mesh_clear()
-    for o in PARTS: bpy.data.objects.remove(o, do_unlink=True)
-    me = bpy.data.meshes.new('gun_' + wid); bmj.to_mesh(me); bmj.free()
+    for o in parts: bpy.data.objects.remove(o, do_unlink=True)
+    me = bpy.data.meshes.new(name); bmj.to_mesh(me); bmj.free()
     for mt in mats: me.materials.append(mt)
     for poly in me.polygons: poly.use_smooth = True
     try: me.set_sharp_from_angle(angle=math.radians(35))
     except Exception as e: print('sharp', e)
-    g = bpy.data.objects.new('gun_' + wid, me); sc.collection.objects.link(g)
-    g.location = (0, 0, 0)
-    for nm, key in (('muzzle_', 'muzzle'), ('sight_', 'sight')):
+    o = bpy.data.objects.new(name, me); sc.collection.objects.link(o)
+    return o
+
+roots = []
+for i, (wid, fn) in enumerate(WEAPONS.items()):
+    PARTS.clear(); MAGP.clear(); MODE[0] = 0
+    info = fn()
+    g = join(PARTS, 'gun_' + wid)
+    for nm, key in (('muzzle_', 'muzzle'), ('sight_', 'sight'), ('port_', 'port')):
+        if key not in info: continue
         e = bpy.data.objects.new(nm + wid, None); sc.collection.objects.link(e); e.parent = g; e.location = info[key]; e.empty_display_size = 0.02
+    if MAGP:
+        mg = join(MAGP, 'mag_' + wid)
+        # origin at the top centre of the magazine, so the game can slide it out along its own axis
+        xs = [v.co for v in mg.data.vertices]
+        top = Vector(((min(v.x for v in xs) + max(v.x for v in xs)) / 2, (min(v.y for v in xs) + max(v.y for v in xs)) / 2, max(v.z for v in xs)))
+        mg.data.transform(Matrix.Translation(-top)); mg.location = top; mg.parent = g
     g['melee'] = bool(info.get('melee'))
     roots.append(g)
 # lay them out in a grid for viewing (export resets to origin per object anyway since each is a root)

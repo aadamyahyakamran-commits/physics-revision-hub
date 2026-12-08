@@ -497,10 +497,13 @@ function gameFrame(dt) {
       // right hand rests at (0.12, 1.2, -0.38) in model space; put it low-right of the view
       G.vmAds = (G.vmAds || 0) + (ads - (G.vmAds || 0)) * Math.min(1, dt * 14);
       const a = G.vmAds, w0 = me.weapon().id;
-      if (G.fpRig.fp) G.vm.position.set(bx * 1.4, by - reload * 0.1 - (mv.slide > 0 ? 0.04 : 0), G.kick * 0.06);
+      if (G.fpRig.fp) R3.fpReload(G.fpRig, me.reloadT > 0 ? 1 - me.reloadT / me.weapon().reload : 0);
+      const tilt = G.fpRig.reloadTilt || 0;
+      if (G.fpRig.fp) G.vm.position.set(bx * 1.4 - tilt * 0.05, by + tilt * 0.06 - (mv.slide > 0 ? 0.04 : 0), G.kick * 0.06 - tilt * 0.02);
       else G.vm.position.set(0.1 - a * 0.215 + bx, -1.45 + a * 0.085 + by - reload * 0.12 - (mv.slide > 0 ? 0.04 : 0), -0.07 + G.kick * 0.07 + a * 0.04);
       G.sway = (G.sway || 0) + ((Math.max(-40, Math.min(40, mouse.lastDx)) * 0.0012 * (1 - a)) - (G.sway || 0)) * Math.min(1, dt * 10);
-      G.vm.rotation.set(G.kick * 0.1 + reload * 0.45, -0.03 + a * 0.03 + G.sway, -G.roll * 1.2 + (mv.slide > 0 ? 0.2 : 0));
+      if (G.fpRig.fp) G.vm.rotation.set(G.kick * 0.1, -0.03 + a * 0.03 + G.sway, -G.roll * 1.2 + (mv.slide > 0 ? 0.2 : 0));
+      else G.vm.rotation.set(G.kick * 0.1 + reload * 0.45, -0.03 + a * 0.03 + G.sway, -G.roll * 1.2 + (mv.slide > 0 ? 0.2 : 0));
       // aim down sights: slide the gun so the eye looks straight through the sight (red dot on the crosshair)
       // the forearm runs back towards the eye when aiming and fills half the screen, so tuck it away
       if (!G.fpRig.fp && me.weapon().slot === 1) for (const o of G.fpRig.leftBracer) o.visible = a < 0.45;
@@ -533,9 +536,9 @@ function gameFrame(dt) {
     if (netT > 0.05) {
       netT = 0;
       const st = me.state();
-      G.room.send({ t: 'st', id: me.id, p: st.p.map(v => +v.toFixed(2)), v: mv.v.map(v => +v.toFixed(1)), yaw: +st.yaw.toFixed(3), pitch: +st.pitch.toFixed(3), crouch: st.crouch, slide: st.slide, air: st.air, hp: Math.round(me.hp), slot: me.slot, dead: me.dead });
+      G.room.send({ t: 'st', id: me.id, p: st.p.map(v => +v.toFixed(2)), v: mv.v.map(v => +v.toFixed(1)), yaw: +st.yaw.toFixed(3), pitch: +st.pitch.toFixed(3), crouch: st.crouch, slide: st.slide, air: st.air, hp: Math.round(me.hp), slot: me.slot, dead: me.dead, rl: me.reloadT > 0 ? 1 : 0 });
       if (G.room.isHost) {
-        const l = m.actors.filter(a => a.isBot).map(a => { const s2 = a.state(); return [a.id, ...s2.p.map(v => +v.toFixed(2)), +s2.yaw.toFixed(3), +s2.pitch.toFixed(3), (s2.crouch ? 1 : 0) | (s2.slide ? 2 : 0) | (s2.air ? 4 : 0), Math.round(a.hp), a.slot, a.dead ? 1 : 0]; });
+        const l = m.actors.filter(a => a.isBot).map(a => { const s2 = a.state(); return [a.id, ...s2.p.map(v => +v.toFixed(2)), +s2.yaw.toFixed(3), +s2.pitch.toFixed(3), (s2.crouch ? 1 : 0) | (s2.slide ? 2 : 0) | (s2.air ? 4 : 0) | (a.reloadT > 0 ? 8 : 0), Math.round(a.hp), a.slot, a.dead ? 1 : 0]; });
         G.room.send({ t: 'bots', l, time: +m.time.toFixed(1), score: m.score });
       }
     }
@@ -645,6 +648,8 @@ function showMenu(tab = menu.tab) {
   s.querySelector('#jf')?.addEventListener('submit', e => { e.preventDefault(); joinRoom(s.querySelector('#code').value); });
 }
 
+// remote players' reloads: start the animation when their flag goes up, stop it when it drops
+function netReload(a, on) { const w = a.weapon(); if (on && a.reloadT <= 0 && !w.melee) a.reloadT = w.reload; else if (!on) a.reloadT = 0; }
 function myRosterEntry(id, team) { const d = sd(); return { id, name: Account.user?.name || 'Guest', team, agent: d.agent, primary: d.primary || 'rifle', secondary: d.secondary || 'pistol', melee: d.melee || 'knife', skins: d.equipped }; }
 function wstat(w) { return w.pellets ? `${w.pellets} pellets x ${w.dmg}, ${w.mag} shells` : `${w.dmg} dmg, ${w.burst ? w.burst + '-round burst' : w.auto ? w.rpm + ' rpm' : 'semi-auto'}, ${w.mag} rounds`; }
 function quickPlay() {
@@ -707,9 +712,9 @@ function setupRoomHandlers(room) {
       case 'lobbyState': if (!room.isHost) { G.lobby = { players: new Map(msg.players.map(p => [p.id, p])), cfg: msg.cfg }; if (!G.match) showLobby(); } break;
       case 'lobby': if (!room.isHost) { endMatchCleanup(); showLobby(); } break;
       case 'start': startMatch(msg.cfg, msg.roster, room.id, room.isHost); break;
-      case 'st': if (m) { const a = m.actors.find(x => x.id === msg.id); if (a && !a.local) { a.net = msg; a.hp = msg.hp; if (a.slot !== msg.slot) { a.slot = msg.slot; a.refreshGun(); } if (!msg.dead && a.dead) { a.dead = false; a.mover.p = [...msg.p]; } } } break;
+      case 'st': if (m) { const a = m.actors.find(x => x.id === msg.id); if (a && !a.local) { a.net = msg; a.hp = msg.hp; if (a.slot !== msg.slot) { a.slot = msg.slot; a.refreshGun(); } netReload(a, msg.rl); if (!msg.dead && a.dead) { a.dead = false; a.mover.p = [...msg.p]; } } } break;
       case 'bots': if (m && !room.isHost) {
-        for (const r of msg.l) { const a = m.actors.find(x => x.id === r[0]); if (!a) continue; a.net = { p: [r[1], r[2], r[3]], yaw: r[4], pitch: r[5], crouch: !!(r[6] & 1), slide: !!(r[6] & 2), air: !!(r[6] & 4) }; a.hp = r[7]; if (a.slot !== r[8]) { a.slot = r[8]; a.refreshGun(); } if (!r[9] && a.dead) { a.dead = false; a.mover.p = [r[1], r[2], r[3]]; } }
+        for (const r of msg.l) { const a = m.actors.find(x => x.id === r[0]); if (!a) continue; a.net = { p: [r[1], r[2], r[3]], yaw: r[4], pitch: r[5], crouch: !!(r[6] & 1), slide: !!(r[6] & 2), air: !!(r[6] & 4) }; a.hp = r[7]; if (a.slot !== r[8]) { a.slot = r[8]; a.refreshGun(); } netReload(a, r[6] & 8); if (!r[9] && a.dead) { a.dead = false; a.mover.p = [r[1], r[2], r[3]]; } }
         m.time = msg.time; m.score = msg.score;
       } break;
       case 'shot': if (m) { const a = m.actors.find(x => x.id === msg.from); if (a && !a.local) m.shotFx(a, msg.b, { n: msg.n, hitActor: msg.hitActor }); } break;

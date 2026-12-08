@@ -82,7 +82,7 @@ export function makeAgentRig(agent, team) {
   });
   const b = n => root.getObjectByName(n.replace('.', ''));
   const bones = {};
-  for (const n of ['hips', 'spine', 'chest', 'neck', 'head', 'thigh.L', 'thigh.R', 'shin.L', 'shin.R', 'foot.L', 'foot.R', 'upperarm.L', 'upperarm.R', 'hand.R']) bones[n] = b(n);
+  for (const n of ['hips', 'spine', 'chest', 'neck', 'head', 'thigh.L', 'thigh.R', 'shin.L', 'shin.R', 'foot.L', 'foot.R', 'upperarm.L', 'upperarm.R', 'forearm.L', 'forearm.R', 'hand.L', 'hand.R']) bones[n] = b(n);
   const rest = {};
   for (const [n, bn] of Object.entries(bones)) rest[n] = { q: bn.quaternion.clone(), p: bn.position.clone() };
   // gun holder on the right hand, aligned with the model's forward axis
@@ -127,6 +127,9 @@ export function makeGunModel(type, look, fp = false) {
   });
   const muzzle = g.getObjectByName('muzzle_' + type) || new THREE.Object3D();
   g.userData.muzzle = muzzle;
+  const mag = g.getObjectByName('mag_' + type);
+  if (mag) { g.userData.mag = mag; mag.userData.rest = mag.position.clone(); }
+  g.userData.port = g.getObjectByName('port_' + type) || mag || null;
   const sight = g.getObjectByName('sight_' + type);
   if (sight) {
     g.userData.sight = sight;
@@ -139,6 +142,7 @@ export function setGun(rig, type, look, fp = false) {
   if (rig.gun) rig.gunHold.remove(rig.gun);
   rig.gun = makeGunModel(type, look, fp);
   rig.gunHold.add(rig.gun);
+  rig.gunType = type;
 }
 
 const qa = new THREE.Quaternion(), X = new THREE.Vector3(1, 0, 0), Yv = new THREE.Vector3(0, 1, 0), Zv = new THREE.Vector3(0, 0, 1);
@@ -181,13 +185,7 @@ export function animateAgent(rig, s, dt) {
   rotX(rig, 'head', SIGN.chest * s.pitch * 0.15);
   bones.hips.quaternion.copy(rest.hips.q).multiply(qa.setFromAxisAngle(Yv, Math.sin(ph) * 0.08 * sp));
   if (s.wall) rig.model.rotation.z = s.wall * 0.3; else rig.model.rotation.z = 0;
-  // melee swing: twist the chest and throw the weapon arm through the arc
-  if (s.swing > 0) {
-    const e = Math.sin(Math.min(1, s.swing * 1.6) * Math.PI);
-    if (s.swingKind === 'slash') { const k = Math.min(1, s.swing * 1.8); bones.chest.quaternion.multiply(qa.setFromAxisAngle(Yv, 0.7 - k * 1.4)); rotX(rig, 'upperarm.R', -1.2 * e); }
-    else if (s.swingKind === 'smash') { const k = Math.min(1, s.swing * 1.5); rotX(rig, 'upperarm.R', -2.2 + k * 2.6); bones.chest.quaternion.multiply(qa.setFromAxisAngle(X, SIGN.chest * -0.3 * e)); }
-    else { rotX(rig, 'upperarm.R', -0.9 * e); bones.chest.quaternion.multiply(qa.setFromAxisAngle(Yv, -0.35 * e)); }
-  } else if (bones['upperarm.R']) bones['upperarm.R'].quaternion.copy(rest['upperarm.R'].q);
+  armsIK(rig, s);
 }
 
 // First-person arms: same model, only arms + gun drawn
@@ -271,7 +269,7 @@ const _w = new THREE.Vector3(), _e = new THREE.Vector3(), _q = new THREE.Quatern
 export function setFPWeapon(rig, type, look) {
   if (rig.gun) rig.pivot.remove(rig.gun);
   const g = rig.gun = makeGunModel(type, look, true);
-  const H = HANDS[type] || HANDS.rifle; rig.hands = H;
+  const H = HANDS[type] || HANDS.rifle; rig.hands = H; rig.gunType = type;
   const grip = b2t(H.r.p);
   g.position.copy(grip).multiplyScalar(-1);
   const hold = new THREE.Group(); hold.add(g); rig.pivot.add(hold); rig.gun = hold;
@@ -310,4 +308,134 @@ export function updateFPArms(rig) {
   };
   aim(rig.foreR, rig.wristR, ELBOW_R);
   if (rig.handL.visible) aim(rig.foreL, rig.wristL, rig.elbowL);
+}
+
+// ---------------------------------------------------------------- reloads (shared by first and third person)
+// Returns the support hand's target and the magazine offset (gun-local, three.js units) for reload
+// progress k (0..1), plus how far the gun is tilted. Mag weapons: hand to mag, pull it, fetch a new
+// one, seat it, slap it home. Shotgun: three shells into the loading port. Revolver: hand to the cylinder.
+const _rp = { hand: new THREE.Vector3(), mag: new THREE.Vector3(), blend: 0, tilt: 0, magVis: true, shell: false };
+const ss = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
+const seg = (k, a, b) => ss((k - a) / (b - a));
+export function reloadPose(type, gun, k, rest) {
+  const r = _rp; r.mag.set(0, 0, 0); r.magVis = true; r.shell = false;
+  r.tilt = ss(k / 0.14) * (1 - seg(k, 0.84, 1));
+  const port = gun.userData.port, mag = gun.userData.mag;
+  if (!port) { r.blend = 0; r.hand.copy(rest); return r; }
+  const p0 = (mag ? mag.userData.rest : port.position);
+  if (type === 'shotgun') {
+    const n = 3, u = Math.min(0.999, Math.max(0, (k - 0.1) / 0.75)), i = Math.floor(u * n), f = u * n - i;
+    const down = Math.sin(f * Math.PI);           // down to the shell belt and back up into the port
+    r.hand.copy(port.position).add(new THREE.Vector3(0.04, -0.03 - down * 0.14, 0.04 * down));
+    r.shell = f < 0.8;
+    r.blend = seg(k, 0, 0.1) * (1 - seg(k, 0.85, 0.97));
+    return r;
+  }
+  if (type === 'revolver') {
+    r.hand.copy(port.position).add(new THREE.Vector3(-0.02, -0.03 - 0.12 * Math.sin(seg(k, 0.3, 0.7) * Math.PI), 0));
+    r.blend = seg(k, 0, 0.15) * (1 - seg(k, 0.82, 0.97));
+    return r;
+  }
+  // magazine weapons
+  const out = seg(k, 0.12, 0.3), away = seg(k, 0.3, 0.42), back = seg(k, 0.45, 0.6), seat = seg(k, 0.6, 0.72);
+  const drop = 0.16 * out + 0.22 * away - 0.22 * back - 0.16 * seat;
+  r.mag.set(0, -Math.max(0, drop), 0.03 * Math.max(0, drop));
+  r.magVis = !(k > 0.36 && k < 0.47);
+  r.hand.copy(p0).add(r.mag).add(new THREE.Vector3(0, -0.035, 0.01));
+  const slap = seg(k, 0.72, 0.76) * (1 - seg(k, 0.76, 0.8));
+  r.hand.y -= slap * 0.03;
+  r.blend = seg(k, 0, 0.12) * (1 - seg(k, 0.8, 0.95));
+  return r;
+}
+const shellGeo = new THREE.CylinderGeometry(0.0095, 0.0095, 0.055, 10), shellMat = new THREE.MeshStandardMaterial({ color: 0x8a1410, roughness: 0.5 });
+function shellMesh() { const m = new THREE.Mesh(shellGeo, shellMat); m.rotation.x = Math.PI / 2; m.visible = false; return m; }
+// first person: drive the left hand + magazine from reload progress (k = 0 when not reloading)
+const _rest = new THREE.Vector3(), _hl = new THREE.Vector3();
+export function fpReload(rig, k) {
+  const g = rig.gun?.children[0]; if (!g || !rig.hands) return;
+  const mag = g.userData.mag;
+  if (!rig.handLRest) rig.handLRest = new THREE.Vector3();
+  if (rig.handL.userData.base === undefined || rig.handL.userData.baseFor !== g) { rig.handL.userData.baseFor = g; rig.handLRest.copy(rig.handL.position); rig.handL.userData.base = rig.handL.quaternion.clone(); }
+  if (!rig.shell) { rig.shell = shellMesh(); rig.handL.add(rig.shell); rig.shell.position.set(-0.01, 0.02, -0.03); }
+  if (k <= 0 || WEAPONS[rig.gunType]?.melee) {
+    if (mag) { mag.position.copy(mag.userData.rest); mag.visible = true; }
+    rig.handL.position.copy(rig.handLRest); rig.handL.quaternion.copy(rig.handL.userData.base);
+    rig.shell.visible = false; rig.reloadTilt = 0; rig.pivot.rotation.set(0, 0.035, 0, 'YXZ'); return;
+  }
+  // the hold is offset by -grip, so gun-local points need +g.position to land in hold space
+  const r = reloadPose(rig.gunType || '', g, k, _rest.copy(rig.handLRest).sub(g.position));
+  if (mag) { mag.position.copy(mag.userData.rest).add(r.mag); mag.visible = r.magVis; }
+  _hl.copy(r.hand).add(g.position);
+  rig.handL.position.lerpVectors(rig.handLRest, _hl, r.blend);
+  rig.handL.visible = rig.foreL.visible = true;
+  rig.shell.visible = r.shell && r.blend > 0.5;
+  rig.reloadTilt = r.tilt;
+  // tilt the weapon about its grip (not the camera) so it stays in frame
+  rig.pivot.rotation.set(r.tilt * 0.12, 0.035 + r.tilt * 0.55, r.tilt * 0.4, 'YXZ');
+}
+
+// ---------------------------------------------------------------- third person: two-bone IK
+const V = () => new THREE.Vector3();
+const _S = V(), _E = V(), _W = V(), _T = V(), _P = V(), _d1 = V(), _d2 = V(), _ed = V(), _dir = V(), _pl = V();
+const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _pq = new THREE.Quaternion(), _aim = new THREE.Quaternion(), _rq = new THREE.Quaternion();
+const _ex = new THREE.Euler();
+function rotateBoneWorld(bone, from, to) {
+  _q1.setFromUnitVectors(from, to);
+  bone.getWorldQuaternion(_q2);
+  _q1.multiply(_q2);
+  bone.parent.getWorldQuaternion(_pq).invert();
+  bone.quaternion.copy(_pq.multiply(_q1));
+  bone.updateMatrixWorld(true);
+}
+function ik2(up, fore, hand, target, pole) {
+  up.getWorldPosition(_S); fore.getWorldPosition(_E); hand.getWorldPosition(_W);
+  const a = _S.distanceTo(_E), b = _E.distanceTo(_W);
+  const d = Math.min(a + b - 1e-3, Math.max(Math.abs(a - b) + 1e-3, _S.distanceTo(target)));
+  _dir.copy(target).sub(_S).normalize();
+  const x = (a * a - b * b + d * d) / (2 * d), h = Math.sqrt(Math.max(0, a * a - x * x));
+  _pl.copy(pole).addScaledVector(_dir, -pole.dot(_dir)).normalize();
+  _ed.copy(_S).addScaledVector(_dir, x).addScaledVector(_pl, h);
+  rotateBoneWorld(up, _d1.copy(_E).sub(_S).normalize(), _d2.copy(_ed).sub(_S).normalize());
+  fore.getWorldPosition(_E); hand.getWorldPosition(_W);
+  _T.copy(_S).addScaledVector(_dir, d);
+  rotateBoneWorld(fore, _d1.copy(_W).sub(_E).normalize(), _d2.copy(_T).sub(_E).normalize());
+}
+const _sup = V(), _tmp = V();
+function armsIK(rig, s) {
+  const { bones, rest } = rig;
+  if (!bones['forearm.R'] || !rig.gun) return;
+  for (const n of ['upperarm.L', 'upperarm.R', 'forearm.L', 'forearm.R', 'hand.L', 'hand.R']) bones[n].quaternion.copy(rest[n].q);
+  rig.root.updateMatrixWorld(true);
+  const type = rig.gunType, H = HANDS[type] || HANDS.rifle, melee = !!H.r.melee, pistol = WEAPONS[type]?.slot === 2;
+  rig.model.getWorldQuaternion(_rq);
+  // aim frame: body yaw + view pitch (+ melee swing arcs, + a reload tilt)
+  let px = s.pitch, py = 0, pz = 0, fwd = pistol ? 0.62 : 0.5, side = pistol ? -0.1 : -0.04, drop = pistol ? -0.05 : -0.12;
+  if (melee) {
+    const w = s.swing, e = Math.sin(Math.min(1, w * 1.6) * Math.PI);
+    const kind = WEAPONS[type]?.swing;
+    if (kind === 'slash') { const k = Math.min(1, w * 1.8); px += 0.7 - e * 0.5; pz += (0.9 - k * 1.8) * (w > 0 ? 1 : 0.4); py += w > 0 ? 0.6 - k * 1.2 : 0; side += w > 0 ? 0.15 - k * 0.35 : 0; }
+    else if (kind === 'smash') { const k = Math.min(1, w * 1.5); px += w > 0 ? 1.4 - k * 2.3 : 0.9; drop += w > 0 ? 0.25 - k * 0.3 : 0; }
+    else { px += 0.25; fwd += e * 0.18; drop -= 0.05; }
+  }
+  if (s.reload > 0) { const t = ss(s.reload / 0.14) * (1 - ss((s.reload - 0.84) / 0.16)); px += t * 0.35; pz += t * 0.5; }
+  _aim.copy(_rq).multiply(_q1.setFromEuler(_ex.set(px, py, pz, 'YXZ')));
+  // right hand: in front of the right shoulder along the aim direction
+  bones['upperarm.R'].getWorldPosition(_S); bones['forearm.R'].getWorldPosition(_E); bones['hand.R'].getWorldPosition(_W);
+  const reach = _S.distanceTo(_E) + _E.distanceTo(_W);
+  _T.set(side, drop, -fwd * reach).applyQuaternion(_aim).add(_S);
+  ik2(bones['upperarm.R'], bones['forearm.R'], bones['hand.R'], _T, _P.set(0.6, -1, 0.3).applyQuaternion(_rq));
+  // orient the hand so the gun holder lines up with the aim
+  const hand = bones['hand.R'];
+  _q2.copy(_aim).multiply(_pq.copy(rig.gunHold.quaternion).invert());
+  hand.parent.getWorldQuaternion(_pq).invert();
+  hand.quaternion.copy(_pq.multiply(_q2)); hand.updateMatrixWorld(true);
+  // left hand: the weapon's support point (handguard, foregrip, pistol cup, second hand on the handle)
+  const L = H.l;
+  if (!L) return;
+  _sup.set(L.p[0], L.p[2], -L.p[1]);
+  const g = rig.gun;
+  if (s.reload > 0) { const r = reloadPose(type, g, s.reload, _tmp.copy(_sup)); _sup.lerp(r.hand, r.blend); if (g.userData.mag) { g.userData.mag.position.copy(g.userData.mag.userData.rest).add(r.mag); g.userData.mag.visible = r.magVis; } }
+  else if (g.userData.mag) { g.userData.mag.position.copy(g.userData.mag.userData.rest); g.userData.mag.visible = true; }
+  g.localToWorld(_sup);
+  ik2(bones['upperarm.L'], bones['forearm.L'], bones['hand.L'], _sup, _P.set(-0.6, -1, 0.2).applyQuaternion(_rq));
 }
