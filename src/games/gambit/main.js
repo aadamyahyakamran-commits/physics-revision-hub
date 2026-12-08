@@ -8,6 +8,7 @@ import { playFX, sfx } from './fx.js';
 import { playWalkout } from './walkout.js';
 import { startMove } from './moveanim.js';
 import { playGreatScene } from './greatscene.js';
+import { playMate } from './matescene.js';
 const brilliant3d = () => import('./brilliant3d.js');
 import { BOTS, QUIPS, pick, botAvatar } from './bots.js';
 import './style.css';
@@ -482,6 +483,31 @@ function celebrate(i) {
   S.fxBusyUntil = performance.now() + (kind === 'best' ? 900 : 1700);
 }
 
+// waits for the mating move to land (and any brilliant/great cutscene to finish), then plays CHECKMATE
+async function mateScene(winner, iWon) {
+  const nodes = S.nodes, node = nodes[nodes.length - 1];
+  S.fxBusyUntil = Math.max(S.fxBusyUntil, performance.now() + 400);
+  for (let k = 0; k < 900; k++) {
+    await new Promise(r => setTimeout(r, 100));
+    if (S.nodes !== nodes) return;
+    if (!node.animating && node.cls && performance.now() > S.fxBusyUntil && !document.querySelector('.b3,.gs,.wo,.fx-layer,.fx-text')) break;
+  }
+  if (S.view !== nodes.length - 1) return;
+  const g = new Chess(node.fen), loser = g.turn();
+  let kingSq = null; for (const row of g.board()) for (const p of row) if (p && p.type === 'k' && p.color === loser) kingSq = p.square;
+  const els = [...piecesEl.children];
+  const kingEl = els.find(e => e.dataset.sq === kingSq);
+  if (!kingEl) return;
+  const atk = g.attackers(kingSq, winner);
+  const name = S.mode === 'bot' ? S.bot.name : S.opp?.name || 'Opponent';
+  S.fxBusyUntil = performance.now() + 60000;
+  await new Promise(res => playMate({
+    wrap: wrapEl, kingEl, kingXY: sqXY(kingSq), attackers: atk.map(sqXY), atkEls: atk.map(sq => els.find(e => e.dataset.sq === sq)).filter(Boolean),
+    kingUrl: PIECE(loser, 'k'), win: iWon, loserColor: loser, sub: `${iWon ? 'YOU WIN' : esc(name.toUpperCase()) + ' WINS'} · ${esc(node.san)}`,
+    onDone: () => { S.fxBusyUntil = performance.now() + 200; res(); },
+  }));
+}
+
 function goto(ply) {
   S.view = Math.max(0, Math.min(S.nodes.length - 1, ply));
   S.selected = null;
@@ -518,7 +544,8 @@ function endGame(winner, reason) {
   stopClock();
   const iWon = winner === S.myColor, draw = !winner;
   S.over = { winner, reason, title: draw ? 'Draw' : iWon ? 'You won!' : `${S.mode === 'bot' ? S.bot.name : S.opp?.name || 'Opponent'} won` };
-  sfx.end();
+  const mate = reason === 'checkmate' && S.fxMode !== 'off' && S.view === S.nodes.length - 1;
+  if (!mate) sfx.end();
   const chess = Account.data.chess;
   let coins = 0, ratingNote = '';
   if (S.mode === 'bot') {
@@ -546,7 +573,8 @@ function endGame(winner, reason) {
   const banner = document.createElement('div');
   banner.className = 'banner';
   banner.innerHTML = `<div class="bx"><h2>${esc(S.over.title)}</h2><p>by ${esc(reason)}${ratingNote ? '<br>' + esc(ratingNote) : ''}</p>${quip ? `<p class="chat">${esc(S.mode === 'bot' ? S.bot.name + ': ' : '')}“${esc(quip)}”</p>` : ''}<button class="btn primary" id="rv">Game review</button></div>`;
-  setTimeout(() => { wrapEl.appendChild(banner); banner.querySelector('#rv').onclick = () => banner.remove(); }, 900);
+  const showBanner = () => { wrapEl.appendChild(banner); banner.querySelector('#rv').onclick = () => banner.remove(); };
+  if (mate) mateScene(winner, iWon).then(showBanner); else setTimeout(showBanner, 900);
   renderBars(); renderSide();
 }
 
@@ -725,10 +753,20 @@ window.__gambit = { S, makeMove, startBotGame, classifyNode, celebrate, playFX: 
     const mv = S.game.move({ from, to, promotion: 'q' });
     const node = { fen: S.game.fen(), san: mv.san, move: mv, prevFen: fen };
     S.nodes.push(node); S.view = 1;
-    const styl = {}; renderBoard(mv, styl); node.cls = { kind, sac };
+    const styl = {}; renderBoard(mv, styl); node.cls = { kind, sac, acc: 100 };
     const c = startMove({ el: styl.el, from: styl.from, to: styl.to, wrap: wrapEl, ghost: styl.ghost });
     await new Promise(r => setTimeout(r, 300));
     await c.go(kind); renderHighlights(); celebrate(1);
+  },
+  // checkmate scene: __gambit.mate() plays a quick scholar's mate as white, __gambit.mate(false) gets you mated
+  mate: async (win = true) => {
+    S.colorPick = 'w'; await startBotGame();
+    const seq = win ? [['e2', 'e4'], ['e7', 'e5'], ['f1', 'c4'], ['b8', 'c6'], ['d1', 'h5'], ['g8', 'f6'], ['h5', 'f7']] : [['f2', 'f3'], ['e7', 'e5'], ['g2', 'g4'], ['d8', 'h4']];
+    for (const [f, t] of seq.slice(0, -1)) { const prevFen = S.game.fen(); const mv = S.game.move({ from: f, to: t }); S.nodes.push({ fen: S.game.fen(), san: mv.san, uci: f + t, move: mv, prevFen, cls: { kind: 'book', acc: 100 } }); }
+    S.view = S.nodes.length - 1; renderBoard(); renderSide();
+    await new Promise(r => setTimeout(r, 500));
+    const [f, t] = seq[seq.length - 1];
+    makeMove({ from: f, to: t }, win);
   },
   // fly a piece with a given rating's movement on the current board: __gambit.moveAs('blunder', 'e2', 'e4')
   moveAs: (kind, from, to) => { const el = [...piecesEl.children].find(e => e.dataset.sq === from); if (!el) return; const c = startMove({ el, from: sqXY(from), to: sqXY(to), wrap: wrapEl }); return new Promise(r => setTimeout(r, 400)).then(() => c.go(kind)); },
