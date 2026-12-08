@@ -97,7 +97,7 @@ export function makeCarModel(color = 0xc6ff2e, { ghost = false } = {}) {
   return car;
 }
 
-const G = new THREE.Vector3(0, -24, 0); // arcade gravity
+const G = new THREE.Vector3(0, -30, 0); // arcade gravity
 const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
 
 export class CarPhysics {
@@ -148,37 +148,43 @@ export class CarPhysics {
       this.f.addScaledVector(this.n, -this.f.dot(this.n)).normalize();
       const fwdSpeed = this.v.dot(this.f);
       const side = tmp2.crossVectors(this.n, this.f).normalize();
-      // steering: yaw around the surface normal, capped by what the tyres can hold.
-      // Like Polytrack: flat out you can only turn gently, so tight corners need a lift, a brake or a drift.
+      // steering: the nose can rotate faster than the tyres can drag the car round, so the back steps out
+      // and you drift; let go (or counter-steer) and the grip pulls the car straight again.
       const drifting = input.drift && sp > 14;
       this.drift += ((drifting ? 1 : 0) - this.drift) * Math.min(1, dt * 7);
-      const GRIP = 36;                                       // m/s² of cornering the tyres hold
-      const want = input.steer * (2.6 - Math.min(1.1, sp / 70));
-      const cap = (GRIP * (1 + this.drift * 0.75)) / Math.max(6, sp);
+      const want = input.steer * (2.5 - Math.min(1.0, sp / 110)) * (1 + this.drift * 0.35);
+      const cap = (94 * (1 + this.drift * 0.7)) / Math.max(8, sp);
       const yawRate = Math.max(-cap, Math.min(cap, want)) * Math.min(1, Math.abs(fwdSpeed) / 5) * Math.sign(fwdSpeed || 1);
       this.f.applyAxisAngle(this.n, -yawRate * dt).normalize();
+      // never let the car swap ends: keep the nose within ~50° of where it's actually going
+      if (sp > 10 && fwdSpeed > 0) {
+        const vh = tmp.copy(this.v).addScaledVector(this.n, -this.v.dot(this.n)).normalize();
+        const ang = Math.acos(Math.max(-1, Math.min(1, vh.dot(this.f))));
+        if (ang > 0.87) { const ax = tmp.crossVectors(this.f, vh).normalize(); this.f.applyAxisAngle(ax, ang - 0.87).normalize(); }
+      }
       this.steerVis += (input.steer - this.steerVis) * Math.min(1, dt * 10);
-      this.understeer = Math.abs(want) > cap * 1.05 && sp > 20 ? Math.min(1, (Math.abs(want) - cap) / cap) : 0;
       // engine / brakes
-      const vmax = 86;
-      if (input.throttle > 0) this.v.addScaledVector(this.f, input.throttle * 24 * Math.max(0.05, 1 - fwdSpeed / vmax) * dt);
+      const vmax = 122;
+      if (input.throttle > 0) this.v.addScaledVector(this.f, input.throttle * 34 * Math.max(0.05, 1 - fwdSpeed / vmax) * dt);
       if (input.brake > 0) {
-        if (fwdSpeed > 1) this.v.addScaledVector(this.f, -58 * dt);
+        if (fwdSpeed > 1) this.v.addScaledVector(this.f, -72 * dt);
         else this.v.addScaledVector(this.f, -18 * Math.max(0, 1 + fwdSpeed / 14) * dt);
       }
-      // grip: sideways velocity is removed at most GRIP_LAT m/s² (so you slide when you ask for too much)
+      // grip: sideways velocity is removed at most latGrip m/s², so asking for more than that slides
       const lat = this.v.dot(side);
-      const latGrip = this.drift > 0.5 ? 15 : 48;
-      const fix = Math.min(Math.abs(lat), latGrip * dt + Math.abs(lat) * (1 - Math.exp(-(sp < 8 ? 10 : 2) * dt)));
+      const latGrip = this.drift > 0.5 ? 22 : 44;
+      const fix = Math.min(Math.abs(lat), latGrip * dt + Math.abs(lat) * (1 - Math.exp(-(sp < 10 ? 10 : 1.2) * dt)));
       this.v.addScaledVector(side, -Math.sign(lat) * fix);
       this.slip = Math.abs(lat);
-      // rolling resistance, drag and drift scrub
-      this.v.multiplyScalar(1 - (0.1 + (input.throttle ? 0 : 0.35) + this.drift * 0.22) * dt * (sp < 3 && !input.throttle ? 4 : 1) - 0.00011 * sp * dt);
+      this.slipAngle = Math.atan2(lat, Math.max(1, Math.abs(fwdSpeed)));
+      this.understeer = Math.min(1, Math.max(0, (this.slip - 4) / 14));
+      // rolling resistance, drag and the speed you burn sliding sideways
+      this.v.multiplyScalar(1 - (0.08 + (input.throttle ? 0 : 0.3) + Math.min(0.5, Math.abs(this.slipAngle) * 0.55)) * dt * (sp < 3 && !input.throttle ? 4 : 1) - 0.00006 * sp * dt);
       // boost pads
       if (t.flags[k].boost && this.time - this.lastBoost > 0.6) {
         this.lastBoost = this.time;
         const fs = Math.max(this.v.dot(this.f), 0);
-        this.v.addScaledVector(this.f, Math.min(26, Math.max(0, 104 - fs)));
+        this.v.addScaledVector(this.f, Math.min(34, Math.max(0, 158 - fs)));
         this.onBoost?.();
       }
       // gravity along the surface + normal force check

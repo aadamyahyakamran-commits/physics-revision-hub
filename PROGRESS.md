@@ -28,6 +28,13 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 ## Stubbed / not done
 - Google sign-in needs your own Firebase project (SETUP.md, ~5 minutes). Until then: local profiles, and the racing "world record" only covers profiles in that browser.
 
+## Racer: neon megacity + drift + 400 km/h
+- All five tracks now run through an invented neon megacity at night (no real game's names or logos): ~650-1900 towers with lit windows from one instanced shader, invented neon signs (EN + JP) on the faces looking at the track, holo billboards, street lights, flying traffic, rain, purple haze, wet reflective road picking up neon from a generated environment map, glowing edge strips and neon arch gates.
+- Graphics: stronger bloom plus a speed pass (radial blur, chromatic split, vignette) that ramps with speed; car underglow, headlights lighting the road, tail-light trails, tyre smoke while sliding. The camera shakes above ~300 km/h and the FOV opens to ~100°. Low quality (Chromebook) skips bloom, blur, rain, traffic and car lights.
+- Speed: top speed ~440 km/h, boost pads up to ~570 km/h. Tracks scaled up 1.8x to fit, roads 13-17 m.
+- Drift handling: the nose can rotate faster than the tyres hold, so the back steps out (~15-25° on normal steering, ~50° holding Space) and grip pulls it straight when you let go. A limiter stops it swapping ends. Sliding costs speed.
+- New track ids again (neonmile, loopdist, skydrop, arcology, razorpass), so records restart. Author times re-set from the autopilot on the new physics.
+
 ## Racer rework (Polytrack-style)
 - Fixed: driving onto the road edge froze the car in place while the speedo climbed (an old "bump back" rule reset its position every tick). The car now slides off the edge and falls; the fall is caught about a second later and you respawn. Tested on all 5 tracks from 4 angles/speeds (tools/veledge.mjs): zero freeze ticks.
 - Handling: tyres hold about 36 m/s² of cornering, so flat out you can only turn gently. Over the limit the car understeers wide (with tyre squeal). Space drift trades grip for rotation and scrubs speed. Stronger brakes, top speed about 310 km/h, a bit softer launch.

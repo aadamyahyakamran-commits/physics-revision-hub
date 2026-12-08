@@ -10,6 +10,8 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { createCarFX } from './carfx.js';
 import './style.css';
 
 mountHeader({ crumb: 'Velocity Line', home: '../index.html' });
@@ -26,11 +28,35 @@ renderer.shadowMap.enabled = Q.shadows;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.95;
 stage.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(72, 1, 0.3, 3500);
 let composer = null;
-if (Q.level !== 'low') { composer = new EffectComposer(renderer); composer.addPass(new RenderPass(scene, camera)); composer.addPass(new UnrealBloomPass(new THREE.Vector2(512, 512), 0.45, 0.45, 0.85)); composer.addPass(new OutputPass()); }
+// speed blur: radial zoom blur + chromatic split + vignette that ramp up with speed
+const SpeedShader = {
+  uniforms: { tDiffuse: { value: null }, uAmt: { value: 0 }, uC: { value: new THREE.Vector2(0.5, 0.46) } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float uAmt; uniform vec2 uC; varying vec2 vUv;
+    void main(){
+      vec2 d = vUv - uC; float r = length(d);
+      float k = uAmt * smoothstep(0.12, 0.75, r);
+      vec3 acc = vec3(0.0);
+      for (int i = 0; i < 10; i++) { float s = 1.0 - float(i) * 0.0085 * k * 4.0; vec2 uv = uC + d * s;
+        acc.r += texture2D(tDiffuse, uv + d * k * 0.012).r; acc.g += texture2D(tDiffuse, uv).g; acc.b += texture2D(tDiffuse, uv - d * k * 0.012).b; }
+      vec3 c = acc / 10.0;
+      c *= 1.0 - uAmt * 0.55 * smoothstep(0.35, 0.95, r);
+      gl_FragColor = vec4(c, 1.0);
+    }`,
+};
+let speedPass = null;
+if (Q.level !== 'low') {
+  composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  composer.addPass(new UnrealBloomPass(new THREE.Vector2(512, 512), 0.6, 0.45, 0.82));
+  speedPass = new ShaderPass(SpeedShader); composer.addPass(speedPass);
+  composer.addPass(new OutputPass());
+}
 function resize() { const w = stage.clientWidth, h = stage.clientHeight; renderer.setSize(w, h); composer?.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize); resize();
 
@@ -135,7 +161,7 @@ async function showMenu() {
   const pbs = Account.data.racer.pbs;
   ov.innerHTML = `<div class="panel">
     <h1>VELOCITY <span>LINE</span></h1>
-    <p class="sub">Narrow roads, no walls, real braking. Fall off and you're back at the last checkpoint with the speed you had there. Chase bronze, silver, gold and the author time.</p>
+    <p class="sub">Five districts of a neon megacity, 400+ km/h, no walls. Throw it sideways into the corners, and if you fall you're back at the last checkpoint at the speed you had there. Chase bronze, silver, gold and the author time.</p>
     <div class="tracks">${TRACKS.map((t, i) => `
       <button class="trk ${i === st.trackIdx ? 'on' : ''}" data-i="${i}">
         <div class="pv" style="background:linear-gradient(160deg, ${t.sky[0]}, ${t.sky[1]})">${previewSVG(t)}</div>
@@ -173,6 +199,8 @@ function loadTrack() {
   st.carColor = st.color;
   st.carModel = makeCarModel(CAR_COLORS.find(c => c.id === st.color).hex);
   scene.add(st.carModel);
+  st.carFX?.dispose();
+  st.carFX = createCarFX(scene, st.carModel, CAR_COLORS.find(c => c.id === st.color).hex, Q);
   st.ghostModel = makeCarModel(0xffffff, { ghost: true });
   st.ghostModel.visible = false;
   scene.add(st.ghostModel);
@@ -225,6 +253,7 @@ function updateCpInfo() {
 function respawn() {
   const idx = st.lastCp;
   st.phys.place(idx, st.cpSpeed);
+  st.carFX?.reset();
   audio.blip(300, 0.15, 0.1);
 }
 
@@ -364,7 +393,7 @@ function makeTag(text) {
 }
 
 // ---------------- camera & model sync
-const tmpV = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), camUp = new THREE.Vector3(0, 1, 0);
+const tmpV = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), camUp = new THREE.Vector3(0, 1, 0), camOff = new THREE.Vector3(0, 3, -7), lookOff = new THREE.Vector3(0, 1, 6);
 function syncCarModel(dt) {
   const ph = st.phys, m = st.carModel;
   m.position.copy(ph.p);
@@ -381,18 +410,24 @@ function syncCarModel(dt) {
 function placeCamera(snap, dt = 0.016) {
   const ph = st.phys;
   const sp = ph.speed();
-  const back = 6.6 + sp * 0.028, upOff = 2.3 + sp * 0.01;
+  const back = 5.9 + sp * 0.009, upOff = 2.0 + sp * 0.004;
   const dir = ph.grounded ? ph.f : tmpV.copy(ph.v).setLength(1).lerp(ph.f, 0.5).normalize();
   const want = ph.p.clone().addScaledVector(dir, -back).addScaledVector(ph.n, upOff);
   const look = ph.p.clone().addScaledVector(dir, 6).addScaledVector(ph.n, 1.4);
-  if (snap) { camPos.copy(want); camLook.copy(look); camUp.copy(ph.n); }
+  // follow in the car's own frame so the camera never falls behind at 400+ km/h; only the angle eases
+  want.sub(ph.p); look.sub(ph.p);
+  if (snap) { camOff.copy(want); lookOff.copy(look); camUp.copy(ph.n); }
   else {
-    const k = 1 - Math.exp(-dt * 9);
-    camPos.lerp(want, k); camLook.lerp(look, 1 - Math.exp(-dt * 14)); camUp.lerp(ph.grounded ? ph.n : new THREE.Vector3(0, 1, 0), 1 - Math.exp(-dt * 4)).normalize();
+    camOff.lerp(want, 1 - Math.exp(-dt * 7)); lookOff.lerp(look, 1 - Math.exp(-dt * 12));
+    camUp.lerp(ph.grounded ? ph.n : new THREE.Vector3(0, 1, 0), 1 - Math.exp(-dt * 4)).normalize();
   }
+  camPos.copy(ph.p).add(camOff); camLook.copy(ph.p).add(lookOff);
   camera.position.copy(camPos); camera.up.copy(camUp); camera.lookAt(camLook);
-  const fov = 70 + Math.min(20, sp * 0.22);
-  if (Math.abs(camera.fov - fov) > 0.1) { camera.fov += (fov - camera.fov) * 0.1; camera.updateProjectionMatrix(); }
+  // above ~300 km/h the camera starts to shake
+  const shake = Math.max(0, sp - 80) * 0.0016;
+  if (shake > 0 && st.mode === 'race') { camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; camera.rotation.z += (Math.random() - 0.5) * shake * 0.05; }
+  const fov = 70 + Math.min(32, sp * 0.26);
+  if (Math.abs(camera.fov - fov) > 0.1) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 5); camera.updateProjectionMatrix(); }
   // shadow follows car
   const sun = st.world?.sun;
   if (sun) { sun.position.copy(ph.p).add(new THREE.Vector3(60, 120, 30)); sun.target.position.copy(ph.p); }
@@ -463,6 +498,9 @@ function frame(now) {
     audio.squeal(st.mode === 'race' && st.phys.grounded ? Math.max(st.phys.understeer || 0, Math.min(1, ((st.phys.slip || 0) - 3) / 8), st.phys.drift > 0.5 ? 0.6 : 0) : 0);
   } else audio.set(0, false);
   syncCarModel(dt);
+  st.world?.update?.(dt, now / 1000, camera, st.phys.v);
+  st.carFX?.update(st.phys, dt, st.mode === 'race');
+  if (speedPass) speedPass.uniforms.uAmt.value += ((st.mode === 'race' ? Math.max(0, Math.min(1, (st.phys.speed() - 50) / 80)) : 0) - speedPass.uniforms.uAmt.value) * Math.min(1, dt * 4);
   if (st.mode === 'menu' || st.mode === 'lobby') {
     // slow orbit around the car on the start line
     const a = now / 6000, ph = st.phys;
@@ -478,7 +516,7 @@ function frame(now) {
   }
   updateRemoteCars();
   if (composer) composer.render(); else renderer.render(scene, camera);
-  const sl = hud.querySelector('.speedlines'); if (sl) sl.style.opacity = st.mode === 'race' ? Math.max(0, Math.min(0.7, (st.phys.speed() - 45) / 40)) : 0;
+  const sl = hud.querySelector('.speedlines'); if (sl) sl.style.opacity = st.mode === 'race' ? Math.max(0, Math.min(0.8, (st.phys.speed() - 60) / 60)) : 0;
 }
 
 // ---------------- boot

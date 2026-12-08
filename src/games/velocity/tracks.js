@@ -5,13 +5,14 @@ import * as THREE from 'three';
 const DEG = Math.PI / 180;
 
 class Turtle {
-  constructor(width = 12) { this.p = new THREE.Vector3(0, 6, 0); this.yaw = 0; this.pts = []; this.width = width; this.emit({}); }
+  constructor(width = 12, S = 1) { this.S = S; this.p = new THREE.Vector3(0, 6, 0); this.yaw = 0; this.pts = []; this.width = width; this.emit({}); }
   w(width) { this.width = width; return this; }
   dir() { return new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)); }
   right() { return new THREE.Vector3(-Math.cos(this.yaw), 0, Math.sin(this.yaw)); }
   emit(flags) { this.pts.push({ p: this.p.clone(), bank: flags.bank || 0, flags: { ...flags }, width: flags.width || this.width }); }
   // straight with optional climb (smoothstepped)
   straight(len, dy = 0, flags = {}) {
+    len *= this.S; dy *= this.S;
     const n = Math.max(2, Math.round(len / 4)), start = this.p.clone(), d = this.dir();
     for (let i = 1; i <= n; i++) {
       const t = i / n, s = t * t * (3 - 2 * t);
@@ -22,9 +23,10 @@ class Turtle {
   }
   // arc turn: angle in degrees (+ = left, - = right), radius in metres
   turn(angle, radius, { dy = 0, bank = null, ...flags } = {}) {
+    radius *= this.S; dy *= this.S;
     const n = Math.max(3, Math.round(Math.abs(angle * DEG) * radius / 4));
     const startY = this.p.y, sgn = Math.sign(angle);
-    const autoBank = bank ?? Math.min(28, 1800 / radius);
+    const autoBank = bank ?? Math.min(30, 3200 / radius);
     for (let i = 1; i <= n; i++) {
       const dyaw = angle * DEG / n;
       // move along chord of a small arc step
@@ -40,6 +42,7 @@ class Turtle {
     return this;
   }
   loop(radius = 16, offset = 18, flags = {}) {
+    radius *= this.S * 1.25; offset *= this.S * 1.25;
     const start = this.p.clone(), d = this.dir(), r = this.right();
     const n = Math.round(2 * Math.PI * radius / 3);
     for (let i = 1; i <= n; i++) {
@@ -55,7 +58,7 @@ class Turtle {
   jump(gapLen, rise = 3, drop = -2) {
     this.straight(24, Math.min(rise, 2.2));
     this.gap(gapLen);
-    this.p.y += drop;
+    this.p.y += drop * this.S;
     const w = this.width; this.width = w + 3;
     this.straight(40, -3);
     this.width = w;
@@ -64,42 +67,43 @@ class Turtle {
 }
 
 // ---- the tracks
+// All five run through the same invented neon megacity at night, one district each.
 // Polytrack rules: narrow road, no rails on corners (only loops have them), fall off and you're back
 // at the last checkpoint carrying the speed you had there. Medal times come from the autopilot
 // (tools/velbot.mjs) driving the real physics: author ≈ a clean bot lap, gold +5%, silver +18%, bronze +40%.
 export const TRACKS = [
   {
-    id: 'sunrise_v2', author: 24230, name: 'Sunrise Sprint', diff: 'Easy', sky: ['#7ec8ff', '#ffe7c4'], ground: '#7fc26b', width: 14,
+    id: 'neonmile', author: 28570, name: 'Neon Mile', diff: 'Easy', sky: ['#07051a', '#4a1a6e'], neon: ['#ff2bd6', '#22e8ff'], haze: '#2a0f45', night: true, width: 17,
     build: t => t.straight(70).straight(16, 0, { boost: true }).straight(50).turn(-90, 46).straight(60, 6).turn(40, 50).turn(-40, 50)
       .straight(20).straight(14, 0, { boost: true }).jump(24, 3, -3).turn(140, 52, { dy: -6 }).straight(50).turn(-60, 70)
       .straight(14, 0, { boost: true }).straight(70).turn(165, 30).straight(60).straight(14, 0, { boost: true }).straight(60).straight(20, 0, { finish: true }),
   },
   {
-    id: 'loopline_v2', author: 29470, name: 'Loop Line', diff: 'Medium', sky: ['#4f7dff', '#ffd2f1'], ground: '#6bb7a1', width: 12,
+    id: 'loopdist', author: 35730, name: 'Loop District', diff: 'Medium', sky: ['#050816', '#123a5e'], neon: ['#22e8ff', '#f8ff3a'], haze: '#0c2238', night: true, width: 15,
     build: t => t.straight(60).straight(16, 0, { boost: true }).straight(40).loop(17, 20).straight(40).turn(95, 40).straight(50, 10)
       .turn(-50, 36).turn(50, 36).straight(20).turn(-90, 34, { dy: 4 }).straight(14, 0, { boost: true }).jump(28, 2, -6)
       .turn(170, 36, { dy: -6 }).straight(30).straight(14, 0, { boost: true }).loop(19, 22).straight(50).turn(-70, 45).turn(70, 45)
       .straight(40).straight(20, 0, { finish: true }),
   },
   {
-    id: 'canyon_v2', author: 28710, name: 'Canyon Drop', diff: 'Medium', sky: ['#ff9a5a', '#ffe3a8'], ground: '#d9a066', width: 12,
+    id: 'skydrop', author: 33930, name: 'Skyline Drop', diff: 'Medium', sky: ['#0d0512', '#6a1c2e'], neon: ['#ff4d3d', '#ffc531'], haze: '#3a1020', night: true, width: 15,
     build: t => t.straight(50).straight(100, 28).straight(20).turn(-90, 38).straight(14, 0, { boost: true }).straight(90, -24).straight(20)
       .turn(130, 36, { dy: -6 }).straight(26).jump(32, 4, -9).turn(-90, 30).turn(90, 30).straight(14, 0, { boost: true }).straight(50)
       .turn(180, 32, { dy: 10 }).straight(36, -8).turn(-45, 40).turn(45, 40).straight(14, 0, { boost: true }).jump(36, 3, -4)
       .straight(50).straight(20, 0, { finish: true }),
   },
   {
-    id: 'neon_v2', author: 32600, name: 'Neon Spiral', diff: 'Hard', sky: ['#0b1040', '#6a2a8a'], ground: '#1a1d3a', night: true, width: 11,
+    id: 'arcology', author: 39330, name: 'Arcology Spiral', diff: 'Hard', sky: ['#060312', '#3d1a7a'], neon: ['#b15cff', '#22e8ff'], haze: '#1c0d3d', night: true, width: 14,
     build: t => t.straight(50).straight(16, 0, { boost: true }).turn(270, 40, { dy: 34 }).straight(30).turn(-110, 28).straight(14, 0, { boost: true })
       .loop(18, 22).straight(36).turn(80, 26, { bank: 30 }).turn(-80, 26, { bank: 30 }).straight(10).jump(32, 3, -12)
       .turn(-200, 34, { dy: -18 }).straight(14, 0, { boost: true }).loop(16, 20).straight(24).turn(90, 24).turn(-90, 24)
       .straight(60, -10).straight(20, 0, { finish: true }),
   },
   {
-    id: 'razor', author: 32700, name: 'Razor Ridge', diff: 'Hard', sky: ['#1c2a3a', '#f0b27a'], ground: '#556070', width: 10,
+    id: 'razorpass', author: 39000, name: 'Razor Overpass', diff: 'Hard', sky: ['#04070c', '#0f4a4a'], neon: ['#2bff88', '#ff2bd6'], haze: '#06261f', night: true, width: 13,
     build: t => t.straight(50).straight(14, 0, { boost: true }).straight(60).turn(-90, 22).straight(40, 4).turn(90, 22).straight(30)
       .turn(90, 22).straight(14, 0, { boost: true }).straight(50, 8).jump(30, 3, -5).turn(-120, 26).straight(20).turn(60, 30).turn(-60, 30)
-      .straight(14, 0, { boost: true }).straight(70, -10).turn(180, 24).straight(40).w(9).turn(-35, 40).turn(35, 40).turn(-35, 40).w(10)
+      .straight(14, 0, { boost: true }).straight(70, -10).turn(180, 24).straight(40).w(12).turn(-35, 40).turn(35, 40).turn(-35, 40).w(13)
       .straight(14, 0, { boost: true }).jump(34, 3, -8).turn(90, 22).straight(30).turn(-90, 22).straight(50).straight(20, 0, { finish: true }),
   },
 ];
@@ -116,7 +120,7 @@ export const nextMedal = (def, ms) => { const have = medalFor(def, ms); const i 
 
 // ---- dense sampling with frames
 export function buildTrack(def) {
-  const t = new Turtle(def.width || 12);
+  const t = new Turtle(def.width || 12, def.scale || 1.8);
   def.build(t);
   const ctrl = t.pts;
   const curve = new THREE.CatmullRomCurve3(ctrl.map(c => c.p), false, 'centripetal');
