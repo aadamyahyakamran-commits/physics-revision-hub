@@ -39,11 +39,11 @@ function rawHeight(x, z) {
   }
   const warp = fbm(x * 0.00021 + 3.1, z * 0.00021 - 7.7, 3) * 0.35;
   const coast = m + warp * 0.35 - 0.18;
-  if (coast <= 0) return -60 + coast * 260;
+  if (coast <= 0) return Math.max(-80, coast * 320);   // continuous shelf: no 60 m cliff at the waterline, so coasts are smooth
   const land = Math.min(1, coast * 2.2);
   const hills = fbm(x * 0.0007, z * 0.0007, 5) * 0.5 + 0.5;
   const rid = ridged(x * 0.00042 + 5.5, z * 0.00042 + 1.2, 5);
-  let h = land * (25 + hills * 160 + Math.pow(rid, 1.6) * peak * Math.min(1, coast * 1.4));
+  let h = land * (25 + hills * 160 + Math.pow(rid, 1.6) * peak * Math.min(1, coast * 1.4)) * Math.min(1, coast * 6);
   // flatten the bases
   for (const b of BASES) { const d = Math.hypot(x - b.x, z - b.z); if (d < 900) { const k = THREE.MathUtils.smoothstep(d, 450, 900); h = BASE_H * (1 - k) + h * k; } }
   return h;
