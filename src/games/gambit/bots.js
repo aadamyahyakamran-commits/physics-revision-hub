@@ -1,0 +1,25 @@
+// Bot ladder. Low bots mix in random moves; mid bots use Skill Level; strong bots use UCI_Elo.
+export const BOTS = [
+  { id: 'pip',     name: 'Pip',        rating: 250,  piece: 'wP', bg: '#7fc8a9', blurb: 'Just learned how the horse moves.', random: 0.55, skill: 0, depth: 1 },
+  { id: 'dot',     name: 'Dot',        rating: 450,  piece: 'wN', bg: '#f2b5d4', blurb: 'Loves attacking. Forgets defending.', random: 0.35, skill: 0, depth: 2 },
+  { id: 'rook',    name: 'Rookie Ray', rating: 650,  piece: 'wR', bg: '#9ec1ff', blurb: 'Castles every game, no matter what.', random: 0.2, skill: 1, depth: 3 },
+  { id: 'sable',   name: 'Sable',      rating: 850,  piece: 'bB', bg: '#c7b8ff', blurb: 'Sneaky diagonals. Watch the long bishop.', random: 0.1, skill: 3, depth: 4 },
+  { id: 'knox',    name: 'Knox',       rating: 1050, piece: 'bN', bg: '#ffcf8a', blurb: 'Forks first, asks questions later.', random: 0.04, skill: 5, depth: 5 },
+  { id: 'vera',    name: 'Vera',       rating: 1300, piece: 'wQ', bg: '#ffa3a3', blurb: 'Solid club player. Punishes hanging pieces.', skill: 8, depth: 7 },
+  { id: 'duchess', name: 'The Duchess',rating: 1500, piece: 'bQ', bg: '#e0c3fc', blurb: 'Elegant, positional, patient.', elo: 1500, movetime: 600 },
+  { id: 'titan',   name: 'Titan',      rating: 1800, piece: 'bR', bg: '#b8e994', blurb: 'Grinds you down in the endgame.', elo: 1800, movetime: 700 },
+  { id: 'oracle',  name: 'Oracle',     rating: 2200, piece: 'wK', bg: '#8fe3ff', blurb: 'Sees ten moves ahead. Maybe eleven.', elo: 2200, movetime: 900 },
+  { id: 'sing',    name: 'Singularity',rating: 3200, piece: 'bK', bg: '#c6ff2e', blurb: 'Full-strength engine. Good luck.', skill: 20, movetime: 1500 },
+];
+
+export const QUIPS = {
+  start: ['Good luck!', 'Let\'s play.', 'I\'ve been practising.', 'Ready when you are.', 'Show me what you\'ve got.'],
+  win: ['GG! Want a rematch?', 'That one was mine.', 'Better luck next time 😭', 'Checkmate. Again?'],
+  lose: ['Well played!', 'You got me there.', 'Okay, okay, you\'re good.', 'I demand a rematch.'],
+  draw: ['A fair result.', 'Peace treaty signed.', 'Nobody blinked.'],
+};
+export const pick = a => a[(Math.random() * a.length) | 0];
+
+export function botAvatar(bot, size = 44) {
+  return `<span class="bav" style="width:${size}px;height:${size}px;background:${bot.bg}"><img src="../pieces/${bot.piece}.svg" alt=""></span>`;
+}

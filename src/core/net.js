@@ -16,8 +16,16 @@ export class Room {
     this.handlers = {};
     this.myId = Math.random().toString(36).slice(2, 9);
   }
-  on(ev, fn) { (this.handlers[ev] ||= []).push(fn); return this; }
-  fire(ev, ...a) { (this.handlers[ev] || []).forEach(f => f(...a)); }
+  on(ev, fn) {
+    (this.handlers[ev] ||= []).push(fn);
+    if (ev === 'msg' && this.backlog?.length) { const b = this.backlog; this.backlog = []; b.forEach(a => fn(...a)); }
+    return this;
+  }
+  fire(ev, ...a) {
+    const hs = this.handlers[ev] || [];
+    if (ev === 'msg' && !hs.length) { (this.backlog ||= []).push(a); return; }
+    hs.forEach(f => f(...a));
+  }
 
   host(maxPlayers = 8) {
     this.isHost = true;
