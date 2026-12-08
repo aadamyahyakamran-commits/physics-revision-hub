@@ -1,10 +1,6 @@
 // SKYFRONT: jet combat over a shared archipelago. Everyone who opens the game joins the same
 // world (one well-known PeerJS room); bots fill the empty seats. War Thunder-style mouse aim.
 import * as THREE from 'three';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { mountHeader, esc, toast, coinToast } from '../../core/ui.js';
 import { Account } from '../../core/account.js';
 import { Room } from '../../core/net.js';
@@ -33,13 +29,9 @@ stage.appendChild(renderer.domElement);
 const canvas = renderer.domElement;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(70, 1, 0.5, 300000);
-let composer = null;
-if (Q.level !== 'low') {
-  composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene, camera));
-  composer.addPass(new UnrealBloomPass(new THREE.Vector2(512, 512), 0.4, 0.4, 3.2));   // high threshold: only fire, tracers and the sun bloom, not the whole bright sky
-  composer.addPass(new OutputPass());
-}
+// no bloom here: the physical sky's sun is so bright that any bloom pass smears a white veil over
+// the whole frame whenever you face it. Tracers and fire are already over-bright so they still pop.
+const composer = null;
 const hud = document.createElement('canvas'); hud.className = 'hudc'; stage.appendChild(hud);
 const hx = hud.getContext('2d');
 const ui = document.createElement('div'); ui.className = 'ui'; stage.appendChild(ui);
