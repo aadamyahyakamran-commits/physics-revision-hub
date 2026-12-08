@@ -6,7 +6,7 @@ const GAMES = [
   { id: 'gambit', name: 'GAMBIT', tag: 'Chess with move ratings', blurb: 'Climb a ladder of ten bots, get every move rated live, and earn the Brilliant.', chips: ['Bots', 'Friends', 'Analysis'], color: '#81b64c', stat: d => `Rating ${d.chess.rating} · ${d.chess.wins} wins` },
   { id: 'velocity', name: 'VELOCITY LINE', tag: '3D time-trial racer', blurb: 'Loops, jumps and banked turns at 300 km/h. Chase your PB, the world record, or your friends.', chips: ['3D', 'Records', 'Friends'], color: '#36dcff', stat: d => `${Object.keys(d.racer.pbs).length} tracks with a PB` },
   { id: 'starforge', name: 'STARFORGE', tag: 'Idle clicker', blurb: 'Click a dying star back to life, build an empire around it, then blow it up for more.', chips: ['Idle', 'Prestige'], color: '#ffc531', stat: d => d.clicker ? `${fmt(d.clicker.supernovas || 0)} supernovas` : 'Not started' },
-  { id: 'horde', name: 'HORDEBREAKER', tag: 'Neon horde survival', blurb: 'Survive ten minutes against an endless neon swarm. Stack weapons, break the boss, go again.', chips: ['Roguelite', 'Arcade'], color: '#ff7a3d', stat: d => d.horde.runs ? `Best ${Math.floor(d.horde.bestTime / 60)}:${String(d.horde.bestTime % 60).padStart(2, '0')} · ${d.horde.wins} wins` : 'Not played yet' },
+  { id: 'skyfront', name: 'SKYFRONT', tag: 'Jet combat', blurb: 'F-16, MiG-29, Su-27, Mirage and a B-2 in one shared sky. Mouse-aim dogfights, heat-seekers, bombing runs on enemy bases.', chips: ['3D', 'Online', 'Bots'], color: '#4ab0ff', stat: d => d.skyfront?.sorties ? `${d.skyfront.kills} kills · ${d.skyfront.bases} bases` : 'Not flown yet' },
 ];
 
 const css = `

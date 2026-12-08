@@ -27,15 +27,16 @@ export class Room {
     hs.forEach(f => f(...a));
   }
 
-  host(maxPlayers = 8) {
+  // fixedCode: a well-known room everyone can find (Skyfront's single shared world)
+  host(maxPlayers = 8, fixedCode = null) {
     this.isHost = true;
     return new Promise((resolve, reject) => {
       const tryOpen = (attempt) => {
-        this.code = makeCode();
+        this.code = fixedCode || makeCode();
         const peer = new Peer(peerId(this.game, this.code), { debug: 0 });
         peer.on('open', () => { this.peer = peer; resolve(this.code); });
         peer.on('error', e => {
-          if (e.type === 'unavailable-id' && attempt < 4) { peer.destroy(); tryOpen(attempt + 1); }
+          if (e.type === 'unavailable-id' && attempt < 4 && !fixedCode) { peer.destroy(); tryOpen(attempt + 1); }
           else if (!this.peer) reject(e); else this.fire('error', e);
         });
         peer.on('connection', conn => {
@@ -73,6 +74,7 @@ export class Room {
         });
         conn.on('close', () => this.fire('hostleft'));
       });
+      peer.on('disconnected', () => this.fire('hostleft'));
       peer.on('error', e => { clearTimeout(timer); if (e.type === 'peer-unavailable') reject(new Error('Room not found')); else reject(e); });
     });
   }
