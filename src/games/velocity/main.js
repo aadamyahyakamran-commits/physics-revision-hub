@@ -3,7 +3,7 @@ import { mountHeader, esc, toast, coinToast, fmt } from '../../core/ui.js';
 import { Account, submitRecord, topRecords } from '../../core/account.js';
 import { Room } from '../../core/net.js';
 import { getQuality, getQualityName, setQuality, fpsWatch } from '../../core/quality.js';
-import { TRACKS, buildTrack } from './tracks.js';
+import { TRACKS, buildTrack, MEDALS, medalTime, medalFor, nextMedal } from './tracks.js';
 import { buildWorld } from './world.js';
 import { makeCarModel, CarPhysics, CAR_COLORS, loadCar } from './car.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -45,7 +45,7 @@ const st = {
   color: localStorage.getItem('vel_color') || 'lime',
   mode: 'menu', // menu | countdown | race | done
   track: null, world: null, car: null, carModel: null, phys: null,
-  t: 0, raceMs: 0, cpNext: 0, splits: [], lastCp: 6, countdown: 0,
+  t: 0, raceMs: 0, cpNext: 0, splits: [], lastCp: 6, cpSpeed: 0, countdown: 0,
   ghost: null, ghostModel: null, rec: [], recT: 0,
   room: null, players: new Map(), multi: false, finishers: [],
 };
@@ -91,6 +91,18 @@ const audio = { ctx: null, osc: null, gain: null, muted: localStorage.getItem('v
     this.osc.frequency.setTargetAtTime(48 + speed * 2.6, this.ctx.currentTime, 0.05);
     this.gain.gain.setTargetAtTime(this.muted || !on ? 0 : 0.045, this.ctx.currentTime, 0.1);
   },
+  squeal(level) {
+    if (!this.ctx) return;
+    if (!this.sq) {
+      const len = this.ctx.sampleRate, buf = this.ctx.createBuffer(1, len, len), d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      const src = this.ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+      const bp = this.ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2300; bp.Q.value = 7;
+      this.sq = this.ctx.createGain(); this.sq.gain.value = 0;
+      src.connect(bp).connect(this.sq).connect(this.ctx.destination); src.start();
+    }
+    this.sq.gain.setTargetAtTime(this.muted ? 0 : level * 0.07, this.ctx.currentTime, 0.05);
+  },
   blip(freq, dur = 0.15, vol = 0.12, type = 'triangle') {
     if (!this.ctx || this.muted) return;
     const o = this.ctx.createOscillator(), g = this.ctx.createGain(); o.type = type; o.frequency.value = freq;
@@ -114,6 +126,7 @@ function buildTrackCached(def) { return trackCache[def.id] ||= buildTrack(def); 
 
 // ---------------- menu
 const DIFF = { Easy: '#7fdc6a', Medium: '#ffc531', Hard: '#ff5a6a' };
+const medalIcon = (m, size = 16) => m ? `<svg class="medal" width="${size}" height="${size}" viewBox="0 0 20 20"><path d="M6 1h8l-2 6H8z" fill="${m.color}" opacity=".55"/><circle cx="10" cy="12.5" r="6.5" fill="${m.color}" stroke="#0006" stroke-width="1.5"/><path d="m10 9 1.1 2.3 2.4.3-1.8 1.6.5 2.4-2.2-1.2-2.2 1.2.5-2.4-1.8-1.6 2.4-.3z" fill="#0005"/></svg>` : '';
 async function showMenu() {
   leaveRoomIfAny(false);
   st.mode = 'menu';
@@ -122,12 +135,13 @@ async function showMenu() {
   const pbs = Account.data.racer.pbs;
   ov.innerHTML = `<div class="panel">
     <h1>VELOCITY <span>LINE</span></h1>
-    <p class="sub">Pick a track and beat your best time. Boost pads, jumps and loops. Fall off and you're back at the last checkpoint.</p>
+    <p class="sub">Narrow roads, no walls, real braking. Fall off and you're back at the last checkpoint with the speed you had there. Chase bronze, silver, gold and the author time.</p>
     <div class="tracks">${TRACKS.map((t, i) => `
       <button class="trk ${i === st.trackIdx ? 'on' : ''}" data-i="${i}">
         <div class="pv" style="background:linear-gradient(160deg, ${t.sky[0]}, ${t.sky[1]})">${previewSVG(t)}</div>
         <div class="tx"><b>${esc(t.name)}</b><span class="df" style="color:${DIFF[t.diff]}">${t.diff}</span>
-          <span class="tm">Your PB <i>${fmtT(pbs[t.id]?.ms)}</i></span>
+          <span class="tm">Your PB <i>${medalIcon(medalFor(t, pbs[t.id]?.ms), 13)} ${fmtT(pbs[t.id]?.ms)}</i></span>
+          <span class="tm">${(() => { const nm = nextMedal(t, pbs[t.id]?.ms); return nm ? `Next: ${nm.name} <i>${fmtT(medalTime(t, nm))}</i>` : 'All medals <i style="color:#36dcff">done</i>'; })()}</span>
           <span class="tm">World record <i data-wr="${t.id}">…</i></span></div>
       </button>`).join('')}</div>
     <div class="row"><span class="lbl">Car</span>${CAR_COLORS.map(c => `<button class="swatch ${c.id === st.color ? 'on' : ''}" data-c="${c.id}" title="${c.name}" style="background:#${c.hex.toString(16).padStart(6, '0')}"></button>`).join('')}
@@ -183,12 +197,12 @@ function startRace() {
   loadTrack();
   ov.style.display = 'none';
   st.phys.place(6);
-  st.mode = 'countdown'; st.countdown = 3.0; st.raceMs = 0; st.cpNext = 0; st.splits = []; st.lastCp = 6;
+  st.mode = 'countdown'; st.countdown = 3.0; st.raceMs = 0; st.cpNext = 0; st.splits = []; st.lastCp = 6; st.cpSpeed = 0;
   st.rec = []; st.recT = 0;
   loadGhost();
   st.ghostModel.visible = !!st.ghost && !st.multi;
   const touchUI = ('ontouchstart' in window) ? `<div class="touch" style="left:18px"><button data-t="l">◀</button><button data-t="r">▶</button></div><div class="touch" style="right:18px;bottom:110px"><button data-t="b">▼</button><button data-t="g">▲</button></div>` : '';
-  hud.innerHTML = `<div class="speedlines"></div><div class="boostflash"></div><div class="timer" id="tm">0:00.000</div><div class="cpinfo" id="cp"></div><div class="split" id="split"></div>
+  hud.innerHTML = `<div class="speedlines"></div><div class="boostflash"></div><div class="timer" id="tm">0:00.000</div><div class="target" id="tgt"></div><div class="cpinfo" id="cp"></div><div class="split" id="split"></div>
     <div class="speedo"><b id="spd">0</b><span>km/h</span></div><div class="count" id="cd"></div>
     <div class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> drive · <kbd>Space</kbd> drift · <kbd>R</kbd> checkpoint${st.multi ? '' : ' · <kbd>Enter</kbd> restart · <kbd>Esc</kbd> menu'}</div>
     ${st.multi ? '<div class="standings" id="stnd"></div>' : ''}${touchUI}`;
@@ -199,6 +213,8 @@ function startRace() {
   });
   st.lastShownCount = null;
   updateCpInfo();
+  const nm = nextMedal(st.track.def, Account.data.racer.pbs[st.track.def.id]?.ms) || MEDALS[0];
+  const tg = hud.querySelector('#tgt'); if (tg) tg.innerHTML = `${medalIcon(nm, 15)} ${nm.name} ${fmtT(medalTime(st.track.def, nm))}`;
 }
 
 function updateCpInfo() {
@@ -208,7 +224,7 @@ function updateCpInfo() {
 
 function respawn() {
   const idx = st.lastCp;
-  st.phys.place(idx, 0);
+  st.phys.place(idx, st.cpSpeed);
   audio.blip(300, 0.15, 0.1);
 }
 
@@ -228,9 +244,11 @@ async function finish() {
   const old = Account.data.racer.pbs[id];
   const isPB = !old || ms < old.ms;
   audio.blip(660, 0.2, 0.15); setTimeout(() => audio.blip(990, 0.35, 0.15), 140);
+  const medal = medalFor(st.track.def, ms), oldMedal = medalFor(st.track.def, old?.ms);
+  const newMedal = medal && (!oldMedal || MEDALS.indexOf(medal) < MEDALS.indexOf(oldMedal));
   let coins = 15 + Math.round(st.track.length / 60);
-  if (isPB) coins += 25;
-  if (ms < st.track.def.author) coins += 20;
+  if (isPB) coins += 20;
+  if (medal) coins += { author: 60, gold: 35, silver: 20, bronze: 10 }[medal.id] * (newMedal ? 2 : 1);
   Account.update(d => { d.racer.races++; if (isPB) d.racer.pbs[id] = { ms, splits: st.splits.slice(), at: Date.now() }; });
   Account.addCoins(coins); coinToast(coins, 'race');
   if (isPB) { try { localStorage.setItem(ghostKey(), JSON.stringify(st.rec)); } catch {} }
@@ -242,7 +260,8 @@ async function finish() {
   ov.innerHTML = `<div class="panel" style="width:min(560px,100%)">
     <div class="sub" style="margin:0">${esc(st.track.def.name)}</div>
     <div class="big">${fmtT(ms)}${isPB ? '<span class="pb">NEW PB</span>' : ''}</div>
-    <p class="sub">Your best ${fmtT(isPB ? ms : old?.ms)} · World record ${wr ? `${fmtT(wr.ms)} by ${esc(wr.name)}` : '—'} · Author time ${fmtT(st.track.def.author)}</p>
+    <div class="medals">${MEDALS.map(m => `<div class="md ${medal && MEDALS.indexOf(medal) <= MEDALS.indexOf(m) ? 'got' : ''} ${newMedal && m === medal ? 'new' : ''}">${medalIcon(m, 26)}<b>${m.name}</b><span>${fmtT(medalTime(st.track.def, m))}</span></div>`).join('')}</div>
+    <p class="sub">Your best ${fmtT(isPB ? ms : old?.ms)} · World record ${wr ? `${fmtT(wr.ms)} by ${esc(wr.name)}` : '—'}${newMedal ? ` · <b style="color:${medal.color}">${medal.name} medal unlocked!</b>` : ''}</p>
     <div class="lbl">Leaderboard</div>
     <div class="lb">${recs.map((r, i) => `<span>${i + 1}.</span><span class="${r.uid === Account.user?.uid ? 'me' : ''}">${esc(r.name)}</span><span class="${r.uid === Account.user?.uid ? 'me' : ''}">${fmtT(r.ms)}</span>`).join('') || '<span></span><span>No times yet</span><span></span>'}</div>
     ${st.multi ? `<div class="lbl" style="margin-top:14px">This race</div><div class="lb" id="raceRes"></div>` : ''}
@@ -412,13 +431,13 @@ function frame(now) {
         // checkpoints
         const ph = st.phys, t = st.track;
         if (st.cpNext < t.cps.length && ph.i >= t.cps[st.cpNext] && ph.i < t.cps[st.cpNext] + 60) {
-          st.splits.push(Math.round(st.raceMs)); st.lastCp = t.cps[st.cpNext]; st.cpNext++;
+          st.splits.push(Math.round(st.raceMs)); st.lastCp = t.cps[st.cpNext]; st.cpSpeed = Math.max(0, ph.v.dot(t.tan[st.lastCp])); st.cpNext++;
           const pb = Account.data.racer.pbs[t.def.id];
           showSplit(st.raceMs, pb?.splits?.[st.cpNext - 1]); updateCpInfo(); audio.blip(740, 0.15, 0.12);
         }
         if (st.cpNext >= t.cps.length && ph.i >= t.finish) { finish(); break; }
         // fell off
-        if (ph.p.y < st.world.groundY + 0.6 || ph.p.y < t.minY - 25 || (!ph.grounded && ph.airTime > 5)) respawn();
+        if (ph.p.y < st.world.groundY + 0.6 || ph.p.y < t.minY - 25 || (!ph.grounded && (ph.airTime > 4 || ph.fallDepth > 12))) respawn();
       }
     }
     // ghost record + playback
@@ -441,6 +460,7 @@ function frame(now) {
     const tm = hud.querySelector('#tm'); if (tm) tm.textContent = fmtT(st.raceMs);
     const spd = hud.querySelector('#spd'); if (spd) spd.textContent = Math.round(st.phys.speed() * 3.6);
     audio.set(st.phys.speed(), st.mode === 'race');
+    audio.squeal(st.mode === 'race' && st.phys.grounded ? Math.max(st.phys.understeer || 0, Math.min(1, ((st.phys.slip || 0) - 3) / 8), st.phys.drift > 0.5 ? 0.6 : 0) : 0);
   } else audio.set(0, false);
   syncCarModel(dt);
   if (st.mode === 'menu' || st.mode === 'lobby') {
@@ -463,4 +483,4 @@ function frame(now) {
 
 // ---------------- boot
 loadCar().then(() => { loadTrack(); showMenu(); requestAnimationFrame(frame); });
-window.__vel = { st, startRace, keys, TRACKS };
+window.__vel = { st, startRace, keys, TRACKS, finish, respawn };

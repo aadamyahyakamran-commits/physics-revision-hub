@@ -5,7 +5,8 @@ import * as THREE from 'three';
 const DEG = Math.PI / 180;
 
 class Turtle {
-  constructor() { this.p = new THREE.Vector3(0, 6, 0); this.yaw = 0; this.pts = []; this.width = 16; this.emit({}); }
+  constructor(width = 12) { this.p = new THREE.Vector3(0, 6, 0); this.yaw = 0; this.pts = []; this.width = width; this.emit({}); }
+  w(width) { this.width = width; return this; }
   dir() { return new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)); }
   right() { return new THREE.Vector3(-Math.cos(this.yaw), 0, Math.sin(this.yaw)); }
   emit(flags) { this.pts.push({ p: this.p.clone(), bank: flags.bank || 0, flags: { ...flags }, width: flags.width || this.width }); }
@@ -24,7 +25,6 @@ class Turtle {
     const n = Math.max(3, Math.round(Math.abs(angle * DEG) * radius / 4));
     const startY = this.p.y, sgn = Math.sign(angle);
     const autoBank = bank ?? Math.min(28, 1800 / radius);
-    if (radius < 60 && flags.wall === undefined) flags.wall = true;
     for (let i = 1; i <= n; i++) {
       const dyaw = angle * DEG / n;
       // move along chord of a small arc step
@@ -56,41 +56,67 @@ class Turtle {
     this.straight(24, Math.min(rise, 2.2));
     this.gap(gapLen);
     this.p.y += drop;
-    this.straight(40, -3, { wall: true });
-    return this.straight(36, 0);
+    const w = this.width; this.width = w + 3;
+    this.straight(40, -3);
+    this.width = w;
+    return this.straight(30, 0);
   }
 }
 
 // ---- the tracks
+// Polytrack rules: narrow road, no rails on corners (only loops have them), fall off and you're back
+// at the last checkpoint carrying the speed you had there. Medal times come from the autopilot
+// (tools/velbot.mjs) driving the real physics: author ≈ a clean bot lap, gold +5%, silver +18%, bronze +40%.
 export const TRACKS = [
   {
-    id: 'sunrise', name: 'Sunrise Sprint', diff: 'Easy', sky: ['#7ec8ff', '#ffe7c4'], ground: '#7fc26b', author: 17000,
-    build: t => t.straight(70).straight(20, 0, { boost: true }).straight(40).turn(90, 70).straight(80, 8).turn(-70, 60).straight(40)
-      .straight(16, 0, { boost: true }).jump(26, 3, -3).turn(120, 55, { dy: -6 }).straight(60).turn(-60, 80).straight(30, 0, { boost: true }).straight(90).straight(20, 0, { finish: true }),
+    id: 'sunrise_v2', author: 24230, name: 'Sunrise Sprint', diff: 'Easy', sky: ['#7ec8ff', '#ffe7c4'], ground: '#7fc26b', width: 14,
+    build: t => t.straight(70).straight(16, 0, { boost: true }).straight(50).turn(-90, 46).straight(60, 6).turn(40, 50).turn(-40, 50)
+      .straight(20).straight(14, 0, { boost: true }).jump(24, 3, -3).turn(140, 52, { dy: -6 }).straight(50).turn(-60, 70)
+      .straight(14, 0, { boost: true }).straight(70).turn(165, 30).straight(60).straight(14, 0, { boost: true }).straight(60).straight(20, 0, { finish: true }),
   },
   {
-    id: 'loopline', name: 'Loop Line', diff: 'Medium', sky: ['#4f7dff', '#ffd2f1'], ground: '#6bb7a1', author: 24500,
-    build: t => t.straight(60).straight(18, 0, { boost: true }).straight(40).loop(17, 20).straight(50).turn(100, 50).straight(70, 12).straight(20)
-      .turn(-90, 45, { dy: 4 }).straight(20, 0, { boost: true }).jump(30, 2, -6).turn(160, 42, { dy: -6 }).straight(40)
-      .straight(16, 0, { boost: true }).loop(19, 22).straight(70).turn(-45, 90).straight(60).straight(20, 0, { finish: true }),
+    id: 'loopline_v2', author: 29470, name: 'Loop Line', diff: 'Medium', sky: ['#4f7dff', '#ffd2f1'], ground: '#6bb7a1', width: 12,
+    build: t => t.straight(60).straight(16, 0, { boost: true }).straight(40).loop(17, 20).straight(40).turn(95, 40).straight(50, 10)
+      .turn(-50, 36).turn(50, 36).straight(20).turn(-90, 34, { dy: 4 }).straight(14, 0, { boost: true }).jump(28, 2, -6)
+      .turn(170, 36, { dy: -6 }).straight(30).straight(14, 0, { boost: true }).loop(19, 22).straight(50).turn(-70, 45).turn(70, 45)
+      .straight(40).straight(20, 0, { finish: true }),
   },
   {
-    id: 'canyon', name: 'Canyon Drop', diff: 'Medium', sky: ['#ff9a5a', '#ffe3a8'], ground: '#d9a066', author: 23000,
-    build: t => t.straight(50).straight(110, 30).straight(24).turn(-90, 60).straight(18, 0, { boost: true }).straight(90, -26).straight(24).turn(120, 50, { dy: -6 })
-      .straight(30).jump(34, 4, -10).turn(-90, 38).turn(90, 38).straight(16, 0, { boost: true }).straight(60).turn(180, 44, { dy: 10 })
-      .straight(40, -8).straight(18, 0, { boost: true }).jump(38, 3, -4).straight(60).straight(20, 0, { finish: true }),
+    id: 'canyon_v2', author: 28710, name: 'Canyon Drop', diff: 'Medium', sky: ['#ff9a5a', '#ffe3a8'], ground: '#d9a066', width: 12,
+    build: t => t.straight(50).straight(100, 28).straight(20).turn(-90, 38).straight(14, 0, { boost: true }).straight(90, -24).straight(20)
+      .turn(130, 36, { dy: -6 }).straight(26).jump(32, 4, -9).turn(-90, 30).turn(90, 30).straight(14, 0, { boost: true }).straight(50)
+      .turn(180, 32, { dy: 10 }).straight(36, -8).turn(-45, 40).turn(45, 40).straight(14, 0, { boost: true }).jump(36, 3, -4)
+      .straight(50).straight(20, 0, { finish: true }),
   },
   {
-    id: 'neon', name: 'Neon Spiral', diff: 'Hard', sky: ['#0b1040', '#6a2a8a'], ground: '#1a1d3a', night: true, author: 26500,
-    build: t => t.straight(50).straight(18, 0, { boost: true }).turn(270, 46, { dy: 36 }).straight(40).turn(-120, 34).straight(16, 0, { boost: true })
-      .loop(18, 22).straight(40).turn(90, 30, { bank: 32 }).turn(-90, 30, { bank: 32 }).jump(34, 3, -14).turn(-200, 40, { dy: -18 })
-      .straight(14, 0, { boost: true }).loop(16, 20).straight(30).turn(60, 70).straight(80, -10).straight(20, 0, { finish: true }),
+    id: 'neon_v2', author: 32600, name: 'Neon Spiral', diff: 'Hard', sky: ['#0b1040', '#6a2a8a'], ground: '#1a1d3a', night: true, width: 11,
+    build: t => t.straight(50).straight(16, 0, { boost: true }).turn(270, 40, { dy: 34 }).straight(30).turn(-110, 28).straight(14, 0, { boost: true })
+      .loop(18, 22).straight(36).turn(80, 26, { bank: 30 }).turn(-80, 26, { bank: 30 }).straight(10).jump(32, 3, -12)
+      .turn(-200, 34, { dy: -18 }).straight(14, 0, { boost: true }).loop(16, 20).straight(24).turn(90, 24).turn(-90, 24)
+      .straight(60, -10).straight(20, 0, { finish: true }),
+  },
+  {
+    id: 'razor', author: 32700, name: 'Razor Ridge', diff: 'Hard', sky: ['#1c2a3a', '#f0b27a'], ground: '#556070', width: 10,
+    build: t => t.straight(50).straight(14, 0, { boost: true }).straight(60).turn(-90, 22).straight(40, 4).turn(90, 22).straight(30)
+      .turn(90, 22).straight(14, 0, { boost: true }).straight(50, 8).jump(30, 3, -5).turn(-120, 26).straight(20).turn(60, 30).turn(-60, 30)
+      .straight(14, 0, { boost: true }).straight(70, -10).turn(180, 24).straight(40).w(9).turn(-35, 40).turn(35, 40).turn(-35, 40).w(10)
+      .straight(14, 0, { boost: true }).jump(34, 3, -8).turn(90, 22).straight(30).turn(-90, 22).straight(50).straight(20, 0, { finish: true }),
   },
 ];
 
+export const MEDALS = [
+  { id: 'author', name: 'Author', color: '#36dcff', mul: 1 },
+  { id: 'gold', name: 'Gold', color: '#ffc531', mul: 1.06 },
+  { id: 'silver', name: 'Silver', color: '#d7dde8', mul: 1.2 },
+  { id: 'bronze', name: 'Bronze', color: '#d08a4f', mul: 1.45 },
+];
+export const medalTime = (def, m) => Math.round(def.author * m.mul / 10) * 10;
+export const medalFor = (def, ms) => ms == null ? null : MEDALS.find(m => ms <= medalTime(def, m)) || null;
+export const nextMedal = (def, ms) => { const have = medalFor(def, ms); const i = have ? MEDALS.indexOf(have) : MEDALS.length; return i > 0 ? MEDALS[i - 1] : null; };
+
 // ---- dense sampling with frames
 export function buildTrack(def) {
-  const t = new Turtle();
+  const t = new Turtle(def.width || 12);
   def.build(t);
   const ctrl = t.pts;
   const curve = new THREE.CatmullRomCurve3(ctrl.map(c => c.p), false, 'centripetal');

@@ -28,7 +28,15 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 ## Stubbed / not done
 - Google sign-in needs your own Firebase project (SETUP.md, ~5 minutes). Until then: local profiles, and the racing "world record" only covers profiles in that browser.
 
+## Racer rework (Polytrack-style)
+- Fixed: driving onto the road edge froze the car in place while the speedo climbed (an old "bump back" rule reset its position every tick). The car now slides off the edge and falls; the fall is caught about a second later and you respawn. Tested on all 5 tracks from 4 angles/speeds (tools/veledge.mjs): zero freeze ticks.
+- Handling: tyres hold about 36 m/s² of cornering, so flat out you can only turn gently. Over the limit the car understeers wide (with tyre squeal). Space drift trades grip for rotation and scrubs speed. Stronger brakes, top speed about 310 km/h, a bit softer launch.
+- Tracks redesigned: 10-14 m roads, no rails on corners (only loops keep them), sharper corners, chicanes. New 5th track Razor Ridge (10 m road, square 90° corners). A driver who never brakes falls off every track.
+- Checkpoint respawn keeps the speed you had at the checkpoint, like Polytrack.
+- Medals: author / gold / silver / bronze. Author times are a clean autopilot lap on the real physics (tools/velbot.mjs); gold +6%, silver +20%, bronze +45%. Next medal target shows under the timer, medals on the track cards and finish screen, coins per medal (doubled the first time).
+
 ## Known limitations
+- The redesigned tracks have new ids, so PBs, ghosts and world records from the old layouts don't carry over.
 - Rift first-person sights: the modelled optics were solid blocks that hid the target when aiming. On your own gun the rifle and SMG now get open holo sights (thin frame, clear glass, red dot) and aiming lines the dot up with the crosshair; the left forearm tucks away while aiming. Other players still see the original modelled optic. The sniper keeps its full-screen scope.
 - Rift's DEPLOY button is pinned to the bottom of the menu (it used to sit below the fold on shorter screens) and Enter also deploys. If the browser refuses mouse lock, the pause screen comes up so one more click grabs the mouse.
 - Orbit Golf was removed with the physics theme. Its code is still in git history if you ever want it back.

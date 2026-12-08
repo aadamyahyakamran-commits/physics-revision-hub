@@ -116,7 +116,7 @@ export class CarPhysics {
     this.n.copy(t.up[idx]);
     this.f.copy(t.tan[idx]);
     this.v.copy(t.tan[idx]).multiplyScalar(speed);
-    this.grounded = true; this.airTime = 0;
+    this.grounded = true; this.airTime = 0; this.fallDepth = 0; this.drift = 0;
   }
   speed() { return this.v.length(); }
 
@@ -147,32 +147,38 @@ export class CarPhysics {
       // keep forward on the surface plane
       this.f.addScaledVector(this.n, -this.f.dot(this.n)).normalize();
       const fwdSpeed = this.v.dot(this.f);
-      // steering: yaw around the surface normal
-      const drifting = input.drift && sp > 12;
-      this.drift += ((drifting ? 1 : 0) - this.drift) * Math.min(1, dt * 6);
-      const steerRate = (2.4 - Math.min(1.25, sp / 60)) * (1 + this.drift * 0.55);
-      const yaw = -input.steer * steerRate * dt * Math.min(1, Math.abs(fwdSpeed) / 6) * Math.sign(fwdSpeed || 1);
-      this.f.applyAxisAngle(this.n, yaw).normalize();
+      const side = tmp2.crossVectors(this.n, this.f).normalize();
+      // steering: yaw around the surface normal, capped by what the tyres can hold.
+      // Like Polytrack: flat out you can only turn gently, so tight corners need a lift, a brake or a drift.
+      const drifting = input.drift && sp > 14;
+      this.drift += ((drifting ? 1 : 0) - this.drift) * Math.min(1, dt * 7);
+      const GRIP = 36;                                       // m/s² of cornering the tyres hold
+      const want = input.steer * (2.6 - Math.min(1.1, sp / 70));
+      const cap = (GRIP * (1 + this.drift * 0.75)) / Math.max(6, sp);
+      const yawRate = Math.max(-cap, Math.min(cap, want)) * Math.min(1, Math.abs(fwdSpeed) / 5) * Math.sign(fwdSpeed || 1);
+      this.f.applyAxisAngle(this.n, -yawRate * dt).normalize();
       this.steerVis += (input.steer - this.steerVis) * Math.min(1, dt * 10);
+      this.understeer = Math.abs(want) > cap * 1.05 && sp > 20 ? Math.min(1, (Math.abs(want) - cap) / cap) : 0;
       // engine / brakes
-      const vmax = 78;
-      if (input.throttle > 0) this.v.addScaledVector(this.f, input.throttle * 34 * Math.max(0.05, 1 - fwdSpeed / vmax) * dt);
+      const vmax = 86;
+      if (input.throttle > 0) this.v.addScaledVector(this.f, input.throttle * 24 * Math.max(0.05, 1 - fwdSpeed / vmax) * dt);
       if (input.brake > 0) {
-        if (fwdSpeed > 1) this.v.addScaledVector(this.f, -46 * dt);
+        if (fwdSpeed > 1) this.v.addScaledVector(this.f, -58 * dt);
         else this.v.addScaledVector(this.f, -18 * Math.max(0, 1 + fwdSpeed / 14) * dt);
       }
-      // grip: kill sideways velocity
-      const side = tmp2.crossVectors(this.n, this.f).normalize();
+      // grip: sideways velocity is removed at most GRIP_LAT m/s² (so you slide when you ask for too much)
       const lat = this.v.dot(side);
-      const grip = this.drift > 0.5 ? 2.6 : 11;
-      this.v.addScaledVector(side, -lat * (1 - Math.exp(-grip * dt)));
-      // rolling resistance + drag
-      this.v.multiplyScalar(1 - (0.12 + (input.throttle ? 0 : 0.5)) * dt * (sp < 3 && !input.throttle ? 4 : 1) - 0.00012 * sp * dt);
+      const latGrip = this.drift > 0.5 ? 15 : 48;
+      const fix = Math.min(Math.abs(lat), latGrip * dt + Math.abs(lat) * (1 - Math.exp(-(sp < 8 ? 10 : 2) * dt)));
+      this.v.addScaledVector(side, -Math.sign(lat) * fix);
+      this.slip = Math.abs(lat);
+      // rolling resistance, drag and drift scrub
+      this.v.multiplyScalar(1 - (0.1 + (input.throttle ? 0 : 0.35) + this.drift * 0.22) * dt * (sp < 3 && !input.throttle ? 4 : 1) - 0.00011 * sp * dt);
       // boost pads
       if (t.flags[k].boost && this.time - this.lastBoost > 0.6) {
         this.lastBoost = this.time;
         const fs = Math.max(this.v.dot(this.f), 0);
-        this.v.addScaledVector(this.f, Math.min(24, Math.max(0, 92 - fs)));
+        this.v.addScaledVector(this.f, Math.min(26, Math.max(0, 104 - fs)));
         this.onBoost?.();
       }
       // gravity along the surface + normal force check
@@ -186,14 +192,14 @@ export class CarPhysics {
       this.i = k2;
       const L = this.local(k2);
       const hw = t.width[k2] / 2;
-      const onRoad = Math.abs(L.d) <= hw + 1.0 && !t.flags[k2].gap;
       if (t.flags[k2].wall && Math.abs(L.d) > hw - 1.0) {
-        // rails: push back and reflect lateral velocity
+        // rails (loops and a few landings only): push back and bounce
         const s = Math.sign(L.d), R = t.right[k2];
         this.p.addScaledVector(R, -(Math.abs(L.d) - (hw - 1.0)) * s);
         const vl = this.v.dot(R);
-        if (vl * s > 0) { this.v.addScaledVector(R, -vl * 1.5); this.v.multiplyScalar(0.97); this.onWall?.(Math.abs(vl)); }
+        if (vl * s > 0) { this.v.addScaledVector(R, -vl * 1.5); this.v.multiplyScalar(0.95); this.onWall?.(Math.abs(vl)); }
       }
+      const onRoad = Math.abs(this.local(k2).d) <= hw + 0.35 && !t.flags[k2].gap;
       if (!onRoad || normalForce < -2 || L.h > 0.9) {
         this.grounded = false; this.airTime = 0;
       } else {
@@ -205,32 +211,35 @@ export class CarPhysics {
       }
     } else {
       this.airTime += dt;
-      // air control: yaw + gently level towards velocity
-      this.f.applyAxisAngle(this.n, -input.steer * 2.0 * dt);
+      this.understeer = 0; this.slip = 0;
+      // air control: a little yaw, level out gently
+      this.f.applyAxisAngle(this.n, -input.steer * 1.6 * dt);
       this.v.addScaledVector(G, dt);
       this.v.multiplyScalar(1 - 0.02 * dt);
-      const prev = this.p.clone();
       this.p.addScaledVector(this.v, dt);
       const k2 = this.nearest(this.i - 60, this.i + 500);
       const L = this.local(k2);
       const hw = t.width[k2] / 2;
-      // tilt nose toward travel direction
-      const vdir = tmp.copy(this.v).normalize();
       const right = tmp2.crossVectors(this.f, this.n).normalize();
       this.n.lerp(new THREE.Vector3(0, 1, 0), dt * 0.8).normalize();
       this.f.copy(new THREE.Vector3().crossVectors(this.n, right).normalize());
-      if (Math.abs(L.d) < hw + 0.5 && !t.flags[k2].gap && L.h < 0.4 && L.h > -3 && this.v.dot(t.up[k2]) < 1 && k2 >= this.i - 20) {
+      const vUp = this.v.dot(t.up[k2]);
+      if (Math.abs(L.d) < hw + 0.3 && !t.flags[k2].gap && L.h < 0.4 && L.h > -1.6 && vUp < 1 && k2 >= this.i - 20) {
         // land
         this.i = k2; this.grounded = true;
         this.p.addScaledVector(t.up[k2], -L.h);
-        const vn = this.v.dot(t.up[k2]);
-        this.v.addScaledVector(t.up[k2], -vn);
+        this.v.addScaledVector(t.up[k2], -vUp);
         this.n.copy(t.up[k2]);
-        this.onLand?.(Math.abs(vn));
-      } else if (Math.abs(L.d) < hw + 2 && L.h < 0 && L.h > -6 && !t.flags[k2].gap) {
-        // fell through from below/side: bump out
-        this.p.copy(prev);
+        this.fallDepth = 0;
+        this.onLand?.(Math.abs(vUp));
+      } else if (Math.abs(L.d) >= hw + 0.3 && Math.abs(L.d) < hw + 1.1 && L.h <= 0.4 && L.h > -1.6 && !t.flags[k2].gap) {
+        // brushing the side of the road slab: slide off it instead of sticking to it
+        const s = Math.sign(L.d) || 1, R = t.right[k2];
+        this.p.addScaledVector(R, (hw + 1.1 - Math.abs(L.d)) * s);
+        const vl = this.v.dot(R);
+        if (vl * s < 0) this.v.addScaledVector(R, -vl);
       }
+      this.fallDepth = t.flags[k2].gap ? 0 : -L.h;
       if (k2 > this.i - 20) this.i = Math.max(this.i, k2 - 5);
     }
   }
