@@ -97,7 +97,7 @@ function sacrificeSize(fenAfter, move) {
   const gained = move.captured ? V[move.captured] : 0;
   // only captures the opponent can legally make right now (handles checks and pins)
   const caps = g.moves({ verbose: true }).filter(m => m.captured);
-  let worst = 0;
+  let worst = 0; sacrificeSize.type = null;
   for (const row of g.board()) for (const sq of row) {
     if (!sq || sq.color !== me || sq.type === 'k' || sq.type === 'p') continue;
     const att = caps.filter(m => m.to === sq.square);
@@ -105,7 +105,7 @@ function sacrificeSize(fenAfter, move) {
     const minAtt = Math.min(...att.map(m => V[m.piece] || 0.5));
     const defended = g.attackers(sq.square, me).length > 0;
     let loss = defended ? V[sq.type] - minAtt : V[sq.type];
-    if (loss > worst) worst = loss;
+    if (loss > worst) { worst = loss; sacrificeSize.type = sq.type; }
   }
   return worst - gained;
 }
@@ -135,7 +135,7 @@ export function classify({ fenBefore, fenAfter, move, uci, before, after, sanHis
   const secondW = secondCp == null ? 0 : winPct(secondCp);
   if ((isBest || loss < 1.5) && playedW >= 45 && bestW > 15 && secondW < 97) {
     const sac = sacrificeSize(fenAfter, move);
-    if (sac >= 2) return { ...res, kind: 'brilliant' };
+    if (sac >= 2) return { ...res, kind: 'brilliant', sac: sacrificeSize.type };
   }
   if (isBest || loss < 0.6) {
     const gap = secondCp == null ? 0 : bestW - winPct(secondCp);

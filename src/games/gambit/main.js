@@ -5,6 +5,7 @@ import { Room } from '../../core/net.js';
 import { Engine } from './engine.js';
 import { classify, KINDS, ORDER, badgeSVG, scoreToCp } from './classify.js';
 import { playFX, sfx } from './fx.js';
+import { playWalkout } from './walkout.js';
 import { BOTS, QUIPS, pick, botAvatar } from './bots.js';
 import './style.css';
 
@@ -374,6 +375,8 @@ async function botTurn() {
   const minDelay = 450 + Math.random() * 500;
   const wait = Math.max(minDelay - (performance.now() - t0), S.fxBusyUntil - performance.now(), 0);
   await new Promise(r => setTimeout(r, wait));
+  // let the player's own move get rated (and any walkout finish) before replying
+  for (let k = 0; k < 600 && (performance.now() < S.fxBusyUntil || !S.nodes[S.nodes.length - 1].cls); k++) await new Promise(r => setTimeout(r, 100));
   if (S.nodes !== gameRef || S.game.fen() !== fen || S.over) return;
   makeMove({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] || 'q' }, false);
 }
@@ -420,6 +423,13 @@ async function classifyNode(i) {
   renderSide();
   if (FX_KINDS.has(node.cls.kind) && S.view === i && (S.fxMode === 'all' || (S.fxMode === 'mine' && mine))) {
     if (node.cls.kind === 'best' && !mine) return; // keep bot "best" moves quiet
+    if (node.cls.kind === 'brilliant') {
+      const NAMES = { q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
+      S.fxBusyUntil = performance.now() + 60000;
+      playWalkout({ pieceUrl: PIECE(node.move.color, node.move.piece), san: node.san, moveNo: Math.ceil(i / 2), detail: node.cls.sac ? `${NAMES[node.cls.sac] || 'piece'} sacrifice` : 'only winning idea', coins: mine ? 25 : 0, mine,
+        onDone: () => { S.fxBusyUntil = performance.now() + 200; } });
+      return;
+    }
     const [x, y] = sqXY(node.move.to);
     playFX(node.cls.kind, wrapEl, { x: (x + 0.5) / 8, y: (y + 0.5) / 8 }, { mine });
     S.fxBusyUntil = performance.now() + (node.cls.kind === 'best' ? 900 : 1700);
@@ -653,4 +663,4 @@ boardEl.addEventListener('pointerup', e => {
 resetGame(); buildSquares(); renderBoard(); renderBars(); renderSide();
 Account.onChange(() => { renderBars(); if (S.mode === 'menu') renderSide(); });
 Account.ready.then(() => { renderBars(); renderSide(); });
-window.__gambit = { S, makeMove, startBotGame, classifyNode, playFX: (k) => playFX(k, wrapEl, { x: 0.6, y: 0.4 }) }; // for testing
+window.__gambit = { S, makeMove, startBotGame, classifyNode, playFX: (k) => playFX(k, wrapEl, { x: 0.6, y: 0.4 }), walkout: () => playWalkout({ pieceUrl: PIECE('w', 'q'), san: 'Qd8+', moveNo: 14, detail: 'queen sacrifice', coins: 25 }) }; // for testing

@@ -38,7 +38,12 @@ const FX_CSS = `
 .fx-layer { position:absolute; inset:-14%; pointer-events:none; z-index:30; overflow:visible; }
 .fx-layer canvas { position:absolute; inset:0; width:100%; height:100%; }
 .fx-text { position:absolute; left:50%; top:46%; transform:translate(-50%,-50%); display:flex; flex-direction:column; align-items:center; gap:6px; white-space:nowrap; }
-.fx-word { font: italic 900 clamp(38px, 8.5vmin, 92px)/0.95 'Chakra Petch', 'Arial Black', sans-serif; letter-spacing: 1px; color:#fff; -webkit-text-stroke: 2px rgba(0,0,0,.25); }
+.fx-word { font: italic 900 clamp(44px, 11vmin, 124px)/0.95 'Chakra Petch', 'Arial Black', sans-serif; letter-spacing: 1px; color:#fff; -webkit-text-stroke: 2px rgba(0,0,0,.25); }
+.fx-page { position: fixed; inset: 0; z-index: 500; pointer-events: none; animation: fxPage .9s ease-out forwards; }
+@keyframes fxPage { 0% { opacity: .85; } 100% { opacity: 0; } }
+.page-shake { animation: pageShake .6s cubic-bezier(.36,.07,.19,.97); }
+@keyframes pageShake { 10%,90% { transform: translate(-3px,2px); } 20%,80% { transform: translate(7px,-3px); } 30%,50%,70% { transform: translate(-12px,5px) rotate(-.4deg); } 40%,60% { transform: translate(12px,-5px) rotate(.4deg); } }
+.board-sad { filter: grayscale(.85) brightness(.75); transition: filter .2s; }
 .fx-sub { font: 700 clamp(13px,2vmin,18px) 'Inter', sans-serif; color:#fff; background:#0009; padding:4px 12px; border-radius:999px; letter-spacing:.5px; }
 .fx-icon svg { width: clamp(56px, 11vmin, 104px); height: clamp(56px, 11vmin, 104px); filter: drop-shadow(0 6px 18px #000a); }
 .fx-in-slam { animation: fxSlam .55s cubic-bezier(.2,1.6,.4,1) both; }
@@ -62,9 +67,9 @@ let cssDone = false;
 
 const PRESET = {
   brilliant: { word: 'BRILLIANT', sub: 'An outstanding sacrifice', colors: ['#1baca6', '#4ff0e0', '#ffffff', '#9bfff4'], count: 220, rings: 3, rays: true, shake: false, sound: 'brilliant', grad: 'linear-gradient(180deg,#eafffd 10%,#4ff0e0 55%,#16958f)' },
-  great: { word: 'GREAT MOVE', sub: 'The only good move', colors: ['#5c8bb0', '#8fc1ff', '#ffffff'], count: 130, rings: 2, rays: true, sound: 'great', grad: 'linear-gradient(180deg,#f0f7ff 10%,#8fc1ff 55%,#3f6f9a)' },
-  best: { word: 'BEST MOVE', sub: 'Exactly what the engine wanted', colors: ['#81b64c', '#c6f08a', '#ffffff'], count: 80, rings: 1, stars: true, sound: 'best', grad: 'linear-gradient(180deg,#f5ffe9 10%,#b6e47a 55%,#5f8f33)' },
-  blunder: { word: 'BLUNDER', sub: 'Oh no.', colors: ['#fa412d', '#7a120a', '#2b0a07', '#ff8a7a'], count: 90, rings: 1, crack: true, shake: true, sound: 'blunder', grad: 'linear-gradient(180deg,#ffd9d4 5%,#ff5b47 50%,#8d1207)' },
+  great: { word: 'GREAT MOVE', sub: 'The only good move', colors: ['#5c8bb0', '#8fc1ff', '#ffffff'], count: 240, rings: 3, rays: true, lightning: true, page: 'radial-gradient(circle, #8fc1ff66, #5c8bb000 70%)', sound: 'great', grad: 'linear-gradient(180deg,#f0f7ff 10%,#8fc1ff 55%,#3f6f9a)' },
+  best: { word: 'BEST MOVE', sub: 'Exactly what the engine wanted', colors: ['#81b64c', '#c6f08a', '#ffffff', '#ffd36b'], count: 160, rings: 2, stars: true, rays: true, page: 'radial-gradient(circle, #c6f08a44, #81b64c00 70%)', sound: 'best', grad: 'linear-gradient(180deg,#f5ffe9 10%,#b6e47a 55%,#5f8f33)' },
+  blunder: { word: 'BLUNDER', sub: 'Oh no.', colors: ['#fa412d', '#7a120a', '#2b0a07', '#ff8a7a'], count: 160, rings: 2, crack: true, shake: true, page: 'radial-gradient(circle, transparent 30%, #ff1a0a99 100%)', sound: 'blunder', grad: 'linear-gradient(180deg,#ffd9d4 5%,#ff5b47 50%,#8d1207)' },
 };
 
 export function playFX(kind, boardWrap, origin /* {x,y} 0..1 board coords */, { sound = true, mine = true } = {}) {
@@ -82,6 +87,9 @@ export function playFX(kind, boardWrap, origin /* {x,y} 0..1 board coords */, { 
   const board = boardWrap.querySelector('.board');
   board.classList.remove('board-pulse', 'board-shake'); void board.offsetWidth;
   board.classList.add(P.shake ? 'board-shake' : 'board-pulse');
+  if (P.page) { const pg = document.createElement('div'); pg.className = 'fx-page'; pg.style.background = P.page; document.body.appendChild(pg); setTimeout(() => pg.remove(), 950); }
+  const gm = boardWrap.closest('.gm');
+  if (P.shake && gm) { gm.classList.remove('page-shake'); void gm.offsetWidth; gm.classList.add('page-shake'); board.classList.add('board-sad'); setTimeout(() => board.classList.remove('board-sad'), 1100); }
 
   if (P.shake) {
     const v = document.createElement('div');
@@ -91,10 +99,12 @@ export function playFX(kind, boardWrap, origin /* {x,y} 0..1 board coords */, { 
     layer.appendChild(v);
   }
 
+  const bolts = [];
+  if (P.lightning) for (let i = 0; i < 5; i++) bolts.push({ seed: Math.random(), a: Math.random() * Math.PI * 2, t: i * 90 });
   const txt = document.createElement('div');
   txt.className = 'fx-text';
   txt.innerHTML = `<div class="fx-icon fx-spin">${badgeSVG(kind, 100)}</div>
-    <div class="fx-word ${P.shake ? 'fx-in-drop' : 'fx-in-slam'}" style="background:${P.grad};-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 18px ${P.colors[0]}) drop-shadow(0 4px 0 #0008)">${P.word}${kind === 'brilliant' ? ' !!' : kind === 'great' ? ' !' : kind === 'blunder' ? ' ??' : ''}</div>
+    <div class="fx-word ${P.shake ? 'fx-in-drop' : 'fx-in-slam'}" style="background:${P.grad};-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(-3px 0 0 #ff2a6a99) drop-shadow(3px 0 0 #2ad4ff99) drop-shadow(0 0 22px ${P.colors[0]}) drop-shadow(0 5px 0 #000a)">${P.word}${kind === 'brilliant' ? ' !!' : kind === 'great' ? ' !' : kind === 'blunder' ? ' ??' : ''}</div>
     <div class="fx-sub">${mine ? P.sub : 'Opponent: ' + P.sub.toLowerCase()}</div>`;
   layer.appendChild(txt);
   if (P.shake) setTimeout(() => txt.querySelector('.fx-word')?.classList.add('fx-glitch'), 650);
@@ -124,7 +134,7 @@ export function playFX(kind, boardWrap, origin /* {x,y} 0..1 board coords */, { 
     cracks.push(pts);
   }
   const start = performance.now();
-  const DUR = 1900;
+  const DUR = 2200;
   function star(x, y, r, rot) { ctx.beginPath(); for (let i = 0; i < 10; i++) { const rr = i % 2 ? r * .45 : r, a = rot + i * Math.PI / 5; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); } ctx.closePath(); ctx.fill(); }
   function frame(now) {
     const t = now - start;
@@ -141,6 +151,15 @@ export function playFX(kind, boardWrap, origin /* {x,y} 0..1 board coords */, { 
         ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(W * 0.6, -W * 0.05); ctx.lineTo(W * 0.6, W * 0.05); ctx.closePath(); ctx.fill();
       }
       ctx.restore(); ctx.globalAlpha = 1;
+    }
+    // lightning (Great)
+    for (const b of bolts) {
+      const tt = t - b.t; if (tt < 0 || tt > 380 || ((tt / 40) | 0) % 2) continue;
+      ctx.strokeStyle = '#e6f2ff'; ctx.lineWidth = 3; ctx.shadowColor = '#8fc1ff'; ctx.shadowBlur = 18;
+      ctx.beginPath(); let x = cx, y = cy; ctx.moveTo(x, y);
+      const L = bx * 0.9, steps = 12;
+      for (let i = 1; i <= steps; i++) { const r = L * i / steps; const j = (Math.sin(b.seed * 999 + i * 3.1 + ((tt / 80) | 0)) * 0.5) * 0.6; x = cx + Math.cos(b.a + j * 0.4) * r + (Math.random() - .5) * 14; y = cy + Math.sin(b.a + j * 0.4) * r + (Math.random() - .5) * 14; ctx.lineTo(x, y); }
+      ctx.stroke(); ctx.shadowBlur = 0;
     }
     // shockwave rings
     for (let r = 0; r < P.rings; r++) {
