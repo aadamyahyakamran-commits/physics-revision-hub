@@ -36,6 +36,17 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 ## Stubbed / not done
 - Google sign-in needs your own Firebase project (SETUP.md, ~5 minutes). Until then: local profiles, and the racing "world record" only covers profiles in that browser.
 
+## Chess: cutscenes and stylised moves
+- Your piece now lifts and hovers on its square while Stockfish rates the move (about 0.3-0.5 s), then moves the way its rating says. The rating badge only appears once it lands.
+  - Brilliant: blasts off the top of the board, the board goes dark, then it comes back down as a flaming meteor. Impact flash, cracks in the board, the captured piece gets launched, every other piece hops, the screen shakes.
+  - Great: hangs in the air, then slams into the square with a shockwave and shake.
+  - Best/good/excellent: a clean confident arc.
+  - Inaccuracy: stops halfway and wobbles before carrying on. Mistake: goes, backs off, shakes, overshoots. Blunder: trembles, lurches, retreats, overshoots, trips over and wobbles into place, then a red ?? pops up.
+- Brilliant cutscene (new, 3D, about 14 s, click to skip): a meteor tears across a starfield into a glowing chessboard arena, the piece that played the move rises out of the crater as a 3D hero (glowing eyes, teal aura, orbiting energy rings) and says two lines out loud (deep synthesized voice plus subtitles, picked per piece type, with sacrifice lines when it was a sac, e.g. the queen: "I gave you a queen, and you gave me the whole game."). Lightning, it leaps and slams back down, BRILLIANT !! title, stat card, confetti. Falls back to the old 2D walkout if WebGL isn't available.
+- Great cutscene (new, about 3.5 s, click to skip): letterbox bars, speed lines, the piece smashes into frame, two inverted impact frames, GREAT MOVE ! stamp with shockwave rings and a one-liner from the piece.
+- FX setting still works: "off" turns the stylised moves off too, "mine" only plays cutscenes for your own moves.
+- Tested: a bot game where I hung a rook (blunder stumble, then the red FX, bot waited for both) and the bot's Bxa3 got rated great (slam, then the great cutscene, both before the board unlocked). 30-move bot game with no stalls. Brilliant cutscene checked on the real GPU for the queen and the knight.
+
 ## Racer: neon megacity + drift + 400 km/h
 - All five tracks now run through an invented neon megacity at night (no real game's names or logos): ~650-1900 towers with lit windows from one instanced shader, invented neon signs (EN + JP) on the faces looking at the track, holo billboards, street lights, flying traffic, rain, purple haze, wet reflective road picking up neon from a generated environment map, glowing edge strips and neon arch gates.
 - Graphics: stronger bloom plus a speed pass (radial blur, chromatic split, vignette) that ramps with speed; car underglow, headlights lighting the road, tail-light trails, tyre smoke while sliding. The camera shakes above ~300 km/h and the FOV opens to ~100°. Low quality (Chromebook) skips bloom, blur, rain, traffic and car lights.
@@ -60,6 +71,7 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 - Skyfront has no bloom (the physical sun smeared it across the screen) and the coastline still shows the 100 m terrain grid up close.
 - The jets are my own Blender models built from the real shapes and proportions, not licensed CAD-accurate models.
 - Agent animation is procedural (bones rotated in code), not motion-captured clips.
+- Chess cutscene voice uses your browser's built-in speech voice, so it sounds different on each computer (and is silent if the browser has none). The 3D heroes are made from simple shapes in code, not sculpted models.
 - Chess look: green board and a shaded piece set in the same spirit as chess.com, not chess.com's own art. Rating symbols are the standard annotation marks plus my own icons. Ratings come from my approximation of chess.com's system with a lite Stockfish thinking ~0.4 s per position, so they can differ from chess.com.
 Friend matches are peer-to-peer through the host's browser, hits are decided by the shooter's browser (no anti-cheat, no lag compensation), up to 10 players. If the host leaves, the match ends.
 - Racer ghosts are stored per browser, not in the cloud. Friend cars don't collide.

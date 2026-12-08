@@ -6,6 +6,9 @@ import { Engine } from './engine.js';
 import { classify, KINDS, ORDER, badgeSVG, scoreToCp } from './classify.js';
 import { playFX, sfx } from './fx.js';
 import { playWalkout } from './walkout.js';
+import { startMove } from './moveanim.js';
+import { playGreatScene } from './greatscene.js';
+const brilliant3d = () => import('./brilliant3d.js');
 import { BOTS, QUIPS, pick, botAvatar } from './bots.js';
 import './style.css';
 
@@ -84,7 +87,9 @@ const xyTransform = ([x, y]) => `translate(${x * 100}%, ${y * 100}%)`;
 
 // ---------------- render
 let pieceEls = [];
-function renderPieces(fen, anim) {
+// styl: optional {} - when given, the moving piece is left on its origin square for moveanim.js to
+// fly, and a ghost of any captured piece is left on the board for it to knock away.
+function renderPieces(fen, anim, styl) {
   const g = new Chess(fen);
   piecesEl.innerHTML = '';
   pieceEls = [];
@@ -106,7 +111,18 @@ function renderPieces(fen, anim) {
     el.style.transform = xyTransform(sqXY(from || p.square));
     piecesEl.appendChild(el);
     pieceEls.push(el);
-    if (from) requestAnimationFrame(() => requestAnimationFrame(() => { el.classList.add('anim'); el.style.transform = xyTransform(sqXY(p.square)); }));
+    if (from && styl && p.square === anim.to) { styl.el = el; styl.from = sqXY(from); styl.to = sqXY(p.square); }
+    else if (from) requestAnimationFrame(() => requestAnimationFrame(() => { el.classList.add('anim'); el.style.transform = xyTransform(sqXY(p.square)); }));
+  }
+  if (styl?.el && anim.captured) {
+    const capSq = anim.flags.includes('e') ? anim.to[0] + anim.from[1] : anim.to;
+    const gh = document.createElement('div');
+    gh.className = 'pc ma-ghost';
+    gh.style.backgroundImage = `url(${PIECE(anim.color === 'w' ? 'b' : 'w', anim.captured)})`;
+    gh.__xy = sqXY(capSq);
+    gh.style.transform = xyTransform(gh.__xy);
+    piecesEl.insertBefore(gh, piecesEl.firstChild);
+    styl.ghost = gh;
   }
 }
 
@@ -144,8 +160,8 @@ function renderHighlights() {
   if (S.hintSq) S.hintSq.forEach(s => sqEls[s]?.classList.add('hint'));
 }
 
-function renderBoard(anim) {
-  renderPieces(S.nodes[S.view].fen, anim);
+function renderBoard(anim, styl) {
+  renderPieces(S.nodes[S.view].fen, anim, styl);
   renderHighlights();
   renderEval();
 }
@@ -373,7 +389,7 @@ async function botTurn() {
     uci = await botEngine.botMove(fen, S.bot);
   }
   const minDelay = 450 + Math.random() * 500;
-  const wait = Math.max(minDelay - (performance.now() - t0), S.fxBusyUntil - performance.now(), 0);
+  const wait = Math.max(minDelay - (performance.now() - t0), 0);
   await new Promise(r => setTimeout(r, wait));
   // let the player's own move get rated (and any walkout finish) before replying
   for (let k = 0; k < 600 && (performance.now() < S.fxBusyUntil || !S.nodes[S.nodes.length - 1].cls); k++) await new Promise(r => setTimeout(r, 100));
@@ -394,10 +410,25 @@ function makeMove(mv, byMe, remote = false) {
   if (S.clocks && S.nodes.length > 2) S.clocks[move.color] += S.tc.inc;
   if (move.captured) sfx.capture(); else if (move.flags.includes('k') || move.flags.includes('q')) sfx.castle(); else sfx.move();
   if (S.game.inCheck()) setTimeout(() => sfx.check(), 60);
-  if (atLive) renderBoard(move);
+  const styl = atLive && S.fxMode !== 'off' ? {} : null;
+  if (atLive) renderBoard(move, styl);
   renderBars(); renderSide();
   if (S.mode === 'friend' && byMe && !remote) S.room?.send({ t: 'move', uci: node.uci, clocks: S.clocks });
-  classifyNode(S.nodes.length - 1);
+  const idx = S.nodes.length - 1;
+  const clsP = classifyNode(idx);
+  if (styl?.el) {
+    // the piece hovers while Stockfish rates the move, then moves in the style its rating calls for
+    S.fxBusyUntil = performance.now() + 60000;
+    node.animating = true;
+    const ctrl = startMove({ el: styl.el, from: styl.from, to: styl.to, wrap: wrapEl, ghost: styl.ghost });
+    Promise.race([clsP, new Promise(r => setTimeout(r, 2500))]).then(async () => {
+      try { await ctrl.go(node.cls?.kind || 'best'); } catch {}
+      node.animating = false;
+      if (S.view === idx) renderHighlights();
+      S.fxBusyUntil = performance.now() + 150;
+      if (node.cls) celebrate(idx); else clsP.then(() => celebrate(idx));
+    });
+  } else clsP.then(() => celebrate(idx));
   // game end?
   if (S.game.isGameOver()) {
     if (S.game.isCheckmate()) endGame(move.color, 'checkmate');
@@ -419,21 +450,34 @@ async function classifyNode(i) {
   node.cls = classify({ fenBefore: node.prevFen, fenAfter: node.fen, move: node.move, uci: node.uci, before, after, sanHistory, prevKind: nodes[i - 1]?.cls?.kind, gameOver: over, legalCount: node.legalCount });
   const mine = node.move.color === S.myColor;
   if (mine && node.cls.kind === 'brilliant') { Account.addCoins(25); coinToast(25, 'Brilliant move'); }
-  if (S.view === i) { renderHighlights(); renderEval(); }
+  if (S.view === i && !node.animating) { renderHighlights(); renderEval(); }
   renderSide();
-  if (FX_KINDS.has(node.cls.kind) && S.view === i && (S.fxMode === 'all' || (S.fxMode === 'mine' && mine))) {
-    if (node.cls.kind === 'best' && !mine) return; // keep bot "best" moves quiet
-    if (node.cls.kind === 'brilliant') {
-      const NAMES = { q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
-      S.fxBusyUntil = performance.now() + 60000;
-      playWalkout({ pieceUrl: PIECE(node.move.color, node.move.piece), san: node.san, moveNo: Math.ceil(i / 2), detail: node.cls.sac ? `${NAMES[node.cls.sac] || 'piece'} sacrifice` : 'only winning idea', coins: mine ? 25 : 0, mine,
-        onDone: () => { S.fxBusyUntil = performance.now() + 200; } });
-      return;
-    }
-    const [x, y] = sqXY(node.move.to);
-    playFX(node.cls.kind, wrapEl, { x: (x + 0.5) / 8, y: (y + 0.5) / 8 }, { mine });
-    S.fxBusyUntil = performance.now() + (node.cls.kind === 'best' ? 900 : 1700);
+}
+
+const PIECE_NAMES = { q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
+function celebrate(i) {
+  const node = S.nodes[i];
+  if (!node?.cls || S.view !== i) return;
+  const mine = node.move.color === S.myColor;
+  const kind = node.cls.kind;
+  if (!FX_KINDS.has(kind) || !(S.fxMode === 'all' || (S.fxMode === 'mine' && mine))) return;
+  if (kind === 'best' && !mine) return; // keep bot "best" moves quiet
+  const done = () => { S.fxBusyUntil = performance.now() + 200; };
+  if (kind === 'brilliant') {
+    S.fxBusyUntil = performance.now() + 60000;
+    const opts = { piece: node.move.piece, color: node.move.color, pieceUrl: PIECE(node.move.color, node.move.piece), san: node.san, moveNo: Math.ceil(i / 2), sac: !!node.cls.sac,
+      detail: node.cls.sac ? `${PIECE_NAMES[node.cls.sac] || 'piece'} sacrifice` : 'only winning idea', coins: mine ? 25 : 0, mine, onDone: done };
+    brilliant3d().then(m => m.playBrilliant3D(opts)).catch(() => playWalkout(opts));
+    return;
   }
+  if (kind === 'great') {
+    S.fxBusyUntil = performance.now() + 60000;
+    playGreatScene({ pieceUrl: PIECE(node.move.color, node.move.piece), piece: node.move.piece, san: node.san, moveNo: Math.ceil(i / 2), mine, onDone: done });
+    return;
+  }
+  const [x, y] = sqXY(node.move.to);
+  playFX(kind, wrapEl, { x: (x + 0.5) / 8, y: (y + 0.5) / 8 }, { mine });
+  S.fxBusyUntil = performance.now() + (kind === 'best' ? 900 : 1700);
 }
 
 function goto(ply) {
@@ -663,4 +707,13 @@ boardEl.addEventListener('pointerup', e => {
 resetGame(); buildSquares(); renderBoard(); renderBars(); renderSide();
 Account.onChange(() => { renderBars(); if (S.mode === 'menu') renderSide(); });
 Account.ready.then(() => { renderBars(); renderSide(); });
-window.__gambit = { S, makeMove, startBotGame, classifyNode, playFX: (k) => playFX(k, wrapEl, { x: 0.6, y: 0.4 }), walkout: () => playWalkout({ pieceUrl: PIECE('w', 'q'), san: 'Qd8+', moveNo: 14, detail: 'queen sacrifice', coins: 25 }) }; // for testing
+// warm up the 3D cutscene chunk so a brilliant never waits on a download
+setTimeout(() => brilliant3d().then(m => m.preloadBrilliant()).catch(() => {}), 3000);
+
+window.__gambit = { S, makeMove, startBotGame, classifyNode, celebrate, playFX: (k) => playFX(k, wrapEl, { x: 0.6, y: 0.4 }),
+  walkout: () => playWalkout({ pieceUrl: PIECE('w', 'q'), san: 'Qd8+', moveNo: 14, detail: 'queen sacrifice', coins: 25 }),
+  brilliant: (piece = 'q', sac = true) => brilliant3d().then(m => m.playBrilliant3D({ piece, color: 'w', san: 'Qxh7+', moveNo: 14, sac, detail: 'queen sacrifice', coins: 25 })),
+  great: (piece = 'n') => playGreatScene({ pieceUrl: PIECE('w', piece), piece, san: 'Nf5', moveNo: 12 }),
+  // fly a piece with a given rating's movement on the current board: __gambit.moveAs('blunder', 'e2', 'e4')
+  moveAs: (kind, from, to) => { const el = [...piecesEl.children].find(e => e.dataset.sq === from); if (!el) return; const c = startMove({ el, from: sqXY(from), to: sqXY(to), wrap: wrapEl }); return new Promise(r => setTimeout(r, 400)).then(() => c.go(kind)); },
+}; // for testing
