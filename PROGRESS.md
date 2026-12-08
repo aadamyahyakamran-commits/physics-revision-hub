@@ -29,6 +29,7 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 - Google sign-in needs your own Firebase project (SETUP.md, ~5 minutes). Until then: local profiles, and the racing "world record" only covers profiles in that browser.
 
 ## Known limitations
+- Rift first-person sights: the modelled optics were solid blocks that hid the target when aiming. On your own gun the rifle and SMG now get open holo sights (thin frame, clear glass, red dot) and aiming lines the dot up with the crosshair; the left forearm tucks away while aiming. Other players still see the original modelled optic. The sniper keeps its full-screen scope.
 - Rift's DEPLOY button is pinned to the bottom of the menu (it used to sit below the fold on shorter screens) and Enter also deploys. If the browser refuses mouse lock, the pause screen comes up so one more click grabs the mouse.
 - Orbit Golf was removed with the physics theme. Its code is still in git history if you ever want it back.
 - Agent animation is procedural (bones rotated in code), not motion-captured clips.

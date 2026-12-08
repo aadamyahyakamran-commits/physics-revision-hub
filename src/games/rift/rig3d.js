@@ -96,7 +96,45 @@ export function makeAgentRig(agent, team) {
   return { root: wrap, model: root, bones, rest, gunHold: holder, phase: Math.random() * 6, gun: null, deadT: 0, glb: true };
 }
 
-export function makeGunModel(type, look) {
+// first-person sights: the modelled optics are solid blocks, so on the player's own gun we cut
+// them out and fit an open holo sight (thin frame, clear glass, red dot) that you aim through
+const SIGHTS = {
+  rifle: { cut: { y0: 0.133, z0: -0.102, z1: -0.018, x: 0.026 }, base: 0.138, w: 0.056, h: 0.046, z: -0.062, d: 0.05 },
+  smg: { cut: { y0: 0.098, z0: -0.087, z1: -0.033, x: 0.017 }, base: 0.103, w: 0.044, h: 0.036, z: -0.06, d: 0.04 },
+};
+function cutBox(mesh, c) {
+  const geo = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+  const P = geo.attributes.position, n = P.count / 3, keep = [];
+  const inside = i => P.getY(i) > c.y0 && P.getZ(i) > c.z0 && P.getZ(i) < c.z1 && Math.abs(P.getX(i)) < c.x;
+  for (let t = 0; t < n; t++) if (!(inside(t * 3) && inside(t * 3 + 1) && inside(t * 3 + 2))) keep.push(t);
+  const out = new THREE.BufferGeometry();
+  for (const [name, attr] of Object.entries(geo.attributes)) {
+    const sz = attr.itemSize, arr = new attr.array.constructor(keep.length * 3 * sz);
+    keep.forEach((t, k) => { for (let v = 0; v < 3; v++) for (let q = 0; q < sz; q++) arr[(k * 3 + v) * sz + q] = attr.array[(t * 3 + v) * sz + q]; });
+    out.setAttribute(name, new THREE.BufferAttribute(arr, sz, attr.normalized));
+  }
+  out.computeBoundingSphere();
+  mesh.geometry = out;
+}
+function holoSight(def, metal) {
+  const grp = new THREE.Group(); grp.name = 'holo';
+  const t = 0.0042, { w, h, d, base } = def, cy = base + t + h / 2;
+  const bar = (sx, sy, sz, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), metal); m.position.set(x, y, z); grp.add(m); };
+  bar(w + t * 2, t, d, 0, base + t / 2, def.z);                 // base plate
+  bar(t, h, d * 0.55, -(w / 2 + t / 2), cy, def.z - d * 0.2);    // left post
+  bar(t, h, d * 0.55, (w / 2 + t / 2), cy, def.z - d * 0.2);     // right post
+  bar(w + t * 2, t, d * 0.55, 0, base + t + h + t / 2, def.z - d * 0.2); // hood
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: 0x7ff6ff, transparent: true, opacity: 0.07, depthWrite: false, side: THREE.DoubleSide }));
+  glass.position.set(0, cy, def.z - d * 0.4); grp.add(glass);
+  const red = new THREE.MeshBasicMaterial({ color: 0xff2a44, toneMapped: false, transparent: true, opacity: 0.95, depthWrite: false, depthTest: false });
+  const dot = new THREE.Mesh(new THREE.CircleGeometry(h * 0.045, 16), red);
+  dot.position.set(0, cy, def.z - d * 0.4 + 0.0005); dot.renderOrder = 10; grp.add(dot);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(h * 0.26, h * 0.29, 40), red);
+  ring.position.copy(dot.position); ring.renderOrder = 10; grp.add(ring);
+  return { grp, aim: dot };
+}
+
+export function makeGunModel(type, look, fp = false) {
   const src = gunsGLTF.scene.getObjectByName('gun_' + type);
   const g = src.clone(true);
   g.position.set(0, 0, 0); g.rotation.set(0, 0, 0);
@@ -114,12 +152,25 @@ export function makeGunModel(type, look) {
   });
   const muzzle = g.getObjectByName('muzzle_' + type) || new THREE.Object3D();
   g.userData.muzzle = muzzle;
+  const def = fp && SIGHTS[type];
+  if (def?.cut) {
+    let metal = null;
+    g.traverse(o => {
+      if (!o.isMesh) return;
+      if (o.material.name === 'GunGlass') { o.visible = false; return; }
+      if (o.material.name === 'GunMetal') { metal = metal || o.material; cutBox(o, def.cut); }
+    });
+    const { grp, aim } = holoSight(def, metal || new THREE.MeshStandardMaterial({ color: 0x222831, metalness: 0.8, roughness: 0.35 }));
+    g.add(grp); g.userData.sight = aim;
+  } else if (def?.point) {
+    const aim = new THREE.Object3D(); aim.position.fromArray(def.point); g.add(aim); g.userData.sight = aim;
+  }
   return g;
 }
 
-export function setGun(rig, type, look) {
+export function setGun(rig, type, look, fp = false) {
   if (rig.gun) rig.gunHold.remove(rig.gun);
-  rig.gun = makeGunModel(type, look);
+  rig.gun = makeGunModel(type, look, fp);
   rig.gunHold.add(rig.gun);
 }
 
@@ -175,7 +226,7 @@ export function makeFPArms(agent, team) {
     o.visible = keep;
     if (o.name.startsWith('P_bracer')) { o.material = o.material.clone(); o.material.color.set(agent.accent).lerp(new THREE.Color(0x3a3f4c), 0.5); }
   });
-  rig.leftArm = [];
-  rig.model.traverse(o => { if (o.isMesh && /^P_(bracer|glove)L/.test(o.name)) rig.leftArm.push(o); });
+  rig.leftArm = []; rig.leftBracer = [];
+  rig.model.traverse(o => { if (o.isMesh && /^P_(bracer|glove)L/.test(o.name)) { rig.leftArm.push(o); if (o.name.startsWith('P_bracerL')) rig.leftBracer.push(o); } });
   return rig;
 }

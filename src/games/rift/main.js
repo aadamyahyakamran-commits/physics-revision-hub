@@ -184,7 +184,7 @@ function endMatchCleanup() {
 function refreshVM() {
   const me = G.match.me, w = me.weapon();
   if (G.fpRig) {
-    R3.setGun(G.fpRig, w.id, skinById(sd().equipped[w.id])?.look);
+    R3.setGun(G.fpRig, w.id, skinById(sd().equipped[w.id])?.look, true);
     G.vmGun = G.fpRig.gun;
     for (const o of G.fpRig.leftArm) o.visible = w.id !== 'pistol';
     G.fpRig.gun.traverse(o => { if (o.isMesh) o.castShadow = false; });
@@ -198,7 +198,7 @@ function refreshVM() {
   G.vmGun.position.set(0, 0, 0);
   G.vm.position.set(0.2, -0.2, -0.45);
 }
-const tmpV = new THREE.Vector3();
+const tmpV = new THREE.Vector3(), tmpS = new THREE.Vector3();
 function vmToWorld(p) {
   // project the viewmodel-space muzzle into the world camera's view
   tmpV.copy(p).project(vmCam);
@@ -253,7 +253,8 @@ function updateHUD(dt) {
     el.title = ab.name;
   }
   h.querySelector('.scope').style.display = me.scoped ? 'block' : 'none';
-  h.querySelector('.xh').style.display = me.scoped ? 'none' : 'block';
+  const holoAds = (G.vmAds || 0) > 0.7 && G.vmGun?.getObjectByName('holo') && G.vm?.visible;
+  h.querySelector('.xh').style.display = me.scoped || holoAds ? 'none' : 'block';
   // dynamic crosshair gap
   const mv = me.mover;
   const gap = 4 + Math.min(14, mv.hspeed() * 0.8 + (mv.grounded ? 0 : 8) + me.shots * 0.8);
@@ -387,9 +388,19 @@ function gameFrame(dt) {
     if (G.fpRig) {
       // right hand rests at (0.12, 1.2, -0.38) in model space; put it low-right of the view
       G.vmAds = (G.vmAds || 0) + (ads - (G.vmAds || 0)) * Math.min(1, dt * 14);
-      const a = G.vmAds;
+      const a = G.vmAds, w0 = me.weapon().id;
       G.vm.position.set(0.1 - a * 0.215 + bx, -1.45 + a * 0.085 + by - reload * 0.12 - (mv.slide > 0 ? 0.04 : 0), -0.07 + G.kick * 0.07 + a * 0.04);
       G.vm.rotation.set(G.kick * 0.1 + reload * 0.45, -0.03 + a * 0.03, -G.roll * 0.6 + (mv.slide > 0 ? 0.2 : 0));
+      // aim down sights: slide the gun so the eye looks straight through the sight (red dot on the crosshair)
+      // the forearm runs back towards the eye when aiming and fills half the screen, so tuck it away
+      if (w0 !== 'pistol') for (const o of G.fpRig.leftBracer) o.visible = a < 0.45;
+      const sight = G.vmGun?.userData.sight;
+      if (sight && a > 0.002) {
+        G.vm.updateMatrixWorld(true);
+        const s = sight.getWorldPosition(tmpS), sa = Math.min(1, a * 1.15);
+        G.vm.position.x -= s.x * sa; G.vm.position.y -= s.y * sa;
+        G.vm.position.z += (-0.33 - s.z) * sa;
+      }
     } else {
       G.vm.position.set(0.2 + bx - (ads ? 0.2 : 0), -0.2 + by - reload * 0.12 - (mv.slide > 0 ? 0.04 : 0) + (ads ? 0.07 : 0), -0.45 + G.kick * 0.06);
       G.vm.rotation.set(G.kick * 0.12 + reload * 0.5, 0, -G.roll * 0.6 + (mv.slide > 0 ? 0.25 : 0));
