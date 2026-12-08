@@ -5,19 +5,20 @@ import bpy, bmesh, json, math, os, time
 import numpy as np
 from mathutils import Vector
 
-P = r"C:\Users\aadam\Desktop\physics-revision-hub\_to_delete\facility"
+NAME = os.environ.get('FAC_NAME', 'facility')
+P = os.path.join(r"C:\Users\aadam\Desktop\physics-revision-hub\_to_delete", NAME)
 ART = r"C:\Users\aadam\Desktop\physics-revision-hub\art"
 LM_SIZE = int(os.environ.get('FAC_LM', '2048'))
 SAMPLES = int(os.environ.get('FAC_SPP', '512'))
 STAGE = os.environ.get('FAC_STAGE', 'all')
-d = json.load(open(os.path.join(P, "facility_layout.json")))
+d = json.load(open(os.path.join(P, NAME + "_layout.json")))
 
 def b3(x, y, z):  # three.js (y up) -> blender (z up)
     return (x, -z, y)
 
 # ---------------------------------------------------------------- scene
-if not bpy.data.filepath.endswith('facility.blend'):
-    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(ART, 'facility.blend'))
+if not bpy.data.filepath.endswith(NAME + '.blend'):
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(ART, NAME + '.blend'))
 sc = bpy.data.scenes.get('facility') or bpy.data.scenes.new('facility')
 bpy.context.window.scene = sc
 for s in list(bpy.data.scenes):
@@ -38,11 +39,15 @@ ALB = {  # rough albedo per material for the bake (texture averages)
     'machine': (0.25, 0.27, 0.3), 'pipe': (0.32, 0.33, 0.34), 'trim': (0.12, 0.12, 0.13), 'hazard': (0.55, 0.42, 0.05), 'paint': (0.6, 0.48, 0.08),
     'desk': (0.18, 0.19, 0.21), 'locker': (0.3, 0.36, 0.45), 'labbench': (0.62, 0.64, 0.66), 'cubicle': (0.24, 0.27, 0.31), 'pillar': (0.42, 0.42, 0.41),
     'planter': (0.35, 0.35, 0.33), 'plant': (0.08, 0.2, 0.09), 'dark': (0.02, 0.02, 0.025),
+    'brick': (0.32, 0.28, 0.25), 'clad': (0.24, 0.25, 0.26), 'pfloor': (0.28, 0.27, 0.25), 'rgrate': (0.34, 0.25, 0.19), 'rust': (0.32, 0.22, 0.18),
+    'turbine': (0.25, 0.28, 0.3), 'core': (0.5, 0.55, 0.6), 'tile': (0.55, 0.55, 0.54), 'gtile': (0.42, 0.41, 0.39), 'terrazzo': (0.45, 0.41, 0.37),
+    'ballast': (0.2, 0.19, 0.18), 'steelrail': (0.4, 0.4, 0.42), 'train': (0.55, 0.57, 0.6), 'trainstripe': (0.1, 0.3, 0.6), 'glass': (0.05, 0.06, 0.07), 'seat': (0.35, 0.1, 0.1),
 }
 TILE = {'floor': 5, 'floor2': 4, 'wall': 4.5, 'wall2': 4, 'ceil': 2.5, 'ceil2': 4, 'grate': 1.5, 'rail': 1, 'metal': 1.5, 'crate': 1.6, 'container': 2.5, 'barrier': 2,
-        'shelf': 1.5, 'rack': 2, 'machine': 2, 'pipe': 1, 'trim': 1, 'hazard': 0.6, 'paint': 1, 'desk': 1.5, 'locker': 1.2, 'labbench': 2, 'cubicle': 2, 'pillar': 3, 'planter': 1.5}
+        'shelf': 1.5, 'rack': 2, 'machine': 2, 'pipe': 1, 'trim': 1, 'hazard': 0.6, 'paint': 1, 'desk': 1.5, 'locker': 1.2, 'labbench': 2, 'cubicle': 2, 'pillar': 3, 'planter': 1.5,
+        'brick': 2.5, 'clad': 2, 'pfloor': 4, 'rgrate': 1.5, 'rust': 2, 'tile': 1.2, 'gtile': 2.4, 'terrazzo': 3, 'ballast': 2, 'turbine': 3, 'core': 3, 'train': 3}
 EMITC = {'emit_white': (1, 0.97, 0.92), 'emit_cool': (0.85, 0.95, 1), 'emit_warm': (1, 0.86, 0.68), 'emit_blue': (0.2, 0.55, 1), 'emit_red': (1, 0.25, 0.3),
-         'emit_screen': (0.35, 0.8, 1), 'emit_green': (0.25, 1, 0.5), 'emit_amber': (1, 0.65, 0.15)}
+         'emit_screen': (0.35, 0.8, 1), 'emit_green': (0.25, 1, 0.5), 'emit_amber': (1, 0.65, 0.15), 'emit_orange': (1, 0.62, 0.3), 'emit_cyan': (0.3, 0.9, 1)}
 mats = {}
 def mat(name):
     if name in mats: return mats[name]
@@ -136,19 +141,20 @@ def add_box(mn, mx, mname, cull=True, src=None, skip_bottom=False):
     return added
 nf = 0
 for p in parts:
-    if p['mat'] == 'rail': continue
+    if p['mat'] == 'rail' or p.get('invisible'): continue
     nf += add_box(p['min'], p['max'], p['mat'], True, None)
 print('box faces', nf)
 
 # ---- detail (not colliders)
-def cyl(a, b, r, mname, seg=12):
+def cyl(a, b, r, mname, seg=12, caps=False, r2=None):
+    r2 = r if r2 is None else r2
     a = Vector(b3(*a)); b = Vector(b3(*b)); axis = (b - a); L = axis.length; axis.normalize()
     ref = Vector((0, 0, 1)) if abs(axis.z) < 0.9 else Vector((1, 0, 0))
     u = axis.cross(ref).normalized(); v = axis.cross(u)
     ringA, ringB = [], []
     for i in range(seg):
-        t = i / seg * math.tau; off = (u * math.cos(t) + v * math.sin(t)) * r
-        ringA.append(bm.verts.new(a + off)); ringB.append(bm.verts.new(b + off))
+        t = i / seg * math.tau; d = (u * math.cos(t) + v * math.sin(t))
+        ringA.append(bm.verts.new(a + d * r)); ringB.append(bm.verts.new(b + d * r2))
     for i in range(seg):
         j = (i + 1) % seg
         f = bm.faces.new([ringA[i], ringA[j], ringB[j], ringB[i]]); f.material_index = mi(mname)
@@ -156,7 +162,13 @@ def cyl(a, b, r, mname, seg=12):
         mid = (ringA[i].co + ringB[j].co) / 2; ctr = a + axis * axis.dot(mid - a)
         if f.normal.dot(mid - ctr) < 0: f.normal_flip()
         for k, loop in enumerate(f.loops):
-            loop[uv0].uv = ((i + (1 if loop.vert in (ringA[j], ringB[j]) else 0)) / seg * 2 * math.pi * r, (0 if loop.vert in ringA else L))
+            loop[uv0].uv = ((i + (1 if loop.vert in (ringA[j], ringB[j]) else 0)) / seg * 2 * math.pi * max(r, r2), (0 if loop.vert in ringA else L))
+    if caps:
+        for ring, c, sgn in ((ringA, a, -1), (ringB, b, 1)):
+            f = bm.faces.new(ring); f.material_index = mi(mname); f.normal_update()
+            if f.normal.dot(axis * sgn) < 0: f.normal_flip()
+            for loop in f.loops:
+                p = loop.vert.co - c; loop[uv0].uv = (p.dot(u), p.dot(v))
 def box(mn, mx, mname, skip_bottom=True): add_box(mn, mx, mname, False, None, skip_bottom)
 ebm = bmesh.new(); emi = {}
 def eidx(n):
@@ -353,10 +365,26 @@ for dd in d['deco']:
         box((x0 - 0.06, 0.0, z0 - 0.06), (x1 + 0.06, 0.004, z1 + 0.06), 'paint')
     elif t == 'light':
         p, s = dd['p'], dd['size']
-        if dd['kind'] in ('strip', 'panel'):   # housing above the emitter
+        if dd['kind'] in ('strip', 'panel') and not dd.get('hidden'):   # housing above the emitter
             box((p[0] - s[0] / 2 - 0.05, p[1] + s[1] / 2, p[2] - s[2] / 2 - 0.05), (p[0] + s[0] / 2 + 0.05, p[1] + s[1] / 2 + 0.08, p[2] + s[2] / 2 + 0.05), 'trim', False)
             if dd['kind'] == 'strip' and dd.get('ceil'):   # hanging wires
                 for zz in (p[2] - s[2] / 2 + 0.3, p[2] + s[2] / 2 - 0.3): box((p[0] - 0.01, p[1] + 0.1, zz - 0.01), (p[0] + 0.01, dd['ceil'], zz + 0.01), 'trim', False)
+    elif t == 'cyl':
+        cyl(dd['a'], dd['b'], dd['r'], dd['mat'], dd.get('seg', 16), dd.get('caps', False), dd.get('r2'))
+    elif t == 'box':
+        box(tuple(dd['min']), tuple(dd['max']), dd['mat'], dd.get('skipBottom', True))
+    elif t == 'ebox':
+        ebox(tuple(dd['min']), tuple(dd['max']), dd['emit'])
+    elif t == 'ecyl':
+        a = Vector(b3(*dd['a'])); bb = Vector(b3(*dd['b'])); axis = (bb - a).normalized(); r = dd['r']; seg = 40
+        ref = Vector((0, 0, 1)) if abs(axis.z) < 0.9 else Vector((1, 0, 0))
+        u = axis.cross(ref).normalized(); v = axis.cross(u)
+        ra = [ebm.verts.new(a + (u * math.cos(i / seg * math.tau) + v * math.sin(i / seg * math.tau)) * r) for i in range(seg)]
+        rb = [ebm.verts.new(bb + (u * math.cos(i / seg * math.tau) + v * math.sin(i / seg * math.tau)) * r) for i in range(seg)]
+        for i in range(seg):
+            j = (i + 1) % seg; f = ebm.faces.new([ra[i], ra[j], rb[j], rb[i]]); f.material_index = eidx(dd['emit']); f.normal_update()
+            mid = (ra[i].co + rb[j].co) / 2; ctr = a + axis * axis.dot(mid - a)
+            if f.normal.dot(mid - ctr) < 0: f.normal_flip()
     elif t == 'sign':
         p, f = dd['p'], dd['face']
         ebox((p[0] - 0.6, p[1] - 0.12, p[2] - (0.01 if f > 0 else 0.0)), (p[0] + 0.6, p[1] + 0.12, p[2] + (0.0 if f > 0 else 0.01)), 'emit_blue' if dd['color'][2] > dd['color'][0] else 'emit_red')
@@ -414,8 +442,8 @@ for dd in d['deco']:
     if dd['type'] != 'light': continue
     p, s, col = dd['p'], dd['size'], dd['color']
     kind = dd['kind']
-    n = 'emit_white' if kind == 'strip' else ('emit_warm' if col[2] < 0.75 else 'emit_cool') if kind == 'panel' else ('emit_blue' if col[2] > col[0] else 'emit_red')
-    ebox((p[0] - s[0] / 2, p[1] - s[1] / 2, p[2] - s[2] / 2), (p[0] + s[0] / 2, p[1] + s[1] / 2, p[2] + s[2] / 2), n)
+    n = dd.get('emit') or ('emit_white' if kind == 'strip' else ('emit_warm' if col[2] < 0.75 else 'emit_cool') if kind == 'panel' else ('emit_blue' if col[2] > col[0] else 'emit_red'))
+    if not dd.get('hidden'): ebox((p[0] - s[0] / 2, p[1] - s[1] / 2, p[2] - s[2] / 2), (p[0] + s[0] / 2, p[1] + s[1] / 2, p[2] + s[2] / 2), n)
     L = bpy.data.lights.new(f'L{light_count}', 'AREA'); L.color = col
     if kind == 'neon':
         L.shape = 'RECTANGLE'; L.size = max(s[0], s[2]); L.size_y = 0.3; L.energy = 60 * dd['power'] * max(s[0], s[2]) / 10

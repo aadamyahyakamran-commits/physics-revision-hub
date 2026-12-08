@@ -57,6 +57,7 @@ function pbr(set, o = {}) {
   if (o.metalMap) m.metalnessMap = tex(set + '_metal.jpg');
   if (o.normalScale && m.normalMap) m.normalScale.set(o.normalScale, o.normalScale);
   if (o.sat != null) m.userData.sat = o.sat;
+  if (o.rot) for (const t of [m.map, m.normalMap, m.roughnessMap]) if (t) { t.center.set(0.5, 0.5); t.rotation = Math.PI / 2; }
   return m;
 }
 function rackLeds() {
@@ -71,45 +72,73 @@ function rackLeds() {
   return t;
 }
 
-export function makeMaterials(low) {
-  return {
-    floor: (() => { const m = pbr('hangar_concrete_floor', { low, rough: 0.3, color: 0xb8b8b4, sat: 0.5 }); m.roughnessMap = null; return m; })(),
-    floor2: pbr('brushed_concrete', { low, rough: 0.85, color: 0xa4a4a0, sat: 0.4 }),
-    wall: pbr('concrete_slab_wall_02', { low, color: 0xc4c4c0, sat: 0.25 }),
-    wall2: pbr('concrete_wall_008', { low, color: 0xb8b8b4, sat: 0.3 }),
-    ceil: (() => { const m = pbr('corrugated_iron_02', { low, rough: 0.7, metal: 0.4, color: 0xb0b4ba }); m.userData.env = 0.35; return m; })(),
-    ceil2: pbr('concrete_slab_wall', { low, color: 0xa0a09e, sat: 0.3 }),
-    grate: pbr('metal_plate_02', { low, metalMap: true, rough: 0.8, color: 0x9a9ca2, sat: 0.3 }),
-    metal: pbr('metal_plate_02', { low, metalMap: true, rough: 0.75, color: 0xa0a2a8, sat: 0.3 }),
-    rail: new THREE.MeshStandardMaterial({ color: 0xd8b21a, roughness: 0.45, metalness: 0.2 }),
-    trim: new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.5, metalness: 0.8 }),
-    pipe: new THREE.MeshStandardMaterial({ color: 0x8b9096, roughness: 0.35, metalness: 0.9 }),
-    paint: new THREE.MeshStandardMaterial({ color: 0xd8a414, roughness: 0.6 }),
-    crate: (() => { const m = new THREE.MeshStandardMaterial({ map: legacyTex('painted_metal_shutter_diff.jpg', true), normalMap: low ? null : legacyTex('painted_metal_shutter_nor.jpg'), roughnessMap: legacyTex('painted_metal_shutter_rough.jpg'), color: 0x9a6a4a, metalness: 0.3 }); return m; })(),
-    container: pbr('corrugated_iron_02', { low, metalMap: true, rough: 0.55, color: 0x8fd0a4 }),
-    barrier: pbr('concrete_wall_008', { low, color: 0xe6e4dc, sat: 0.4 }),
-    shelf: pbr('metal_plate_02', { low, metalMap: true, rough: 0.6, color: 0x5a6070 }),
-    rack: (() => { const m = new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.35, metalness: 0.7, emissive: 0xffffff, emissiveIntensity: 2.5, emissiveMap: rackLeds() }); return m; })(),
-    machine: pbr('metal_plate_02', { low, metalMap: true, rough: 0.5, color: 0x6a7684 }),
-    desk: pbr('metal_plate_02', { low, metalMap: true, rough: 0.55, color: 0x4c525e, sat: 0.4 }),
-    locker: (() => { const m = new THREE.MeshStandardMaterial({ map: legacyTex('painted_metal_shutter_diff.jpg', true), normalMap: low ? null : legacyTex('painted_metal_shutter_nor.jpg'), roughnessMap: legacyTex('painted_metal_shutter_rough.jpg'), color: 0x7f9bbd, metalness: 0.45 }); return m; })(),
-    labbench: new THREE.MeshStandardMaterial({ color: 0xd2d6da, roughness: 0.32, metalness: 0.05 }),
-    cubicle: new THREE.MeshStandardMaterial({ color: 0x5b6676, roughness: 0.95 }),
-    pillar: pbr('concrete_slab_wall_02', { low, color: 0xb4b4b0, sat: 0.25 }),
-    planter: pbr('concrete_wall_008', { low, color: 0x8f8d86, sat: 0.4 }),
-    plant: new THREE.MeshStandardMaterial({ color: 0x2f6a35, roughness: 0.8 }),
-    dark: new THREE.MeshStandardMaterial({ color: 0x0d0e10, roughness: 0.4, metalness: 0.3 }),
-  };
+const std = o => () => new THREE.MeshStandardMaterial(o);
+const MAT = {
+  // facility
+  floor: low => { const m = pbr('hangar_concrete_floor', { low, rough: 0.3, color: 0xb8b8b4, sat: 0.5 }); m.roughnessMap = null; return m; },
+  floor2: low => pbr('brushed_concrete', { low, rough: 0.85, color: 0xa4a4a0, sat: 0.4 }),
+  wall: low => pbr('concrete_slab_wall_02', { low, color: 0xc4c4c0, sat: 0.25 }),
+  wall2: low => pbr('concrete_wall_008', { low, color: 0xb8b8b4, sat: 0.3 }),
+  ceil: low => { const m = pbr('corrugated_iron_02', { low, rough: 0.7, metal: 0.4, color: 0xb0b4ba }); m.userData.env = 0.35; return m; },
+  ceil2: low => pbr('concrete_slab_wall', { low, color: 0xa0a09e, sat: 0.3 }),
+  grate: low => pbr('metal_plate_02', { low, metalMap: true, rough: 0.8, color: 0x9a9ca2, sat: 0.3 }),
+  metal: low => pbr('metal_plate_02', { low, metalMap: true, rough: 0.75, color: 0xa0a2a8, sat: 0.3 }),
+  rail: std({ color: 0xd8b21a, roughness: 0.45, metalness: 0.2 }),
+  trim: std({ color: 0x2a2c30, roughness: 0.5, metalness: 0.8 }),
+  pipe: std({ color: 0x8b9096, roughness: 0.35, metalness: 0.9 }),
+  paint: std({ color: 0xd8a414, roughness: 0.6 }),
+  hazard: std({ color: 0xc8a018, roughness: 0.55 }),
+  crate: low => new THREE.MeshStandardMaterial({ map: legacyTex('painted_metal_shutter_diff.jpg', true), normalMap: low ? null : legacyTex('painted_metal_shutter_nor.jpg'), roughnessMap: legacyTex('painted_metal_shutter_rough.jpg'), color: 0x9a6a4a, metalness: 0.3 }),
+  container: low => pbr('corrugated_iron_02', { low, metalMap: true, rough: 0.55, color: 0x8fd0a4 }),
+  barrier: low => pbr('concrete_wall_008', { low, color: 0xe6e4dc, sat: 0.4 }),
+  shelf: low => pbr('metal_plate_02', { low, metalMap: true, rough: 0.6, color: 0x5a6070 }),
+  rack: () => new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.35, metalness: 0.7, emissive: 0xffffff, emissiveIntensity: 2.5, emissiveMap: rackLeds() }),
+  machine: low => pbr('metal_plate_02', { low, metalMap: true, rough: 0.5, color: 0x6a7684 }),
+  desk: low => pbr('metal_plate_02', { low, metalMap: true, rough: 0.55, color: 0x4c525e, sat: 0.4 }),
+  locker: low => new THREE.MeshStandardMaterial({ map: legacyTex('painted_metal_shutter_diff.jpg', true), normalMap: low ? null : legacyTex('painted_metal_shutter_nor.jpg'), roughnessMap: legacyTex('painted_metal_shutter_rough.jpg'), color: 0x7f9bbd, metalness: 0.45 }),
+  labbench: std({ color: 0xd2d6da, roughness: 0.32, metalness: 0.05 }),
+  cubicle: std({ color: 0x5b6676, roughness: 0.95 }),
+  pillar: low => pbr('concrete_slab_wall_02', { low, color: 0xb4b4b0, sat: 0.25 }),
+  planter: low => pbr('concrete_wall_008', { low, color: 0x8f8d86, sat: 0.4 }),
+  plant: std({ color: 0x2f6a35, roughness: 0.8 }),
+  dark: std({ color: 0x0d0e10, roughness: 0.4, metalness: 0.3 }),
+  // reactor
+  brick: low => pbr('factory_brick', { low, color: 0xa29a94, sat: 0.3 }),
+  clad: low => pbr('box_profile_metal_sheet', { low, metalMap: true, rough: 0.55, color: 0x9aa2aa, sat: 0.06 }),
+  pfloor: low => pbr('concrete_floor_painted', { low, rough: 0.55, color: 0xb0aca4, sat: 0.5 }),
+  rgrate: low => pbr('metal_grate_rusty', { low, metalMap: true, rough: 0.7, color: 0xa09890, sat: 0.45 }),
+  rust: low => pbr('rusty_painted_metal', { low, rough: 0.6, metal: 0.35, color: 0x9aa0a4, sat: 0.22 }),
+  turbine: std({ color: 0x5d6873, roughness: 0.32, metalness: 0.85 }),
+  core: std({ color: 0x9aa6b0, roughness: 0.22, metalness: 0.9 }),
+  // metro
+  tile: low => pbr('long_white_tiles', { low, rough: 0.4, color: 0x7c7e7a, sat: 0.35, rot: true }),
+  gtile: low => { const m = pbr('large_grey_tiles', { low, rough: 0.4, color: 0xb2b0aa, sat: 0.35 }); return m; },
+  terrazzo: low => pbr('terrazzo_tiles', { low, rough: 0.34, color: 0x8a8680, sat: 0.3 }),
+  ballast: low => pbr('concrete_wall_008', { low, color: 0x6a6660, sat: 0.3 }),
+  steelrail: std({ color: 0x9a9ea4, roughness: 0.25, metalness: 1 }),
+  train: std({ color: 0x8e949c, roughness: 0.3, metalness: 0.75 }),
+  trainstripe: std({ color: 0x1f6fd8, roughness: 0.4, metalness: 0.3 }),
+  glass: std({ color: 0x1a222a, roughness: 0.08, metalness: 0.6 }),
+  seat: std({ color: 0x8a2c30, roughness: 0.7 }),
+};
+
+// build only the materials a map uses (each one starts its texture downloads)
+export function makeMaterials(low, names = Object.keys(MAT)) {
+  const out = {};
+  for (const n of names) if (MAT[n] && !out[n]) out[n] = MAT[n](low);
+  if (!out.wall) out.wall = MAT.wall(low);
+  return out;
 }
+function matNames(gltf) { const s = new Set(); gltf.scene.traverse(o => { if (o.isMesh && o.material?.name) s.add(o.material.name); }); return [...s]; }
 
 // start downloading a baked map's files (called from the menu so they're ready by DEPLOY)
-export function warmBaked(name, low = false) { preloadBaked(name).catch(() => {}); makeMaterials(low); }
+export function warmBaked(name, low = false) { preloadBaked(name).then(({ gltf }) => makeMaterials(low, matNames(gltf))).catch(() => {}); }
 export function bakedProgress() {
   const t = Object.values(texCache); if (!t.length) return 0;
   return t.filter(x => x.image && (x.image.complete ?? true) && (x.image.naturalWidth ?? 1) > 0).length / t.length;
 }
 
-const EMIT = { emit_white: [1, 0.97, 0.92, 7], emit_cool: [0.85, 0.95, 1, 2.6], emit_warm: [1, 0.86, 0.68, 3], emit_blue: [0.2, 0.55, 1, 9], emit_red: [1, 0.25, 0.3, 9], emit_screen: [0.35, 0.8, 1, 2.2], emit_green: [0.25, 1, 0.5, 4], emit_amber: [1, 0.65, 0.15, 4] };
+const EMIT = { emit_white: [1, 0.97, 0.92, 7], emit_cool: [0.85, 0.95, 1, 2.6], emit_warm: [1, 0.86, 0.68, 3], emit_blue: [0.2, 0.55, 1, 9], emit_red: [1, 0.25, 0.3, 9], emit_screen: [0.35, 0.8, 1, 2.2], emit_green: [0.25, 1, 0.5, 4], emit_amber: [1, 0.65, 0.15, 4], emit_orange: [1, 0.62, 0.3, 6], emit_cyan: [0.3, 0.9, 1, 5] };
 
 export function buildBaked(name, def, scene, renderer, group, quality) {
   const low = quality.level === 'low';
@@ -119,7 +148,9 @@ export function buildBaked(name, def, scene, renderer, group, quality) {
     lm.generateMipmaps = true; lm.minFilter = THREE.LinearMipmapLinearFilter; lm.magFilter = THREE.LinearFilter;
     const occRef = Math.PI * meta.scale * 0.035;
     const chunk = lightmapChunk(occRef);
-    const mats = makeMaterials(low);
+    const mats = makeMaterials(low, matNames(gltf));
+    const RM = def.mirrorMat || 'floor';
+    if (!mats[RM]) mats[RM] = MAT[RM](low);
     // real-time planar reflection for the main hall floor (medium/high quality)
     if (!low && def.mirrorFloor) {
       const [x0, z0, x1, z1] = def.mirrorFloor;
@@ -139,7 +170,7 @@ export function buildBaked(name, def, scene, renderer, group, quality) {
         refl.mat.value.copy(reflector.material.uniforms.textureMatrix.value).multiply(invW);
       };
       group.add(reflector);
-      mats.floor.userData.refl = refl; mats.floor.envMapIntensity = 0.35;
+      mats[RM].userData.refl = refl; mats[RM].envMapIntensity = 0.35;
       state.reflector = reflector;
     }
     for (const m of Object.values(mats)) {

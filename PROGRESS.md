@@ -7,10 +7,9 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 - **Accounts**: one save per account across all games. Firebase Google sign-in + Firestore when configured, local profiles otherwise. Guest progress carries over on first Google sign-in.
 - **Rift Protocol (shooter)**:
   - Agents are now modelled in Blender: rigged armoured soldiers with curved armour plates, helmets with glowing visors, backpacks, and per-agent kit (Volt antenna and fins, Wraith hood and cape, Bastion dome helmet and pauldrons, Hawk crest and goggles, Pulse halo and medic cross, Blaze horns and vents). Team colour on the glow strips. Procedural run, crouch, slide, jump, aim and death poses on the real bones.
-  - Guns modelled in Blender (rifle, SMG, sniper with scope, pistol) with rails, optics, mags and accent lights; skins paint the gun body.
-  - First-person view shows the model's own gloved hands on the gun.
-  - Maps use Poly Haven PBR textures (concrete tiles, concrete panels, painted metal, diamond plate, shutter-metal crates) and HDRI skies (clear afternoon for Neon Yard, pink twilight for Skyline) with image-based lighting and bloom.
-  - Movement (bhop, slides, wall-runs, double jump), 6 agents with abilities, smart bots, TDM/FFA, 2 maps, crates with 60 skins, friend lobbies: all still there.
+  - 13 guns and melee weapons modelled in Blender with rails, optics, removable mags and accent lights; skins paint the gun body. First person uses modelled armoured gauntlets.
+  - Three light-baked indoor maps: Facility, Reactor, Metro (details below).
+  - Movement (bhop, slides, wall-runs, double jump), 6 agents with abilities, smart bots, TDM/FFA, crates with skins, friend lobbies, chat.
 - **Gambit (chess)**: Brilliant now plays a full-screen aura walkout (blackout, heartbeat, tunnel light beams, the piece rises into a spotlight wrapped in a teal aura, impact flash and shake, BRILLIANT !! slam, stat card with the sacrifice and reward, confetti, choir hit). Great gets lightning and a page flash, Best a star burst, Blunder a page shake, red flash, cracks and a greyed-out board. The bot now waits for your move's rating and animation before replying. Bots, live ratings, review, friend games: unchanged.
 - **Velocity Line (racer)**: hypercar modelled in Blender (spinning wheels, steering, glowing head and tail lights), Poly Haven asphalt road and grass, HDRI reflections on the paint, bloom, speed lines over 160 km/h, rugged snow-capped mountains and three-tier pines, closer chase camera. 4 tracks, PB ghosts, splits, records, friend races: unchanged.
 - **Starforge (idle clicker)**: custom line icons, orbit guides, click ripples and solar flares on the star. Buildings, upgrades, comets, supernova prestige, offline earnings: unchanged.
@@ -35,6 +34,21 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 
 ## Stubbed / not done
 - Google sign-in needs your own Firebase project (SETUP.md, ~5 minutes). Until then: local profiles, and the racing "world record" only covers profiles in that browser.
+
+## Rift: three SANGUINE-style maps (Neon Yard and Skyline removed)
+- The old outdoor maps (Neon Yard, Skyline) are gone, along with their sky HDRs and textures. Every map is now an indoor, light-baked one built the same way as Facility.
+- **Reactor** (new): a power plant. Two 9 m turbine halls (one per team) with turbine sets as lane cover and sodium lighting, a 14 m reactor hall with a glowing core (cyan bands, coolant pipes, pumps) and a 5 m gallery on each side with stairs, pump rooms with vertical tanks, decon/locker rooms, a workshop, storage with drums, and side tunnels with a big coolant tank. Brick lower walls, ribbed cladding above, rusty grating in the service areas.
+- **Metro** (new): an underground station. Two tiled platforms either side of a 1.2 m deep track pit with a parked two-car train (windows, doors, lit interior) as the main cover, footbridges over the track on both ends, steps down to the track, pillars, benches, vending machines, lit adverts, a ticket hall with gates and a booth behind each platform, passages, a staff room and a maintenance depot.
+- Pipeline is now shared: each map is a layout file (src/games/rift/facility.js, reactor.js, metro.js) on shared helpers (layoutkit.js), built and baked by the same scripts with `FAC_NAME=<map>` (tools/facility_build.py, tools/facility_bake.py), synced with `bash tools/map_sync.sh <map>`. Layouts can add cylinders, glowing rings and extra boxes as decoration; collision-only boxes can be hidden so the modelled shape shows.
+- The game only builds the materials a map uses, so each map downloads just its own textures.
+- 8 new Poly Haven texture sets (CREDITS.md).
+- Tested: real-GPU screenshots in every zone of both new maps; headless bot matches on all three maps (kills on both teams, melee kills, paths to every room, galleries and bridges, bots climb out of the track pit).
+
+## Rift: reload animations and two-handed third person
+- First person: magazines are now separate parts of the gun models. On reload the gun cants to show its side, the left hand goes to the mag, pulls it, drops away, comes back with a fresh one, seats it and slaps it home. Pistols do the same with the mag in the grip. The shotgun takes three shells (the hand carries a red shell up into the loading port), the revolver gets the hand at the cylinder.
+- Third person: other players and bots now hold every gun with two hands. Both arms are solved with two-bone IK every frame: the right hand holds the gun out along the aim (pitch included), the left hand grips the handguard / foregrip / pistol cup / second spot on the katana or hammer. Reloads, swings and the shotgun pump pose all go through the same IK.
+- Reloads show for other players online too (a reload flag in the player and bot state messages).
+- Tested: real-GPU screenshots of the reload frames and of a bot holding rifle, pistol, shotgun and katana; two real Chrome windows in a friend room on Metro, the host saw the client's reload start and finish, and the client saw the bots reload.
 
 ## Rift: faster movement, 13 weapons, melee, gauntlets
 - Movement: run speed 11 m/s (was ~8), snappier ground accel and friction so you stop where you aim, stronger air strafing, longer slides, wall-runs at 14 m/s.
@@ -92,8 +106,8 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 
 ## Known limitations
 - Facility lighting is baked, so muzzle flashes and abilities don't cast new light on the walls, and players don't cast shadows on the floor (the floor reflection grounds them instead). Only the atrium floor has the live mirror reflection; the rest use two reflection probes.
-- The other two maps (Neon Yard, Skyline) keep their old real-time lighting; only Facility is baked so far.
-- First-person arms are rigid (hand + forearm aimed at an elbow point), no reload hand animation: the gun just dips. Other players still see the agent's body with the gun in one hand.
+- Bots use the track pit on Metro more than the side passages because it's the shortest route between the spawns.
+- Arms are posed procedurally (IK + scripted reload timeline), not motion-captured: fingers don't re-grip, the dropped magazine just disappears instead of falling with physics, and there's no bolt/charging-handle pull.
 - Melee hit detection is a cone check from the attacker's side (no lag compensation), same trust model as guns.
 - The redesigned tracks have new ids, so PBs, ghosts and world records from the old layouts don't carry over.
 - Rift sights: guns with holo optics get a see-through window and a drawn red dot in first person. The sniper keeps its full-screen scope.

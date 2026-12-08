@@ -1,7 +1,8 @@
 # Bakes the FACILITY lightmap (diffuse direct + indirect, no albedo) and exports the GLB.
 import bpy, os, time, json
 import numpy as np
-P = r"C:\Users\aadam\Desktop\physics-revision-hub\_to_delete\facility"
+NAME = os.environ.get('FAC_NAME', 'facility')
+P = os.path.join(r"C:\Users\aadam\Desktop\physics-revision-hub\_to_delete", NAME)
 LM_SIZE = int(os.environ.get('FAC_LM', '2048'))
 SAMPLES = int(os.environ.get('FAC_SPP', '512'))
 sc = bpy.context.scene
@@ -35,9 +36,9 @@ if out.size[0] != LM_SIZE: out.scale(LM_SIZE, LM_SIZE)
 out.colorspace_settings.name = 'Non-Color'
 rgba = np.concatenate([srgb, np.ones((LM_SIZE, LM_SIZE, 1), np.float32)], axis=2)
 out.pixels[:] = rgba.ravel()
-out.filepath_raw = os.path.join(P, 'facility_lm.png'); out.file_format = 'PNG'; out.save()
-img.filepath_raw = os.path.join(P, 'facility_lm.exr'); img.file_format = 'OPEN_EXR'; img.save()
-json.dump({'scale': S, 'size': LM_SIZE, 'spp': SAMPLES}, open(os.path.join(P, 'facility_lm.json'), 'w'))
+out.filepath_raw = os.path.join(P, NAME + '_lm.png'); out.file_format = 'PNG'; out.save()
+img.filepath_raw = os.path.join(P, NAME + '_lm.exr'); img.file_format = 'OPEN_EXR'; img.save()
+json.dump({'scale': S, 'size': LM_SIZE, 'spp': SAMPLES}, open(os.path.join(P, NAME + '_lm.json'), 'w'))
 print('lightmap scale', S, 'median', float(np.median(nz)))
 
 # export
@@ -46,7 +47,7 @@ for m in me.materials:
     if n: m.node_tree.nodes.remove(n)
 bpy.ops.object.select_all(action='DESELECT')
 for n in ('Static', 'Emit'): bpy.data.objects[n].select_set(True)
-bpy.ops.export_scene.gltf(filepath=os.path.join(P, 'facility.glb'), export_format='GLB', use_selection=True, export_texcoords=True, export_normals=True,
+bpy.ops.export_scene.gltf(filepath=os.path.join(P, NAME + '.glb'), export_format='GLB', use_selection=True, export_texcoords=True, export_normals=True,
                           export_materials='EXPORT', export_lights=False, export_cameras=False, export_yup=True, export_apply=True)
 bpy.ops.wm.save_mainfile()
-print('exported', os.path.getsize(os.path.join(P, 'facility.glb')))
+print('exported', os.path.getsize(os.path.join(P, NAME + '.glb')))

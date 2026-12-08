@@ -87,9 +87,9 @@ export function rollSkin(crate) {
 export const DUPE_REFUND = { common: 40, rare: 90, epic: 200, legendary: 450, mythic: 900 };
 
 export const MAPS = [
-  { id: 'facility', name: 'Facility', blurb: 'Indoor research complex: catwalk hall, storage and server wings.' },
-  { id: 'yard', name: 'Neon Yard', blurb: 'Open courtyard, central tower, wall-run lanes.' },
-  { id: 'skyline', name: 'Skyline', blurb: 'Night rooftops linked by launch pads and bridges.' },
+  { id: 'facility', name: 'Facility', blurb: 'Research complex: labs, offices, server room and a two-level atrium.' },
+  { id: 'reactor', name: 'Reactor', blurb: 'Power plant: turbine halls, pump rooms and a glowing core with galleries.' },
+  { id: 'metro', name: 'Metro', blurb: 'Underground station: two platforms, a parked train and bridges over the track.' },
 ];
 export const DIFFS = {
   easy: { name: 'Easy', react: 0.55, aim: 2.6, err: 0.09, burst: 0.35 },

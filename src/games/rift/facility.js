@@ -13,40 +13,7 @@
 //   +---------+-------------+---------+      offices: cubicle clusters + manager office
 //                 A spawn (z-)
 // Point-symmetric: (x, z) -> (-x, -z) swaps the teams. Longest sightline is about 24 m.
-const B = (x0, y0, z0, x1, y1, z1, mat = 'wall', extra = {}) => ({ min: [Math.min(x0, x1), Math.min(y0, y1), Math.min(z0, z1)], max: [Math.max(x0, x1), Math.max(y0, y1), Math.max(z0, z1)], mat, ...extra });
-const C = (cx, y0, cz, sx, sy, sz, mat, extra) => B(cx - sx / 2, y0, cz - sz / 2, cx + sx / 2, y0 + sy, cz + sz / 2, mat, extra);
-
-// a wall along z (thin in x) with door openings [{a, b, h}]
-function wallZ(x0, x1, z0, z1, h, openings = [], mat = 'wall', y0 = 0) {
-  const out = []; let z = z0;
-  for (const o of [...openings].sort((p, q) => p.a - q.a)) {
-    if (o.a > z) out.push(B(x0, y0, z, x1, y0 + h, o.a, mat));
-    out.push(B(x0, y0 + o.h, o.a, x1, y0 + h, o.b, mat, { lintel: true }));
-    z = o.b;
-  }
-  if (z < z1) out.push(B(x0, y0, z, x1, y0 + h, z1, mat));
-  return out;
-}
-function wallX(z0, z1, x0, x1, h, openings = [], mat = 'wall', y0 = 0) {
-  const out = []; let x = x0;
-  for (const o of [...openings].sort((p, q) => p.a - q.a)) {
-    if (o.a > x) out.push(B(x, y0, z0, o.a, y0 + h, z1, mat));
-    out.push(B(o.a, y0 + o.h, z0, o.b, y0 + h, z1, mat, { lintel: true }));
-    x = o.b;
-  }
-  if (x < x1) out.push(B(x, y0, z0, x1, y0 + h, z1, mat));
-  return out;
-}
-function stairs(x, z0, dir, steps, width, mat = 'metal') {
-  const out = [];
-  for (let i = 0; i < steps; i++) {
-    const h = (i + 1) * 0.5, cz = z0 + dir * (i * 0.9 + 0.45);
-    out.push(C(x, 0, cz, width, h, 0.9, mat, { stair: true }));
-  }
-  return out;
-}
-const mirror = b => ({ ...b, min: [-b.max[0], b.min[1], -b.max[2]], max: [-b.min[0], b.max[1], -b.min[2]] });
-const mirrorP = p => [-p[0], p[1], -p[2]];
+import { B, C, wallX, wallZ, stairs, mirror, mirrorP } from './layoutkit.js';
 
 export function facilityLayout() {
   const half = [];       // A half; mirrored for B
