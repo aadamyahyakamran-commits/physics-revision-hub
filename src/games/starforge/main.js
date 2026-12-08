@@ -17,6 +17,7 @@ const GENS = [
   { id: 'engine', name: 'Galaxy Engine', base: 5e8, rate: 98000, icon: '✸', blurb: 'Turns entire galaxies into a crank handle.' },
   { id: 'singularity', name: 'Tame Singularity', base: 8e9, rate: 720000, icon: '●', blurb: 'A pet black hole. Feed it daily.' },
 ];
+const GCOL = ['#c6ff2e', '#36dcff', '#ffc531', '#ff3d7f', '#b18cff', '#7fffd4', '#ff8a4c', '#ffffff', '#9b7bff'];
 const UPGRADES = [];
 for (const g of GENS) for (const [n, mult] of [[10, 2], [25, 2], [50, 3], [100, 4], [200, 5]]) UPGRADES.push({ id: `${g.id}_${n}`, name: `${g.name} ${['II', 'III', 'IV', 'V', 'VI'][[10, 25, 50, 100, 200].indexOf(n)]}`, desc: `${g.name}s are ×${mult} as efficient`, cost: g.base * n * 6, req: s => (s.owned[g.id] || 0) >= n, gen: g.id, mult });
 for (const [i, c] of [[1, 100], [2, 1500], [3, 25000], [4, 4e5], [5, 8e6], [6, 2e8], [7, 6e9]]) UPGRADES.push({ id: 'click' + i, name: ['Steady Hands', 'Plasma Gloves', 'Fusion Tap', 'Stellar Fist', 'Quasar Finger', 'Big Bang Button', 'Finger of God'][i - 1], desc: 'Clicking is twice as strong and gains 1% of your dust per second', cost: c, req: s => s.total >= c / 4, click: 2 });
@@ -38,6 +39,21 @@ function num(n) {
   const e = Math.min(SUF.length - 1, Math.floor(Math.log10(n) / 3));
   return (n / 10 ** (e * 3)).toFixed(n / 10 ** (e * 3) < 100 ? 2 : 1) + SUF[e];
 }
+
+// line icons (stroke uses currentColor)
+const ICON = {
+  collector: '<rect x="3" y="9" width="8" height="6" rx="1"/><rect x="13" y="9" width="8" height="6" rx="1"/><path d="M11 12h2M7 9V5M17 9V5M12 15v5"/>',
+  miner: '<path d="M4 20 14 10M14 10l3-3 3 3-3 3z"/><circle cx="6" cy="6" r="2.5"/><path d="M9 4l2 1M4 9l1 2"/>',
+  comet: '<circle cx="16" cy="8" r="3.5"/><path d="M13.5 10.5 4 20M12 8 5 15M16 11.5 9 19"/>',
+  swarm: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
+  forge: '<circle cx="12" cy="13" r="6"/><path d="M6 13h12M12 7c-2 2-2 10 0 12M12 7c2 2 2 10 0 12M9 3l3 2 3-2"/>',
+  nebula: '<path d="M5 15c-2-4 2-8 6-6 1-3 7-3 7 1 3 0 4 5 0 6-2 3-8 3-9 0-2 1-4 0-4-1z"/><circle cx="12" cy="13" r="1.3"/>',
+  gate: '<ellipse cx="12" cy="12" rx="8" ry="8"/><ellipse cx="12" cy="12" rx="4.5" ry="8"/><ellipse cx="12" cy="12" rx="1.5" ry="8"/>',
+  engine: '<circle cx="12" cy="12" r="2"/><path d="M12 4c5 0 8 3 8 8M12 20c-5 0-8-3-8-8M4 12c0-4 3-6 6-7M20 12c0 4-3 6-6 7"/>',
+  singularity: '<circle cx="12" cy="12" r="3.5" fill="currentColor"/><ellipse cx="12" cy="12" rx="9" ry="3.5" transform="rotate(-20 12 12)"/>',
+  click: '<path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v4.5a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-2.7L4 15a1.5 1.5 0 0 1 2.4-1.8L9 15"/>',
+};
+const icon = id => `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ICON[id] || ICON.collector}</svg>`;
 
 // ---------------- state
 function fresh(prev) {
@@ -114,7 +130,7 @@ function renderShop(force) {
     shopSig = sig;
     list.innerHTML = rows.map(({ g, unlocked, n, c, each, can }) => unlocked ? `
       <button class="gen ${can ? '' : 'no'}" data-g="${g.id}">
-        <span class="ic">${g.icon}</span>
+        <span class="ic" style="color:${GCOL[GENS.indexOf(g)]}">${icon(g.id)}</span>
         <span class="tx"><b>${g.name}</b><span>${g.blurb}</span><span class="pr">+${num(each)}/s each · ${num(each * (S.owned[g.id] || 0))}/s total</span></span>
         <span class="rt"><span class="own">${S.owned[g.id] || 0}</span><span class="cst">${num(c)}</span><span class="qty">×${n}</span></span>
       </button>` : `<div class="gen locked"><span class="ic">?</span><span class="tx"><b>???</b><span>Keep building to discover</span></span></div>`).join('');
@@ -123,7 +139,7 @@ function renderShop(force) {
     const sig = 'u' + avail.map(u => u.id + (u.cost <= S.dust)).join();
     if (!force && sig === shopSig) return;
     shopSig = sig;
-    list.innerHTML = avail.length ? avail.slice(0, 30).map(u => `<button class="gen ${u.cost <= S.dust ? '' : 'no'}" data-u="${u.id}"><span class="ic">${u.click ? '✋' : GENS.find(g => g.id === u.gen).icon}</span><span class="tx"><b>${u.name}</b><span>${u.desc}</span></span><span class="rt"><span class="cst">${num(u.cost)}</span></span></button>`).join('') : '<p class="empty">No upgrades right now. Buy more buildings to unlock them.</p>';
+    list.innerHTML = avail.length ? avail.slice(0, 30).map(u => `<button class="gen ${u.cost <= S.dust ? '' : 'no'}" data-u="${u.id}"><span class="ic" style="color:${u.click ? '#ffc531' : GCOL[GENS.findIndex(g => g.id === u.gen)]}">${icon(u.click ? 'click' : u.gen)}</span><span class="tx"><b>${u.name}</b><span>${u.desc}</span></span><span class="rt"><span class="cst">${num(u.cost)}</span></span></button>`).join('') : '<p class="empty">No upgrades right now. Buy more buildings to unlock them.</p>';
     list.querySelectorAll('[data-u]').forEach(b => b.onclick = () => buyUp(UPGRADES.find(u => u.id === b.dataset.u)));
   } else {
     const g = darkGain();
@@ -172,6 +188,7 @@ function resize() { dpr = Math.min(2, devicePixelRatio || 1); W = cv.clientWidth
 addEventListener('resize', resize);
 const parts = [], floats = [], orbiters = [];
 let pulse = 0, novaFlash = 0;
+const ripples = [];
 const stars = Array.from({ length: 220 }, () => ({ x: Math.random(), y: Math.random(), s: Math.random() * 1.6 + 0.2, t: Math.random() * 6 }));
 function burst(x, y, n, col) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, sp = 1 + Math.random() * 5; parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, col }); } }
 function tier() { let t = TIERS[0]; for (const x of TIERS) if (S.total >= x.at) t = x; return t; }
@@ -183,6 +200,7 @@ cv.addEventListener('pointerdown', e => {
   gain(v); S.clicks++;
   pulse = 1;
   burst(x, y, 10, tier().c1);
+  ripples.push({ x: W / 2, y: H / 2, t: 0 });
   floats.push({ x, y, t: 0, txt: '+' + num(v) });
 });
 function draw(now) {
@@ -209,6 +227,19 @@ function draw(now) {
     }
   });
   ctx.globalAlpha = 1;
+  // orbit guides
+  GENS.forEach((g, gi) => { if (!(S.owned[g.id] > 0)) return; const orbit = R * (1.45 + gi * 0.16); ctx.strokeStyle = '#ffffff10'; ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(cx, cy, orbit, orbit * 0.42, 0, 0, 7); ctx.stroke(); });
+  // click ripples
+  for (let i = ripples.length - 1; i >= 0; i--) { const rp = ripples[i]; rp.t += 0.03; if (rp.t >= 1) { ripples.splice(i, 1); continue; } ctx.strokeStyle = T.c1; ctx.globalAlpha = (1 - rp.t) * 0.6; ctx.lineWidth = 3 * (1 - rp.t) + 0.5; ctx.beginPath(); ctx.arc(cx, cy, R * (1 + rp.t * 0.9), 0, 7); ctx.stroke(); }
+  ctx.globalAlpha = 1;
+  // solar flares
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 5; i++) {
+    const a = t * 0.15 + i * 1.256, len = R * (0.25 + 0.2 * Math.sin(t * 1.3 + i * 2)), sx = cx + Math.cos(a) * R * 0.98, sy = cy + Math.sin(a) * R * 0.98;
+    ctx.strokeStyle = T.c1 + '66'; ctx.lineWidth = R * 0.05; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(cx + Math.cos(a + 0.18) * (R + len * 1.6), cy + Math.sin(a + 0.18) * (R + len * 1.6), cx + Math.cos(a + 0.36) * R * 0.98, cy + Math.sin(a + 0.36) * R * 0.98); ctx.stroke();
+  }
+  ctx.restore();
   // corona
   for (let i = 3; i >= 1; i--) {
     const g = ctx.createRadialGradient(cx, cy, R * 0.6, cx, cy, R * (1.4 + i * 0.5));
