@@ -75,7 +75,7 @@ export class World {
   buildNav() {
     const nodes = [];
     const S = 2.2, R = 0.42, H = 1.8;
-    const tops = this.static.filter(b => b.max[1] < 40);
+    const tops = this.static.filter(b => b.max[1] < 40 && !b.nonav);
     const seen = new Set();
     for (const b of tops) {
       const y = b.max[1];

@@ -53,7 +53,7 @@ const sd = () => Account.data.shooter;
 const settings = () => ({ sens: sd().sens || 1, fov: sd().fov || 90, xc: sd().xc || '#c6ff2e' });
 
 // ---------------- menu scene (agent on a pedestal)
-const menu = { scene: new THREE.Scene(), rig: null, gun: null, tab: 'play', mode: 'tdm', map: 'yard', diff: 'normal', size: 5, preview: 'agent' };
+const menu = { scene: new THREE.Scene(), rig: null, gun: null, tab: 'play', mode: 'tdm', map: 'facility', diff: 'normal', size: 5, preview: 'agent' };
 {
   const s = menu.scene;
   s.background = new THREE.Color(0x0a0b12);
@@ -159,7 +159,10 @@ function startMatch(cfg, roster, myId, isAuthority) {
   const me = m.me;
   G.look.yaw = me.mover.yaw; G.look.pitch = 0;
   // viewmodel
-  vmScene.clear(); vmScene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 2.2), vmSun);
+  const indoor = !!G.map.def.indoor; vmSun.intensity = indoor ? 0.7 : 1.4;
+  vmScene.clear(); vmScene.add(new THREE.HemisphereLight(0xffffff, 0x445566, indoor ? 0.55 : 2.2), vmSun);
+  renderer.toneMappingExposure = indoor ? 0.75 : 1.05;
+  if (bloom) { bloom.strength = indoor ? 0.14 : (Q.level === 'high' ? 0.55 : 0.4); bloom.threshold = indoor ? 1.1 : 0.82; bloom.radius = indoor ? 0.15 : 0.5; }
   if (R3.ready) { G.fpRig = R3.makeFPArms(me.agent, cfg.mode === 'ffa' ? 'a' : me.team); G.vm = G.fpRig.root; }
   else { G.fpRig = null; G.vm = makeViewmodel(me.agent); }
   vmScene.add(G.vm);
@@ -199,11 +202,29 @@ function endMatchCleanup() {
   G.hud?.remove(); G.hud = null;
   ui.querySelectorAll('.pause,.endscr').forEach(x => x.remove());
 }
+// first-person materials: real metal, rubber gloves, armoured bracers, so the map's reflections read on them
+const VM_LOOK = {
+  GunBody: m => { m.metalness = Math.max(m.metalness, 0.55); m.roughness = 0.36; },
+  GunMetal: m => { m.metalness = 0.92; m.roughness = 0.28; },
+  GunGrip: m => { m.roughness = 0.72; m.color.multiplyScalar(0.8); },
+  Trim: m => { m.color.set(0x23262b); m.roughness = 0.55; m.metalness = 0.3; },
+  Armor2: m => { m.color.set(0x6d7584); m.metalness = 0.75; m.roughness = 0.3; },
+  Suit: m => { m.roughness = 0.85; },
+};
+function tacticalVM(root) {
+  root.traverse(o => {
+    if (!o.isMesh || o.userData.tac) return;
+    const f = VM_LOOK[o.material?.name];
+    if (!f) return;
+    o.material = o.material.clone(); f(o.material); o.material.envMapIntensity = 1.15; o.userData.tac = true;
+  });
+}
 function refreshVM() {
   const me = G.match.me, w = me.weapon();
   if (G.fpRig) {
     R3.setGun(G.fpRig, w.id, skinById(sd().equipped[w.id])?.look, true);
     G.vmGun = G.fpRig.gun;
+    tacticalVM(G.vm);
     for (const o of G.fpRig.leftArm) o.visible = w.id !== 'pistol';
     G.fpRig.gun.traverse(o => { if (o.isMesh) o.castShadow = false; });
     return;
@@ -232,23 +253,47 @@ function buildHUD() {
   const h = G.hud = document.createElement('div');
   h.className = 'hud';
   const me = G.match.me;
+  const ag = me.agent, col = '#' + ag.color.toString(16).padStart(6, '0');
+  const tdm = G.match.cfg.mode === 'tdm';
+  const ticks = []; for (let d = -360; d <= 720; d += 5) { const n = ((d % 360) + 360) % 360; const lab = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' }[n]; ticks.push(`<i class="${lab ? 'big' : d % 15 === 0 ? 'mid' : ''}" style="left:${(d + 360) * 4}px">${lab ? `<b>${lab}</b>` : d % 15 === 0 ? `<small>${String(n).padStart(3, '0')}</small>` : ''}</i>`); }
   h.innerHTML = `
     <div class="hurt"></div>
     <div class="scope" style="display:none"></div>
+    <div class="corners"><i></i><i></i><i></i><i></i></div>
     <div class="xh" style="--xc:${settings().xc}"><i class="h1"></i><i class="h2"></i><i class="v1"></i><i class="v2"></i><i class="dot"></i></div>
     <div class="hm"></div>
     <div class="speed"></div>
+    <div class="tpanel tl"><div class="rec"><i></i>REC <span class="rect">00:00:00</span></div><div class="opr">OPR ${esc((Account.user?.name || 'GUEST').toUpperCase())} · ${esc(ag.name.toUpperCase())}</div></div>
+    <div class="tpanel comms"><span class="tag">COMMS</span><div class="nocomms">NO TRANSMISSIONS</div></div>
+    <div class="compass"><div class="tape">${ticks.join('')}</div><div class="caret"></div><div class="hdg">000° N</div></div>
     <div class="top"></div>
+    <div class="tpanel obj"><span class="tag">OBJECTIVE</span><div class="oname">${tdm ? 'TEAM DEATHMATCH' : 'FREE FOR ALL'}</div><div class="orow"><span class="otext"></span><span class="oval"></span></div><div class="obar"><i></i></div></div>
     <div class="feed"></div>
     <div class="marks"></div>
     <div class="killban"><b></b><span></span></div>
-    <div class="vitals"><div class="hpnum">100</div><div class="bars"><div class="bar sh"><i style="width:0"></i></div><div class="bar hp"><i style="width:100%"></i></div><div style="font:600 12px var(--body);opacity:.8">${esc(me.agent.name)} · ${esc(me.agent.role)}</div></div></div>
-    <div class="abils">${['q', 'e'].map(k => `<div class="ab" data-k="${k}" style="--c:#${me.agent.color.toString(16).padStart(6, '0')}"><kbd>${k.toUpperCase()}</kbd><span class="ic"></span><div class="cd"></div><em></em></div>`).join('')}</div>
-    <div class="ammo"><b>0</b><span>/0</span><div></div></div>
+    <div class="tpanel hull"><span class="tag">HULL</span><div class="hrow"><span>SUIT INTEGRITY</span><em class="hstate">NOMINAL</em></div><div class="segs">${'<i></i>'.repeat(20)}</div><div class="hnum"><b class="hpnum">100</b><span>/ 100</span><em class="shv"></em></div><div class="bar sh"><i style="width:0"></i></div></div>
+    <div class="tpanel suit"><span class="tag">SUIT</span><div class="kv"><span>SPD</span><b class="vspd">0.0 m/s</b></div><div class="kv"><span>ALT</span><b class="valt">0.0 m</b></div><div class="kv"><span>MODE</span><b class="vmode">STILL</b></div>
+      ${['q', 'e'].map(k => `<div class="kv ab" data-k="${k}" style="--c:${col}"><span>${k.toUpperCase()}</span><b class="abn">${esc(ag[k].name.toUpperCase())}</b><em></em><div class="cd"></div></div>`).join('')}</div>
+    <div class="tpanel wpn"><span class="tag">ARMS</span><div class="slots"><span class="s1">1 PRIMARY</span><span class="s2">2 SIDEARM</span></div><div class="wname"></div><div class="ammo"><b>0</b><span>/0</span></div><div class="wstate">READY</div></div>
+    <div class="perf"></div>
     <div class="deadwrap"></div>
     <div class="sbwrap"></div>`;
   ui.appendChild(h);
-  chat.attach(h);
+  chat.attach(h.querySelector('.comms'));
+  bootSequence();
+}
+let perfFps = 60, perfLast = performance.now();
+function perfTick() { const n = performance.now(), d = n - perfLast; perfLast = n; if (d > 0 && d < 500) perfFps += (1000 / d - perfFps) * 0.05; requestAnimationFrame(perfTick); }
+requestAnimationFrame(perfTick);
+function bootSequence() {
+  const me = G.match.me, mapName = (MAPS.find(x => x.id === G.match.cfg.map)?.name || '').toUpperCase();
+  const lines = [['link', `RIFT PROTOCOL // ${mapName}`], ['unit', `${me.agent.name.toUpperCase()} · ${me.agent.role.toUpperCase()}`], ['opr', (Account.user?.name || 'Guest').toUpperCase()],
+    ['arms', `${WEAPONS[me.primary]?.name || ''} · Sidearm`.toUpperCase()], ['suit', 'hull integrity nominal'], ['comms', 'channel open']];
+  const b = document.createElement('div'); b.className = 'boot';
+  G.hud.appendChild(b);
+  lines.forEach(([k, v], i) => setTimeout(() => { if (!b.isConnected) return; const t = (i * 0.37 + Math.random() * 0.08).toFixed(3); b.insertAdjacentHTML('beforeend', `<div><span>[${t.padStart(7, ' ')}]</span><b>${k}</b><em>${esc(v)}</em><i>[ OK ]</i></div>`); }, 120 + i * 190));
+  setTimeout(() => b.classList.add('out'), 120 + lines.length * 190 + 500);
+  setTimeout(() => b.remove(), 120 + lines.length * 190 + 1100);
 }
 function flashHit(head) { const hm = G.hud?.querySelector('.hm'); if (!hm) return; hm.classList.toggle('head', head); hm.classList.add('on'); clearTimeout(flashHit.t); flashHit.t = setTimeout(() => hm.classList.remove('on'), 90); }
 function killBanner(a, b) { const k = G.hud?.querySelector('.killban'); if (!k) return; k.querySelector('b').textContent = a; k.querySelector('span').textContent = b; k.classList.remove('on'); void k.offsetWidth; k.classList.add('on'); }
@@ -257,19 +302,34 @@ let hudT = 0;
 function updateHUD(dt) {
   const m = G.match, h = G.hud; if (!m || !h) return;
   const me = m.me, w = me.weapon();
-  h.querySelector('.hpnum').textContent = Math.max(0, Math.ceil(me.hp));
-  h.querySelector('.bar.hp i').style.width = Math.max(0, me.hp) + '%';
+  const hp = Math.max(0, Math.ceil(me.hp));
+  h.querySelector('.hpnum').textContent = hp;
+  const segOn = Math.ceil(hp / 5);
+  h.querySelectorAll('.segs i').forEach((e, i) => { e.className = i < segOn ? (hp <= 30 ? 'crit' : hp <= 60 ? 'warn' : 'on') : ''; });
+  const hs = h.querySelector('.hstate'); hs.textContent = me.dead ? 'OFFLINE' : hp <= 30 ? 'CRITICAL' : hp <= 60 ? 'DAMAGED' : 'NOMINAL'; hs.className = 'hstate ' + (hp <= 30 ? 'crit' : hp <= 60 ? 'warn' : '');
   h.querySelector('.bar.sh i').style.width = me.shield + '%';
-  h.querySelector('.ammo b').textContent = me.reloadT > 0 ? '··' : me.ammo[w.id];
-  h.querySelector('.ammo span').textContent = '/' + w.mag;
-  h.querySelector('.ammo div').textContent = `${w.name}${me.reloadT > 0 ? ' · reloading' : ''}`;
+  h.querySelector('.shv').textContent = me.shield > 0 ? `+${Math.ceil(me.shield)} SHIELD` : '';
+  h.querySelector('.ammo b').textContent = me.reloadT > 0 ? '--' : String(me.ammo[w.id]).padStart(2, '0');
+  h.querySelector('.ammo span').textContent = ' / ' + w.mag;
+  h.querySelector('.wname').textContent = w.name.toUpperCase();
+  const ws = h.querySelector('.wstate'); ws.textContent = me.reloadT > 0 ? 'RELOADING' : me.ammo[w.id] <= Math.ceil(w.mag * 0.25) ? 'LOW AMMO' : 'READY'; ws.className = 'wstate ' + (me.reloadT > 0 || me.ammo[w.id] <= Math.ceil(w.mag * 0.25) ? 'warn' : '');
+  h.querySelector('.s1').classList.toggle('on', me.slot === 1); h.querySelector('.s2').classList.toggle('on', me.slot !== 1);
   for (const k of ['q', 'e']) {
     const el = h.querySelector(`.ab[data-k="${k}"]`), ab = me.agent[k];
     const frac = me.cd[k] / ab.cd;
-    el.querySelector('.cd').style.height = (frac * 100) + '%';
-    el.querySelector('em').textContent = me.cd[k] > 0 ? Math.ceil(me.cd[k]) : '';
+    el.querySelector('.cd').style.width = ((1 - frac) * 100) + '%';
+    el.querySelector('em').textContent = me.cd[k] > 0 ? Math.ceil(me.cd[k]) + 's' : 'READY';
     el.classList.toggle('ready', me.cd[k] <= 0);
-    el.title = ab.name;
+  }
+  { const mv = me.mover, sp = mv.hspeed();
+    h.querySelector('.vspd').textContent = sp.toFixed(1) + ' m/s';
+    h.querySelector('.valt').textContent = Math.max(0, mv.p[1]).toFixed(1) + ' m';
+    h.querySelector('.vmode').textContent = me.dead ? 'DOWN' : mv.wall ? 'WALLRUN' : mv.slide > 0 ? 'SLIDE' : !mv.grounded ? 'AIRBORNE' : mv.crouch ? 'CROUCH' : sp > 7 ? 'SPRINT' : sp > 0.5 ? 'MOVING' : 'STILL';
+    const hdg = ((-G.look.yaw * 180 / Math.PI) % 360 + 360) % 360;
+    h.querySelector('.tape').style.transform = `translateX(${-(hdg + 360) * 4}px)`;
+    const card = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(hdg / 45) % 8];
+    h.querySelector('.hdg').textContent = `${String(Math.round(hdg) % 360).padStart(3, '0')}° ${card}`;
+    h.querySelector('.rect').textContent = new Date(m.time * 1000).toISOString().slice(11, 19);
   }
   h.querySelector('.scope').style.display = me.scoped ? 'block' : 'none';
   const holoAds = (G.vmAds || 0) > 0.7 && G.vmGun?.getObjectByName('holo') && G.vm?.visible;
@@ -286,8 +346,13 @@ function updateHUD(dt) {
     hudT = 0.2;
     const left = Math.max(0, m.duration - m.time);
     h.querySelector('.top').innerHTML = m.cfg.mode === 'tdm'
-      ? `<span class="sc ta">${m.score.a}</span><span class="clock">${fmtClock(left)} · first to ${m.limit}</span><span class="sc tb">${m.score.b}</span>`
-      : `<span class="clock">${fmtClock(left)} · FFA · first to ${m.limit} · you ${me.kills}</span>`;
+      ? `<span class="tn ta">ALPHA</span><span class="sc ta">${String(m.score.a).padStart(2, '0')}</span><span class="clock">${fmtClock(left)}</span><span class="sc tb">${String(m.score.b).padStart(2, '0')}</span><span class="tn tb">BRAVO</span>`
+      : `<span class="clock">${fmtClock(left)}</span>`;
+    { const tdmMode = m.cfg.mode === 'tdm', mine = tdmMode ? m.score[me.team] : me.kills, best = tdmMode ? Math.max(m.score.a, m.score.b) : Math.max(...m.actors.map(a => a.kills));
+      h.querySelector('.otext').textContent = tdmMode ? 'Eliminate hostiles' : (mine >= best && mine > 0 ? 'Hold the lead' : 'Top the board');
+      h.querySelector('.oval').textContent = `${String(mine).padStart(2, '0')}/${m.limit}`;
+      h.querySelector('.obar i').style.width = Math.min(100, mine / m.limit * 100) + '%';
+      h.querySelector('.perf').textContent = `FPS ${Math.round(perfFps)}  ·  ${m.actors.length} SIGNALS  ·  ${G.room ? 'LINK P2P' : 'LINK LOCAL'}`; }
     h.querySelector('.feed').innerHTML = m.feed.filter(f => m.time - f.t < 7).map(f => `<div class="${f.mine ? 'mine' : ''}"><span class="${m.cfg.mode === 'ffa' ? 'F' : f.kt === 'a' ? 'A' : 'B'}">${esc(f.k)}</span><span>${f.head ? '<span class="hs">◎</span>' : ''}${esc(WEAPONS[f.w]?.name || f.w)}</span><span class="${m.cfg.mode === 'ffa' ? 'F' : f.vt === 'a' ? 'A' : 'B'}">${esc(f.v)}</span></div>`).join('');
     h.querySelector('.deadwrap').innerHTML = me.dead ? `<div class="dead"><div><b>ELIMINATED</b>Respawning in ${Math.max(0, me.respawnT).toFixed(1)}s</div></div>` : '';
   }
@@ -688,4 +753,4 @@ Promise.all([Account.ready, R3.loadAssets()]).then(() => {
   showMenu('play');
 });
 requestAnimationFrame(frame);
-window.__rift = { G, keys, mouse, quickPlay, menu, openCrate, showMenu };
+window.__rift = { G, keys, mouse, quickPlay, menu, openCrate, showMenu, renderer, get bloom() { return bloom; } };

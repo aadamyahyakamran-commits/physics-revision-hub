@@ -36,6 +36,18 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 ## Stubbed / not done
 - Google sign-in needs your own Firebase project (SETUP.md, ~5 minutes). Until then: local profiles, and the racing "world record" only covers profiles in that browser.
 
+## Rift: SANGUINE-level visuals (new map FACILITY)
+- New default map **Facility**: an indoor research complex. A 13 m tall main hall with glossy concrete floor, catwalks on both long walls at 5 m (stairs at opposite ends), a bridge across the middle, containers, crates and concrete barriers; a storage wing (shelving) and a server wing (racks with blinking LEDs) on the sides; team spawn rooms at each end with blue/red neon. Point-symmetric so neither team has an advantage.
+- Built in Blender from the same collision boxes the game uses (src/games/rift/facility.js -> art/facility_layout.json -> tools/facility_build.py), with detail on top: pipes, cable trays, roof trusses, hanging strip lights, wall ribs, door frames, real railings, floor lines.
+- **Baked lighting**: 57 area lights baked in Cycles on the RTX into a 4096x4096 lightmap (tools/facility_bake.py), so every surface has soft shadows, bounce light and ambient occlusion like the reference. In-game the static world gets its light only from the lightmap.
+- **Reflections**: two reflection probes captured in-engine (hall and wings) for glossy metal and concrete, dimmed in dark corners using the lightmap. The hall floor has a real-time **planar mirror reflection** (half resolution), so lights, barriers and players reflect in the polished floor.
+- Proper PBR textures (Poly Haven, 2K) for floors, walls, ceilings, metal; desaturated toward the reference's grey palette.
+- **Tactical HUD** (all maps): mono type, thin mint panels with corner brackets. REC timer + operator tag, COMMS panel (this is where chat shows, "NO TRANSMISSIONS" when quiet), compass tape with heading, OBJECTIVE panel with progress, HULL panel with segmented suit-integrity bar (NOMINAL / DAMAGED / CRITICAL), SUIT panel (speed, altitude, movement mode, ability readiness), ARMS panel (slots, weapon, ammo, READY / RELOADING / LOW AMMO), scanlines and vignette, screen-corner brackets.
+- **Boot sequence**: on spawn the suit "powers up" with a terminal log ([ OK ] lines) that fades out after ~2 s, without blocking play.
+- First-person: gun and arm materials switched to real metal / rubber / armour values so the map's reflections show on them.
+- Indoor exposure and bloom tuned so the lights read as bright bars without haze.
+- Tested: bots path through the doors, catwalks and wings and fight (headless sim), screenshots on the real GPU in the hall, wings and spawn.
+
 ## Rift: chat
 - Lobby chat: a chat box in the friend lobby, everyone in the room sees it, plus "joined"/"left" notices.
 - In-match chat: Enter = all chat, Y = team chat (team deathmatch only, only your team sees it). Messages fade after 10 s and come back when you open chat. Movement keys are released while you type, so you don't run off.
@@ -71,6 +83,9 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 - Medals: author / gold / silver / bronze. Author times are a clean autopilot lap on the real physics (tools/velbot.mjs); gold +6%, silver +20%, bronze +45%. Next medal target shows under the timer, medals on the track cards and finish screen, coins per medal (doubled the first time).
 
 ## Known limitations
+- Facility lighting is baked, so muzzle flashes and abilities don't cast new light on the walls, and players don't cast shadows on the floor (the floor reflection grounds them instead). Only the hall floor has the live mirror reflection; the wings use the reflection probes.
+- The other two maps (Neon Yard, Skyline) keep their old real-time lighting; only Facility is baked so far.
+- The first-person hands are still the agent's own arms, not the detailed robotic gauntlets from the reference.
 - The redesigned tracks have new ids, so PBs, ghosts and world records from the old layouts don't carry over.
 - Rift first-person sights: the modelled optics were solid blocks that hid the target when aiming. On your own gun the rifle and SMG now get open holo sights (thin frame, clear glass, red dot) and aiming lines the dot up with the crosshair; the left forearm tucks away while aiming. Other players still see the original modelled optic. The sniper keeps its full-screen scope.
 - Rift's DEPLOY button is pinned to the bottom of the menu (it used to sit below the fold on shorter screens) and Enter also deploys. If the browser refuses mouse lock, the pause screen comes up so one more click grabs the mouse.

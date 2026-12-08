@@ -1,0 +1,199 @@
+// Baked-lighting maps: geometry and a lightmap made in Blender (art/facility.blend), PBR textures
+// from Poly Haven, reflection probes captured in-engine. Static surfaces get all their diffuse light
+// from the lightmap; reflections come from the probes (dimmed in dark corners using the lightmap),
+// and the main hall floor also gets a real-time planar reflection.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
+
+const MODELS = new URL('../models/', location.href).href;
+const TEX = new URL('../tex/fac/', location.href).href;
+const cache = {};
+
+export function preloadBaked(name) {
+  if (cache[name]) return cache[name];
+  cache[name] = Promise.all([
+    new GLTFLoader().loadAsync(MODELS + name + '.glb'),
+    new THREE.TextureLoader().loadAsync(TEX + name + '_lm.webp'),
+    fetch(TEX + name + '_lm.json').then(r => r.json()),
+  ]).then(([gltf, lm, meta]) => ({ gltf, lm, meta }));
+  return cache[name];
+}
+
+// diffuse light comes only from the lightmap; specular IBL is dimmed where the lightmap is dark
+function lightmapChunk(occRef) {
+  return THREE.ShaderChunk.lights_fragment_maps
+    .replace('iblIrradiance += getIBLIrradiance( geometryNormal );', '')
+    .replace('radiance += iblRadiance;', `
+      #ifdef USE_LIGHTMAP
+        float lmLum = dot( lightMapIrradiance, vec3( 0.3333 ) );
+        radiance += iblRadiance * clamp( lmLum / ${occRef.toFixed(4)}, 0.08, 1.2 );
+      #else
+        radiance += iblRadiance;
+      #endif`);
+}
+
+const tl = new THREE.TextureLoader();
+const texCache = {};
+function tex(file, srgb, aniso = 8) {
+  if (!texCache[file]) {
+    const t = tl.load(TEX + file);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    texCache[file] = t;
+  }
+  return texCache[file];
+}
+function legacyTex(file, srgb) {
+  const k = 'legacy/' + file;
+  if (!texCache[k]) { const t = tl.load(new URL('../tex/', location.href).href + file); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; texCache[k] = t; }
+  return texCache[k];
+}
+function pbr(set, o = {}) {
+  const m = new THREE.MeshStandardMaterial({
+    map: tex(set + '_diff.jpg', true), roughnessMap: tex(set + '_rough.jpg'), normalMap: o.low ? null : tex(set + '_nor.jpg'),
+    color: o.color ?? 0xffffff, roughness: o.rough ?? 1, metalness: o.metal ?? 0,
+  });
+  if (o.metalMap) m.metalnessMap = tex(set + '_metal.jpg');
+  if (o.normalScale && m.normalMap) m.normalScale.set(o.normalScale, o.normalScale);
+  if (o.sat != null) m.userData.sat = o.sat;
+  return m;
+}
+function rackLeds() {
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, 256, 256);
+  for (let y = 6; y < 256; y += 9) for (let x = 8; x < 248; x += 7) {
+    if (Math.random() < 0.55) continue;
+    g.fillStyle = Math.random() < 0.7 ? '#36ff9a' : Math.random() < 0.5 ? '#36c8ff' : '#ffb636';
+    g.fillRect(x, y, 2, 2);
+  }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+export function makeMaterials(low) {
+  return {
+    floor: (() => { const m = pbr('hangar_concrete_floor', { low, rough: 0.3, color: 0xb8b8b4, sat: 0.5 }); m.roughnessMap = null; return m; })(),
+    floor2: pbr('brushed_concrete', { low, rough: 0.85, color: 0xa4a4a0, sat: 0.4 }),
+    wall: pbr('concrete_slab_wall_02', { low, color: 0xc4c4c0, sat: 0.25 }),
+    wall2: pbr('concrete_wall_008', { low, color: 0xb8b8b4, sat: 0.3 }),
+    ceil: (() => { const m = pbr('corrugated_iron_02', { low, rough: 0.7, metal: 0.4, color: 0xb0b4ba }); m.userData.env = 0.35; return m; })(),
+    ceil2: pbr('concrete_slab_wall', { low, color: 0xa0a09e, sat: 0.3 }),
+    grate: pbr('metal_plate_02', { low, metalMap: true, rough: 0.8, color: 0x9a9ca2, sat: 0.3 }),
+    metal: pbr('metal_plate_02', { low, metalMap: true, rough: 0.75, color: 0xa0a2a8, sat: 0.3 }),
+    rail: new THREE.MeshStandardMaterial({ color: 0xd8b21a, roughness: 0.45, metalness: 0.2 }),
+    trim: new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.5, metalness: 0.8 }),
+    pipe: new THREE.MeshStandardMaterial({ color: 0x8b9096, roughness: 0.35, metalness: 0.9 }),
+    paint: new THREE.MeshStandardMaterial({ color: 0xd8a414, roughness: 0.6 }),
+    crate: (() => { const m = new THREE.MeshStandardMaterial({ map: legacyTex('painted_metal_shutter_diff.jpg', true), normalMap: low ? null : legacyTex('painted_metal_shutter_nor.jpg'), roughnessMap: legacyTex('painted_metal_shutter_rough.jpg'), color: 0x9a6a4a, metalness: 0.3 }); return m; })(),
+    container: pbr('corrugated_iron_02', { low, metalMap: true, rough: 0.55, color: 0x8fd0a4 }),
+    barrier: pbr('concrete_wall_008', { low, color: 0xe6e4dc, sat: 0.4 }),
+    shelf: pbr('metal_plate_02', { low, metalMap: true, rough: 0.6, color: 0x5a6070 }),
+    rack: (() => { const m = new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.35, metalness: 0.7, emissive: 0xffffff, emissiveIntensity: 2.5, emissiveMap: rackLeds() }); return m; })(),
+    machine: pbr('metal_plate_02', { low, metalMap: true, rough: 0.5, color: 0x6a7684 }),
+  };
+}
+
+const EMIT = { emit_white: [1, 0.97, 0.92, 7], emit_cool: [0.85, 0.95, 1, 2.6], emit_blue: [0.2, 0.55, 1, 9], emit_red: [1, 0.25, 0.3, 9] };
+
+export function buildBaked(name, def, scene, renderer, group, quality) {
+  const low = quality.level === 'low';
+  const state = { probes: [], ready: false, floorMats: [] };
+  preloadBaked(name).then(({ gltf, lm, meta }) => {
+    lm.flipY = false; lm.colorSpace = THREE.SRGBColorSpace; lm.channel = 1;
+    lm.generateMipmaps = true; lm.minFilter = THREE.LinearMipmapLinearFilter; lm.magFilter = THREE.LinearFilter;
+    const occRef = Math.PI * meta.scale * 0.035;
+    const chunk = lightmapChunk(occRef);
+    const mats = makeMaterials(low);
+    // real-time planar reflection for the main hall floor (medium/high quality)
+    if (!low && def.mirrorFloor) {
+      const [x0, z0, x1, z1] = def.mirrorFloor;
+      const g = new THREE.PlaneGeometry(x1 - x0, z1 - z0);   // Reflector wants its plane in local XY (normal +Z)
+      const scale = quality.level === 'high' ? 0.6 : 0.4;
+      const reflector = new Reflector(g, { textureWidth: Math.round(innerWidth * scale), textureHeight: Math.round(innerHeight * scale), clipBias: 0.003, multisample: 0 });
+      reflector.material.colorWrite = false; reflector.material.depthWrite = false;
+      reflector.rotation.x = -Math.PI / 2; reflector.position.set((x0 + x1) / 2, 0.002, (z0 + z1) / 2); reflector.updateMatrixWorld(true);
+      reflector.renderOrder = -10; reflector.userData.noProbe = true;
+      const invW = reflector.matrixWorld.clone().invert();
+      const dummy = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); dummy.needsUpdate = true;
+      const refl = { tex: { value: reflector.getRenderTarget().texture }, mat: { value: new THREE.Matrix4() }, k: { value: 1.0 } };
+      const orig = reflector.onBeforeRender;
+      reflector.onBeforeRender = (r, s, c, ...rest) => {
+        if (c.isCubeCamera || c.parent?.isCubeCamera) return;
+        refl.tex.value = dummy; orig.call(reflector, r, s, c, ...rest); refl.tex.value = reflector.getRenderTarget().texture;
+        refl.mat.value.copy(reflector.material.uniforms.textureMatrix.value).multiply(invW);
+      };
+      group.add(reflector);
+      mats.floor.userData.refl = refl; mats.floor.envMapIntensity = 0.35;
+      state.reflector = reflector;
+    }
+    for (const m of Object.values(mats)) {
+      m.lightMap = lm; m.lightMapIntensity = Math.PI * meta.scale;
+      const sat = m.userData.sat ?? 1, refl = m.userData.refl;
+      m.onBeforeCompile = sh => {
+        sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_maps>', chunk);
+        if (sat !== 1) sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+          diffuseColor.rgb = mix( vec3( dot( diffuseColor.rgb, vec3( 0.299, 0.587, 0.114 ) ) ), diffuseColor.rgb, ${sat.toFixed(2)} );`);
+        if (refl) {
+          sh.uniforms.tReflect = refl.tex; sh.uniforms.uReflMat = refl.mat; sh.uniforms.uReflK = refl.k;
+          sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform mat4 uReflMat; varying vec4 vReflUv;')
+            .replace('#include <project_vertex>', '#include <project_vertex>\nvReflUv = uReflMat * ( modelMatrix * vec4( transformed, 1.0 ) );');
+          sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D tReflect; uniform float uReflK; varying vec4 vReflUv;')
+            .replace('#include <opaque_fragment>', `
+              {
+                vec3 rv = normalize( vViewPosition );
+                float ndv = clamp( dot( normal, -rv ), 0.0, 1.0 );
+                float fres = 0.12 + 0.88 * pow( 1.0 - ndv, 4.0 );
+                vec2 dist = ( normal.xz - nonPerturbedNormal.xz ) * 0.06;
+                vec3 rc = texture2D( tReflect, vReflUv.xy / vReflUv.w + dist ).rgb;
+                float gloss = clamp( 1.0 - roughnessFactor * 1.15, 0.0, 1.0 );
+                float occ = clamp( dot( lightMapIrradiance, vec3( 0.3333 ) ) / ${occRef.toFixed(4)}, 0.15, 1.0 );
+                outgoingLight += rc * fres * gloss * uReflK * occ;
+              }
+              #include <opaque_fragment>`);
+        }
+      };
+      m.customProgramCacheKey = () => 'baked-lm-' + sat + (refl ? '-refl' : '');
+    }
+    const root = gltf.scene.clone(true);
+    root.traverse(o => {
+      if (!o.isMesh) return;
+      const mn = o.material?.name || '';
+      if (EMIT[mn]) {
+        const [r, g, b, k] = EMIT[mn];
+        o.material = new THREE.MeshBasicMaterial({ color: new THREE.Color(r * k, g * k, b * k) });
+        return;
+      }
+      const m = mats[mn] || mats.wall;
+      o.material = m;
+      if (!o.geometry.attributes.uv1) console.warn('baked mesh without uv1', mn);
+    });
+    group.add(root);
+    state.mats = mats;
+    // reflection probes, once textures have loaded
+    const waitTex = () => Object.values(texCache).every(t => t.image && (t.image.complete ?? true));
+    const capture = () => {
+      if (!waitTex()) { setTimeout(capture, 120); return; }
+      const pm = new THREE.PMREMGenerator(renderer);
+      const probe = pos => {
+        const rt = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType });
+        const cam = new THREE.CubeCamera(0.1, 300, rt);
+        cam.position.set(...pos); scene.add(cam);
+        const vis = []; scene.traverse(o => { if (o.userData.noProbe && o.visible) { vis.push(o); o.visible = false; } });
+        cam.update(renderer, scene);
+        vis.forEach(o => o.visible = true);
+        scene.remove(cam);
+        const env = pm.fromCubemap(rt.texture).texture; rt.dispose();
+        return env;
+      };
+      const hall = probe([0, 2.6, -8]), wing = probe([-22, 2.2, 0]);
+      pm.dispose();
+      for (const [k, m] of Object.entries(mats)) { m.envMap = ['floor2', 'wall2', 'ceil2', 'shelf', 'rack'].includes(k) ? wing : hall; if (!m.userData.refl) m.envMapIntensity = m.userData.env ?? 1; m.needsUpdate = true; }
+      scene.environment = hall; scene.environmentIntensity = 0.9;
+      state.probes = [hall, wing]; state.ready = true;
+      state.onReady?.();
+    };
+    capture();
+  });
+  return state;
+}

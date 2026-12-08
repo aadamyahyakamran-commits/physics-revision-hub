@@ -73,6 +73,7 @@ export function rollSkin(crate) {
 export const DUPE_REFUND = { common: 40, rare: 90, epic: 200, legendary: 450, mythic: 900 };
 
 export const MAPS = [
+  { id: 'facility', name: 'Facility', blurb: 'Indoor research complex: catwalk hall, storage and server wings.' },
   { id: 'yard', name: 'Neon Yard', blurb: 'Open courtyard, central tower, wall-run lanes.' },
   { id: 'skyline', name: 'Skyline', blurb: 'Night rooftops linked by launch pads and bridges.' },
 ];

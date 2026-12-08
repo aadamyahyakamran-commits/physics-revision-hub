@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { surf } from './textures.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
+import { facilityLayout } from './facility.js';
+import { buildBaked } from './bakedmap.js';
 
 const TEX = new URL('../tex/', location.href).href;
 const tl = new THREE.TextureLoader();
@@ -127,7 +129,7 @@ function skyline() {
   return { boxes: b, pads, spawns: { a: [[-6, 10, -46], [0, 10, -48], [6, 10, -46], [-3, 10, -41], [3, 10, -41]], b: [[-6, 10, 46], [0, 10, 48], [6, 10, 46], [-3, 10, 41], [3, 10, 41]] }, night: true, killY: 0, size: 120 };
 }
 
-export const MAP_DEFS = { yard, skyline };
+export const MAP_DEFS = { facility: facilityLayout, yard, skyline };
 
 // ---- geometry with world-space UVs
 function boxGeo(bx, texScale = 4, tint = null) {
@@ -149,8 +151,21 @@ function boxGeo(bx, texScale = 4, tint = null) {
   return g;
 }
 
+function buildBakedMap(def, scene, quality, renderer) {
+  const group = new THREE.Group();
+  const baked = buildBaked(def.baked, def, scene, renderer, group, quality);
+  scene.background = new THREE.Color(0x07080a);
+  scene.fog = new THREE.FogExp2(0x0d1014, 0.0025);
+  const hemi = new THREE.HemisphereLight(0xdfe8ff, 0x2a2622, 0.25);
+  group.add(hemi);
+  def.padMeshes = [];
+  scene.add(group);
+  return { def, group, boxes: def.boxes, baked, dispose() { scene.remove(group); scene.environment = null; } };
+}
+
 export function buildMap(id, scene, quality, renderer) {
   const def = MAP_DEFS[id]();
+  if (def.baked) return buildBakedMap(def, scene, quality, renderer);
   const night = def.night;
   const group = new THREE.Group();
   const low = quality.level === 'low';
