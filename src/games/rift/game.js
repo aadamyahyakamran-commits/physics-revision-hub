@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Mover } from './mover.js';
 import { WEAPONS, AGENTS, BOT_NAMES, skinById } from './data.js';
 import { makeCharacter, setRigGun, animateRig } from './models.js';
+import * as R3 from './rig3d.js';
 import { BotBrain } from './bot.js';
 import { snd } from './fx.js';
 
@@ -22,7 +23,7 @@ export class Actor {
     this.cd = { q: 0, e: 0 }; this.healT = 0; this.grapple = null; this.revealUntil = 0;
     this.kills = 0; this.deaths = 0; this.streak = 0; this.headshots = 0; this.damage = 0;
     this.scoped = false;
-    this.rig = makeCharacter(this.agent, this.team, null);
+    this.rig = R3.ready ? R3.makeAgentRig(this.agent, m.cfg.mode === 'ffa' ? (this.local ? 'a' : 'b') : (this.team === 'b' ? 'b' : 'a')) : makeCharacter(this.agent, this.team, null);
     m.scene.add(this.rig.root);
     this.refreshGun();
     this.net = null; // interpolation target for remote actors
@@ -33,7 +34,7 @@ export class Actor {
   refreshGun() {
     const w = this.weapon();
     const sk = skinById(this.skins[w.id]);
-    setRigGun(this.rig, w.id, sk?.look);
+    if (this.rig.glb) R3.setGun(this.rig, w.id, sk?.look); else setRigGun(this.rig, w.id, sk?.look);
     this.rig.root.visible = !this.local || this.m.thirdPerson;
   }
   switchTo(slot) { if (this.slot === slot || this.dead) return; this.slot = slot; this.reloadT = 0; this.fireCd = 0.35; this.scoped = false; this.refreshGun(); this.m.onSwitch?.(this); }
@@ -50,7 +51,7 @@ export class Actor {
     this.ammo = { [this.primary]: WEAPONS[this.primary].mag, pistol: WEAPONS.pistol.mag };
     this.reloadT = 0; this.healT = 0; this.grapple = null; this.cd.q = Math.min(this.cd.q, 2); this.cd.e = Math.min(this.cd.e, 2);
     if (this.slot !== 1) { this.slot = 1; this.refreshGun(); }
-    this.rig.root.rotation.x = 0;
+    this.rig.root.rotation.x = 0; if (this.rig.model) this.rig.model.rotation.set(0, 0, 0);
   }
   state() {
     const mv = this.mover;
@@ -374,7 +375,7 @@ export class Match {
       }
       if (a.local && !this.thirdPerson) { a.rig.root.visible = false; continue; }
       a.rig.root.visible = true;
-      animateRig(a.rig, a.state(), dt);
+      if (a.rig.glb) R3.animateAgent(a.rig, a.state(), dt); else animateRig(a.rig, a.state(), dt);
       // footsteps for nearby enemies
       if (!a.local && !a.dead && a.mover.grounded && a.mover.hspeed() > 5) {
         a.stepT -= dt;

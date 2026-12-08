@@ -10,6 +10,11 @@ import { Match, makeBots } from './game.js';
 import { FX, snd, audioCtx } from './fx.js';
 import { makeCharacter, setRigGun, animateRig, makeGun, makeViewmodel, tickSkins } from './models.js';
 import { skinTexture } from './textures.js';
+import * as R3 from './rig3d.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import './style.css';
 
 const header = mountHeader({ crumb: 'Rift Protocol', home: '../index.html' });
@@ -32,7 +37,14 @@ const vmScene = new THREE.Scene();
 const vmCam = new THREE.PerspectiveCamera(62, 1, 0.01, 10);
 vmScene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 2.2));
 const vmSun = new THREE.DirectionalLight(0xffffff, 1.4); vmSun.position.set(1, 2, 1); vmScene.add(vmSun);
-function resize() { const w = stage.clientWidth, h = stage.clientHeight; renderer.setSize(w, h); camera.aspect = vmCam.aspect = w / h; camera.updateProjectionMatrix(); vmCam.updateProjectionMatrix(); }
+let composer = null, bloom = null, renderPass = null;
+if (Q.level !== 'low') {
+  composer = new EffectComposer(renderer);
+  renderPass = new RenderPass(scene, camera); composer.addPass(renderPass);
+  bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), Q.level === 'high' ? 0.55 : 0.4, 0.5, 0.82); composer.addPass(bloom);
+  composer.addPass(new OutputPass());
+}
+function resize() { const w = stage.clientWidth, h = stage.clientHeight; renderer.setSize(w, h); composer?.setSize(w, h); camera.aspect = vmCam.aspect = w / h; camera.updateProjectionMatrix(); vmCam.updateProjectionMatrix(); }
 addEventListener('resize', resize); resize();
 
 const ui = document.createElement('div'); ui.style.cssText = 'position:absolute;inset:0'; stage.appendChild(ui);
@@ -59,16 +71,16 @@ function setMenuAgent() {
   if (menu.rig) menu.scene.remove(menu.rig.root);
   if (menu.gun) { menu.scene.remove(menu.gun); menu.gun = null; }
   const agent = AGENTS.find(a => a.id === sd().agent) || AGENTS[0];
-  menu.rig = makeCharacter(agent, 'a', null);
   const prim = sd().primary || 'rifle';
-  setRigGun(menu.rig, prim, skinById(sd().equipped[prim])?.look);
+  if (R3.ready) { menu.rig = R3.makeAgentRig(agent, 'a'); R3.setGun(menu.rig, prim, skinById(sd().equipped[prim])?.look); }
+  else { menu.rig = makeCharacter(agent, 'a', null); setRigGun(menu.rig, prim, skinById(sd().equipped[prim])?.look); }
   menu.scene.add(menu.rig.root);
   menu.ring.material.color.set(agent.color);
   menu.preview = 'agent';
 }
 function setMenuGun(skin) {
   if (menu.gun) menu.scene.remove(menu.gun);
-  menu.gun = makeGun(skin.weapon, skin.look);
+  menu.gun = R3.ready ? R3.makeGunModel(skin.weapon, skin.look) : makeGun(skin.weapon, skin.look);
   menu.gun.scale.setScalar(2.2);
   menu.gun.position.set(0, 1.3, 0);
   menu.scene.add(menu.gun);
@@ -118,7 +130,8 @@ const G = { match: null, world: null, map: null, fx: null, room: null, look: { y
 function startMatch(cfg, roster, myId, isAuthority) {
   endMatchCleanup();
   scene = new THREE.Scene();
-  G.map = buildMap(cfg.map, scene, Q);
+  G.map = buildMap(cfg.map, scene, Q, renderer);
+  if (renderPass) renderPass.scene = scene;
   G.world = new World(G.map.boxes, G.map.def);
   G.world.buildNav();
   G.fx = new FX(scene);
@@ -129,8 +142,10 @@ function startMatch(cfg, roster, myId, isAuthority) {
   G.look.yaw = me.mover.yaw; G.look.pitch = 0;
   // viewmodel
   vmScene.clear(); vmScene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 2.2), vmSun);
-  G.vm = makeViewmodel(me.agent);
+  if (R3.ready) { G.fpRig = R3.makeFPArms(me.agent, cfg.mode === 'ffa' ? 'a' : me.team); G.vm = G.fpRig.root; }
+  else { G.fpRig = null; G.vm = makeViewmodel(me.agent); }
   vmScene.add(G.vm);
+  vmScene.environment = scene.environment;
   refreshVM();
   m.onSwitch = a => { if (a.local) refreshVM(); };
   m.vmMuzzle = () => { scene.updateMatrixWorld(); const p = G.vmGun.userData.muzzle.getWorldPosition(new THREE.Vector3()); return vmToWorld(p); };
@@ -162,6 +177,13 @@ function endMatchCleanup() {
 }
 function refreshVM() {
   const me = G.match.me, w = me.weapon();
+  if (G.fpRig) {
+    R3.setGun(G.fpRig, w.id, skinById(sd().equipped[w.id])?.look);
+    G.vmGun = G.fpRig.gun;
+    for (const o of G.fpRig.leftArm) o.visible = w.id !== 'pistol';
+    G.fpRig.gun.traverse(o => { if (o.isMesh) o.castShadow = false; });
+    return;
+  }
   const holder = G.vm.userData.holder;
   if (G.vmGun) holder.remove(G.vmGun);
   G.vmGun = makeGun(w.id, skinById(sd().equipped[w.id])?.look);
@@ -307,6 +329,7 @@ const watch = fpsWatch(Q, () => { setQuality('low'); Q = getQuality(); renderer.
 function gameFrame(dt) {
   const m = G.match, me = m.me;
   const s = settings();
+  if (vmScene.environment !== scene.environment) vmScene.environment = scene.environment;
   // look
   const zoom = me.scoped ? WEAPONS.sniper.zoom : (mouse.r && me.weapon().id !== 'sniper' ? me.weapon().zoom : 1);
   const sens = 0.0022 * s.sens / zoom;
@@ -354,8 +377,17 @@ function gameFrame(dt) {
     G.vm.visible = !me.dead && !me.scoped && !m.thirdPerson;
     const bx = mv.grounded ? Math.sin(G.bob) * 0.012 * Math.min(1, sp / 6) : 0, by = mv.grounded ? Math.abs(Math.cos(G.bob)) * 0.012 * Math.min(1, sp / 6) : 0;
     const reload = me.reloadT > 0 ? Math.sin(Math.min(1, me.reloadT / me.weapon().reload) * Math.PI) : 0;
-    G.vm.position.set(0.2 + bx - (mouse.r && !me.scoped ? 0.2 : 0), -0.2 + by - reload * 0.12 - (mv.slide > 0 ? 0.04 : 0) + (mouse.r && !me.scoped ? 0.07 : 0), -0.45 + G.kick * 0.06);
-    G.vm.rotation.set(G.kick * 0.12 + reload * 0.5, 0, -G.roll * 0.6 + (mv.slide > 0 ? 0.25 : 0));
+    const ads = mouse.r && !me.scoped ? 1 : 0;
+    if (G.fpRig) {
+      // right hand rests at (0.12, 1.2, -0.38) in model space; put it low-right of the view
+      G.vmAds = (G.vmAds || 0) + (ads - (G.vmAds || 0)) * Math.min(1, dt * 14);
+      const a = G.vmAds;
+      G.vm.position.set(0.1 - a * 0.215 + bx, -1.45 + a * 0.085 + by - reload * 0.12 - (mv.slide > 0 ? 0.04 : 0), -0.07 + G.kick * 0.07 + a * 0.04);
+      G.vm.rotation.set(G.kick * 0.1 + reload * 0.45, -0.03 + a * 0.03, -G.roll * 0.6 + (mv.slide > 0 ? 0.2 : 0));
+    } else {
+      G.vm.position.set(0.2 + bx - (ads ? 0.2 : 0), -0.2 + by - reload * 0.12 - (mv.slide > 0 ? 0.04 : 0) + (ads ? 0.07 : 0), -0.45 + G.kick * 0.06);
+      G.vm.rotation.set(G.kick * 0.12 + reload * 0.5, 0, -G.roll * 0.6 + (mv.slide > 0 ? 0.25 : 0));
+    }
   }
   updateHUD(dt);
   // network
@@ -380,14 +412,15 @@ function frame(now) {
   if (G.match) {
     gameFrame(dt);
     renderer.autoClear = true;
-    renderer.render(scene, camera);
+    if (composer) composer.render(); else renderer.render(scene, camera);
     if (G.vm?.visible) { renderer.autoClear = false; renderer.clearDepth(); vmCam.fov = 62; renderer.render(vmScene, vmCam); renderer.autoClear = true; }
   } else {
     // menu scene
     const t = now / 1000;
     if (menu.rig) {
       menu.rig.root.rotation.y = Math.sin(t * 0.4) * 0.6 + 0.4;
-      animateRig(menu.rig, { p: [0, 0, 0], yaw: Math.sin(t * 0.4) * 0.6 + 0.4 + Math.PI, pitch: 0, speed: 0, crouch: false, slide: false, air: false, wall: 0, dead: false }, dt);
+      const ms = { p: [0, 0, 0], yaw: Math.sin(t * 0.4) * 0.6 + 0.4 + Math.PI, pitch: Math.sin(t * 0.7) * 0.05, speed: 0, crouch: false, slide: false, air: false, wall: 0, dead: false };
+      if (menu.rig.glb) R3.animateAgent(menu.rig, ms, dt); else animateRig(menu.rig, ms, dt);
     }
     if (menu.gun) { menu.gun.rotation.y = t * 0.8; tickSkins(t); }
     const w = stage.clientWidth, h = stage.clientHeight;
@@ -604,7 +637,7 @@ function showLobby() {
 }
 
 // ---------------- boot
-Account.ready.then(() => {
+Promise.all([Account.ready, R3.loadAssets()]).then(() => {
   const d = sd();
   if (!d.primary) Account.update(x => { x.shooter.primary = 'rifle'; });
   setMenuAgent();

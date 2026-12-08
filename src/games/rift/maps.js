@@ -3,6 +3,37 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { surf } from './textures.js';
+import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
+
+const TEX = new URL('../tex/', location.href).href;
+const tl = new THREE.TextureLoader();
+const texCache = {};
+function pbr(name, { metal = false, color = 0xffffff, rough = 1, normalScale = 1, metalness = 0, low = false } = {}) {
+  const get = (suffix, srgb) => {
+    const k = name + suffix;
+    if (!texCache[k]) {
+      const t = tl.load(TEX + name + '_' + suffix + '.jpg');
+      t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
+      if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+      texCache[k] = t;
+    }
+    return texCache[k];
+  };
+  const m = new THREE.MeshStandardMaterial({ map: get('diff', true), roughnessMap: get('rough'), roughness: rough, color, metalness });
+  if (!low) { m.normalMap = get('nor'); m.normalScale = new THREE.Vector2(normalScale, normalScale); }
+  if (metal) { m.metalnessMap = get('metal'); m.metalness = 1; }
+  return m;
+}
+let hdrCache = {};
+function loadSky(file, renderer, scene, intensity) {
+  const apply = tex => {
+    scene.background = tex; scene.backgroundIntensity = intensity; scene.environmentIntensity = intensity * 0.9;
+    if (!tex.userData.pmrem) { const pm = new THREE.PMREMGenerator(renderer); tex.userData.pmrem = pm.fromEquirectangular(tex).texture; pm.dispose(); }
+    scene.environment = tex.userData.pmrem;
+  };
+  if (hdrCache[file]) { apply(hdrCache[file]); return; }
+  new HDRLoader().load(TEX + file, tex => { tex.mapping = THREE.EquirectangularReflectionMapping; hdrCache[file] = tex; apply(tex); });
+}
 
 function B(x0, y0, z0, x1, y1, z1, mat = 'wall', extra = {}) {
   return { min: [Math.min(x0, x1), Math.min(y0, y1), Math.min(z0, z1)], max: [Math.max(x0, x1), Math.max(y0, y1), Math.max(z0, z1)], mat, ...extra };
@@ -118,27 +149,30 @@ function boxGeo(bx, texScale = 4, tint = null) {
   return g;
 }
 
-export function buildMap(id, scene, quality) {
+export function buildMap(id, scene, quality, renderer) {
   const def = MAP_DEFS[id]();
   const night = def.night;
   const group = new THREE.Group();
+  const low = quality.level === 'low';
   const mats = {
-    floor: new THREE.MeshStandardMaterial({ map: surf.floor(night), roughness: 0.85 }),
-    wall: night ? new THREE.MeshStandardMaterial({ map: surf.windows(), emissiveMap: surf.windows(), emissive: 0xffffff, emissiveIntensity: 0.75, roughness: 0.8 }) : new THREE.MeshStandardMaterial({ map: surf.wall(night), roughness: 0.9 }),
-    metal: new THREE.MeshStandardMaterial({ map: surf.metal(night), roughness: 0.5, metalness: 0.4 }),
-    crate: new THREE.MeshStandardMaterial({ map: surf.crate(night), roughness: 0.8 }),
-    glass: new THREE.MeshStandardMaterial({ color: night ? 0x9b7bff : 0x7fdcff, transparent: true, opacity: 0.35, roughness: 0.1, metalness: 0.2 }),
+    floor: night ? pbr('metal_plate', { metal: true, low, color: 0x8a8fb0 }) : pbr('concrete_tiles_02', { low, color: 0xd8d4cc }),
+    wall: night ? new THREE.MeshStandardMaterial({ map: surf.windows(), emissiveMap: surf.windows(), emissive: 0xffffff, emissiveIntensity: 0.9, roughness: 0.8 }) : pbr('concrete', { low, color: 0xe6e2da, normalScale: 1.4 }),
+    metal: night ? pbr('blue_metal_plate', { low, color: 0x9aa0c8, metalness: 0.5, rough: 0.8 }) : pbr('blue_metal_plate', { low, metalness: 0.4, rough: 0.9 }),
+    crate: pbr('painted_metal_shutter', { low, color: 0xffffff, normalScale: 1.5 }),
+    glass: new THREE.MeshStandardMaterial({ color: night ? 0xc9a8ff : 0x9fdcff, transparent: true, opacity: 0.3, roughness: 0.05, metalness: 0.6 }),
   };
+  const SCALE = { floor: night ? 1.2 : 1.825, wall: night ? 12 : 4, metal: 2.5, crate: 2.2, glass: 4 };
   const byMat = {};
   const tintOf = bx => {
     const cz = (bx.min[2] + bx.max[2]) / 2, cx = (bx.min[0] + bx.max[0]) / 2;
     if (night) { if (bx.mat !== 'floor' && bx.mat !== 'metal') return [1, 1, 1]; const h = Math.abs(Math.round(cx * 7 + cz * 3)) % 3; return [[0.95, 0.9, 1.2], [0.85, 1.1, 1.15], [1.2, 0.9, 1.1]][h]; }
-    if (bx.mat === 'crate' || bx.mat === 'glass') return [1, 1, 1];
+    if (bx.mat === 'glass') return [1, 1, 1];
+    if (bx.mat === 'crate') { const h = Math.abs(Math.round(cx * 13 + cz * 7)) % 4; return [[1, 0.52, 0.22], [0.55, 0.62, 0.38], [0.35, 0.5, 0.75], [0.85, 0.2, 0.2]][h]; }
     if (cz < -26) return [0.78, 0.9, 1.12];
     if (cz > 26) return [1.12, 0.84, 0.84];
     return bx.mat === 'floor' ? [1.02, 1.0, 0.94] : [1.08, 1.02, 0.9];
   };
-  for (const bx of def.boxes) (byMat[bx.mat] ||= []).push(boxGeo(bx, bx.mat === 'crate' ? 3 : (night && bx.mat === 'wall' ? 12 : 4), tintOf(bx)));
+  for (const bx of def.boxes) (byMat[bx.mat] ||= []).push(boxGeo(bx, SCALE[bx.mat] || 4, tintOf(bx)));
   for (const m of Object.values(mats)) m.vertexColors = true;
   for (const [m, geos] of Object.entries(byMat)) {
     const mesh = new THREE.Mesh(mergeGeometries(geos), mats[m]);
@@ -179,36 +213,30 @@ export function buildMap(id, scene, quality) {
   sign('B', '#ff4d5e', [0, sb[1] + 9, sb[2] + 4.5], Math.PI);
   sign('A', '#36a8ff', [0, sa[1] + 9, sa[2] - 4.45], Math.PI);
   sign('B', '#ff4d5e', [0, sb[1] + 9, sb[2] + 4.45], 0);
-  // sky + lights + fog
-  const skyCol = night ? [0x05061a, 0x2a1250] : [0x6fb4ff, 0xe8f1ff];
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(400, 24, 12), new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { a: { value: new THREE.Color(skyCol[0]) }, b: { value: new THREE.Color(skyCol[1]) } },
-    vertexShader: 'varying vec3 v; void main(){ v = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-    fragmentShader: 'uniform vec3 a; uniform vec3 b; varying vec3 v; void main(){ gl_FragColor = vec4(mix(b, a, clamp(v.y*1.5+0.1,0.,1.)),1.); }',
-  }));
-  group.add(sky);
+  // sky (Poly Haven HDRI) + lights + fog
+  scene.background = new THREE.Color(night ? 0x2a1840 : 0xbfd8ef);
+  loadSky(night ? 'sky_night.hdr' : 'sky_day.hdr', renderer, scene, night ? 0.9 : 0.85);
   if (night) {
-    // city lights below the rooftops
     const g = new THREE.BufferGeometry(), pts = [];
     for (let i = 0; i < 900; i++) { const a = Math.random() * 6.28, r = 90 + Math.random() * 250; pts.push(Math.cos(a) * r, -30 + Math.random() * 60, Math.sin(a) * r); }
     g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
     group.add(new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffd38a, size: 2, sizeAttenuation: false })));
-    const towers = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0x14163a }), 60);
+    const towers = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ map: surf.windows(), emissiveMap: surf.windows(), emissive: 0xffffff, emissiveIntensity: 0.6, color: 0x555a7a }), 60);
     const m4 = new THREE.Matrix4();
     for (let i = 0; i < 60; i++) { const a = i / 60 * 6.28, r = 120 + Math.random() * 140, h = 40 + Math.random() * 120; m4.compose(new THREE.Vector3(Math.cos(a) * r, -40 + h / 2, Math.sin(a) * r), new THREE.Quaternion(), new THREE.Vector3(14 + Math.random() * 14, h, 14 + Math.random() * 14)); towers.setMatrixAt(i, m4); }
     group.add(towers);
   }
-  scene.fog = new THREE.Fog(skyCol[1], night ? 60 : 90, night ? 260 : 320);
-  scene.background = new THREE.Color(skyCol[1]);
-  const hemi = new THREE.HemisphereLight(night ? 0xa9a2ff : 0xe6f2ff, night ? 0x2a1d4a : 0x7c7466, night ? 2.4 : 1.7);
-  const sun = new THREE.DirectionalLight(night ? 0xc9b8ff : 0xfff0d8, night ? 1.1 : 2.4);
-  sun.position.set(40, 80, 25);
+  scene.fog = new THREE.Fog(night ? 0x3a2550 : 0xc8dcee, night ? 70 : 110, night ? 300 : 380);
+  const hemi = new THREE.HemisphereLight(night ? 0x9c8cff : 0xe6f2ff, night ? 0x2a1d4a : 0x6d6456, night ? 0.9 : 0.55);
+  const sun = new THREE.DirectionalLight(night ? 0xd6c2ff : 0xfff0d8, night ? 1.2 : 2.8);
+  sun.position.set(night ? -30 : 45, 70, night ? 40 : 20);
   if (quality.shadows) {
     sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
-    const c = sun.shadow.camera; c.left = c.bottom = -70; c.right = c.top = 70; c.near = 10; c.far = 200; sun.shadow.bias = -0.0005;
+    const c = sun.shadow.camera; c.left = c.bottom = -70; c.right = c.top = 70; c.near = 10; c.far = 200; sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
   }
   group.add(hemi, sun);
+  // neon strip lights along trims (night) and lamps
+  if (night && quality.level !== 'low') for (const [x, z, c] of [[0, 0, 0xff3df2], [-34, 0, 0x36dcff], [34, 0, 0x36dcff], [0, -44, 0x36a8ff], [0, 44, 0xff4d5e]]) { const l = new THREE.PointLight(c, 40, 30, 1.6); l.position.set(x, 18, z); group.add(l); }
   scene.add(group);
   return { def, group, boxes: def.boxes, dispose() { scene.remove(group); } };
 }
