@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mountHeader, esc, toast, coinToast, fmt } from '../../core/ui.js';
 import { Account, submitRecord, topRecords } from '../../core/account.js';
 import { Room } from '../../core/net.js';
-import { getQuality, getQualityName, setQuality, fpsWatch } from '../../core/quality.js';
+import { getQuality, getQualityName, setQuality, dropQuality, fpsWatch } from '../../core/quality.js';
 import { TRACKS, buildTrack, MEDALS, medalTime, medalFor, nextMedal } from './tracks.js';
 import { buildWorld } from './world.js';
 import { makeCarModel, CarPhysics, CAR_COLORS, loadCar } from './car.js';
@@ -436,7 +436,7 @@ function placeCamera(snap, dt = 0.016) {
 // ---------------- main loop
 let last = performance.now(), acc = 0, netT = 0;
 const STEP = 1 / 120;
-const watch = fpsWatch(Q, () => { setQuality('low'); toast('Switched graphics to Low for smoother play'); Q = getQuality(); renderer.setPixelRatio(Math.min(devicePixelRatio * Q.pixelRatio, Q.maxPR)); });
+const watch = fpsWatch(Q, () => { dropQuality(); toast('Switched graphics to Low for smoother play'); Q = getQuality(); renderer.setPixelRatio(Math.min(devicePixelRatio * Q.pixelRatio, Q.maxPR)); });
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000); last = now;

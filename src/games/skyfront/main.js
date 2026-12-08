@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { mountHeader, esc, toast, coinToast } from '../../core/ui.js';
 import { Account } from '../../core/account.js';
 import { Room } from '../../core/net.js';
-import { getQuality, getQualityName, setQuality, fpsWatch } from '../../core/quality.js';
+import { getQuality, getQualityName, setQuality, dropQuality, fpsWatch } from '../../core/quality.js';
 import { AIRCRAFT, ORDER, TEAM, ROUND_SCORE, BASE_RESPAWN, MAX_PLANES, G } from './data.js';
 import { Flight, steerTo } from './flight.js';
 import { buildWorld, BASES } from './world.js';
@@ -760,7 +760,7 @@ function deadScreen() {
 
 // ---------------------------------------------------------------- main loop
 let last = performance.now();
-const watch = fpsWatch(Q, () => { setQuality('low'); toast('Graphics switched to Low for smoother flying'); });
+const watch = fpsWatch(Q, () => { dropQuality(); toast('Graphics switched to Low for smoother flying'); });
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000); last = now;

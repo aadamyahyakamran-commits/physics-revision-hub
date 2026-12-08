@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mountHeader, esc, toast, coinToast, fmt } from '../../core/ui.js';
 import { Account } from '../../core/account.js';
 import { Room } from '../../core/net.js';
-import { getQuality, getQualityName, setQuality, fpsWatch } from '../../core/quality.js';
+import { getQuality, getQualityName, setQuality, dropQuality, fpsWatch } from '../../core/quality.js';
 import { AGENTS, WEAPONS, PRIMARIES, SKINS, skinById, RARITY, CRATES, rollSkin, DUPE_REFUND, MAPS, DIFFS } from './data.js';
 import { buildMap } from './maps.js';
 import { World } from './world.js';
@@ -425,7 +425,7 @@ function showEnd() {
 // ---------------- local per-frame update
 const STEP = 1 / 120;
 let acc = 0, last = performance.now(), netT = 0;
-const watch = fpsWatch(Q, () => { setQuality('low'); Q = getQuality(); renderer.setPixelRatio(Math.min(devicePixelRatio * Q.pixelRatio, Q.maxPR)); toast('Graphics switched to Low for smoother play'); });
+const watch = fpsWatch(Q, () => { dropQuality(); Q = getQuality(); renderer.setPixelRatio(Math.min(devicePixelRatio * Q.pixelRatio, Q.maxPR)); toast('Graphics switched to Low for smoother play'); });
 function gameFrame(dt) {
   const m = G.match, me = m.me;
   const s = settings();
