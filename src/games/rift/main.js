@@ -95,6 +95,7 @@ let locked = false;
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
   keys[e.code] = true;
+  if (!G.match && e.code === 'Enter') { const go = ui.querySelector('#go'); if (go) { e.preventDefault(); go.click(); return; } }
   if (G.match && locked) {
     if (['Space', 'Tab', 'ControlLeft', 'KeyQ', 'KeyE'].includes(e.code)) e.preventDefault();
     const me = G.match.me;
@@ -118,7 +119,12 @@ canvas.addEventListener('mousedown', e => {
 addEventListener('mouseup', e => { if (e.button === 0) mouse.l = false; if (e.button === 2) mouse.r = false; });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('mousemove', e => { if (locked) { mouse.dx += e.movementX; mouse.dy += e.movementY; } });
-function lockPointer() { try { const p = canvas.requestPointerLock({ unadjustedMovement: true }); p?.catch?.(() => canvas.requestPointerLock()); } catch { canvas.requestPointerLock(); } audioCtx(); }
+function lockPointer() {
+  audioCtx();
+  const fail = () => { if (G.match && !G.match.over && document.pointerLockElement !== canvas) showPause(); };
+  const plain = () => { try { const q = canvas.requestPointerLock(); q?.catch?.(fail); } catch { fail(); } };
+  try { const p = canvas.requestPointerLock({ unadjustedMovement: true }); if (p?.catch) p.catch(plain); } catch { plain(); }
+}
 document.addEventListener('pointerlockchange', () => {
   locked = document.pointerLockElement === canvas;
   if (G.match && !G.match.over) { if (!locked) showPause(); else hidePause(); }
@@ -451,7 +457,7 @@ function showMenu(tab = menu.tab) {
       <span class="lbl" style="margin-top:10px">Map</span><div class="seg" data-g="map">${MAPS.map(mp => `<button data-v="${mp.id}" class="${menu.map === mp.id ? 'on' : ''}">${mp.name}</button>`).join('')}</div>
       <span class="lbl" style="margin-top:10px">Bot difficulty</span><div class="seg" data-g="diff">${Object.entries(DIFFS).map(([k, v]) => `<button data-v="${k}" class="${menu.diff === k ? 'on' : ''}">${v.name}</button>`).join('')}</div>
       <span class="lbl" style="margin-top:10px">${menu.mode === 'tdm' ? 'Team size' : 'Players'}</span><div class="seg" data-g="size">${(menu.mode === 'tdm' ? [2, 3, 4, 5] : [4, 6, 8]).map(n => `<button data-v="${n}" class="${menu.size === n ? 'on' : ''}">${menu.mode === 'tdm' ? n + 'v' + n : n}</button>`).join('')}</div>
-    </div><button class="btn go" id="go">DEPLOY</button>
+    </div><button class="btn go" id="go">DEPLOY <span style="font:600 12px var(--body);opacity:.7;font-style:normal;margin-left:6px">Enter</span></button>
     <div style="color:var(--dim);font-size:12.5px">WASD move · Space jump (hold to bunny-hop, tap again to double jump) · Ctrl/C slide · run into walls mid-air to wall-run · Q/E abilities · 1/2 weapons · R reload · Tab scores · V third person</div>`;
   if (tab === 'friends') body = `<div class="card2"><span class="lbl">Host a room</span><p style="margin:0 0 10px;color:var(--dim);font-size:13.5px">Friends join with a code. Empty slots fill with bots.</p><button class="btn go" id="host" style="width:100%">Create room</button>
       <span class="lbl" style="margin-top:14px">Join a room</span><form id="jf" style="display:flex;gap:8px"><input class="input" id="code" maxlength="5" placeholder="CODE" style="flex:1;text-transform:uppercase;letter-spacing:3px;font-weight:700"><button class="btn">Join</button></form></div>`;

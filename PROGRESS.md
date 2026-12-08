@@ -29,6 +29,7 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 - Google sign-in needs your own Firebase project (SETUP.md, ~5 minutes). Until then: local profiles, and the racing "world record" only covers profiles in that browser.
 
 ## Known limitations
+- Rift's DEPLOY button is pinned to the bottom of the menu (it used to sit below the fold on shorter screens) and Enter also deploys. If the browser refuses mouse lock, the pause screen comes up so one more click grabs the mouse.
 - Orbit Golf was removed with the physics theme. Its code is still in git history if you ever want it back.
 - Agent animation is procedural (bones rotated in code), not motion-captured clips.
 - Chess look: green board and a shaded piece set in the same spirit as chess.com, not chess.com's own art. Rating symbols are the standard annotation marks plus my own icons. Ratings come from my approximation of chess.com's system with a lite Stockfish thinking ~0.4 s per position, so they can differ from chess.com.
