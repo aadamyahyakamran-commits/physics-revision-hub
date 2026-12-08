@@ -405,6 +405,7 @@ function gameFrame(dt) {
   }
 }
 
+const NO_RENDER = /[?&]norender/.test(location.search); // headless netcode tests
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
@@ -412,6 +413,7 @@ function frame(now) {
   if (G.match) {
     gameFrame(dt);
     renderer.autoClear = true;
+    if (NO_RENDER) return;
     if (composer) composer.render(); else renderer.render(scene, camera);
     if (G.vm?.visible) { renderer.autoClear = false; renderer.clearDepth(); vmCam.fov = 62; renderer.render(vmScene, vmCam); renderer.autoClear = true; }
   } else {

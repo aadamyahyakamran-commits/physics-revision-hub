@@ -59,6 +59,7 @@ function agentMaterials(agent, team) {
     if (m.name === 'Armor') { m.color.set(agent.color); m.roughness = 0.38; m.metalness = 0.15; }
     if (m.name === 'Trim') { m.color.set(agent.accent).lerp(new THREE.Color(0x2a2e38), 0.55); }
     if (m.name === 'Glow') { m.color.set(TEAM[team] || 0xffffff); m.emissive = new THREE.Color(TEAM[team] || 0xffffff); m.emissiveIntensity = 2.2; m.toneMapped = false; }
+    if (m.name === 'Armor2') { m.color.set(0x5d6474); m.metalness = 0.45; m.roughness = 0.4; }
     if (m.name === 'Visor') { m.emissive = new THREE.Color(0x0b1824); m.envMapIntensity = 2; }
     if (m.name === 'Hot') { m.emissiveIntensity = 2; m.toneMapped = false; }
     out[m.name] = m;
