@@ -1,0 +1,16 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // each player can only read and write their own save
+    match /users/{uid} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+    // racing records: anyone can read the leaderboard, you can only write your own time
+    match /records/{board}/times/{uid} {
+      allow read: if true;
+      allow write: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.ms is number && request.resource.data.ms > 3000
+        && request.resource.data.name is string && request.resource.data.name.size() <= 24;
+    }
+  }
+}
