@@ -1,7 +1,7 @@
 // Match simulation: actors, weapons, damage, abilities, scoring.
 import * as THREE from 'three';
 import { Mover } from './mover.js';
-import { WEAPONS, AGENTS, BOT_NAMES, skinById } from './data.js';
+import { WEAPONS, AGENTS, BOT_NAMES, skinById, SECONDARIES, MELEES } from './data.js';
 import { makeCharacter, setRigGun, animateRig } from './models.js';
 import * as R3 from './rig3d.js';
 import { BotBrain } from './bot.js';
@@ -14,11 +14,14 @@ export class Actor {
     this.m = m;
     Object.assign(this, { id: o.id, name: o.name, team: o.team, isBot: !!o.isBot, local: !!o.local, owner: o.owner });
     this.agent = AGENTS.find(a => a.id === o.agent) || AGENTS[0];
-    this.primary = o.primary || 'rifle';
+    this.primary = WEAPONS[o.primary] ? o.primary : 'rifle';
+    this.secondary = WEAPONS[o.secondary] ? o.secondary : 'pistol';
+    this.meleeW = WEAPONS[o.melee] ? o.melee : 'knife';
+    this.swingT = 0; this.swingDur = 0.4; this.swingW = null; this.burstLeft = 0;
     this.skins = o.skins || {};
     this.mover = new Mover(m.world);
     this.hp = 100; this.shield = 0; this.dead = false; this.respawnT = 0; this.protect = 0;
-    this.slot = 1; this.ammo = { [this.primary]: WEAPONS[this.primary].mag, pistol: WEAPONS.pistol.mag };
+    this.slot = 1; this.ammo = { [this.primary]: WEAPONS[this.primary].mag, [this.secondary]: WEAPONS[this.secondary].mag };
     this.reloadT = 0; this.fireCd = 0; this.wantFire = false; this.firedHeld = false; this.shots = 0; this.recoil = 0;
     this.cd = { q: 0, e: 0 }; this.healT = 0; this.grapple = null; this.revealUntil = 0;
     this.kills = 0; this.deaths = 0; this.streak = 0; this.headshots = 0; this.damage = 0;
@@ -30,7 +33,7 @@ export class Actor {
     if (this.isBot && m.isAuthority) this.brain = new BotBrain(this, m, m.diff);
     this.stepT = 0;
   }
-  weapon() { return WEAPONS[this.slot === 1 ? this.primary : 'pistol']; }
+  weapon() { return WEAPONS[this.slot === 1 ? this.primary : this.slot === 2 ? this.secondary : this.meleeW]; }
   refreshGun() {
     const w = this.weapon();
     const sk = skinById(this.skins[w.id]);
@@ -40,7 +43,7 @@ export class Actor {
   switchTo(slot) { if (this.slot === slot || this.dead) return; this.slot = slot; this.reloadT = 0; this.fireCd = 0.35; this.scoped = false; this.refreshGun(); this.m.onSwitch?.(this); }
   startReload() {
     const w = this.weapon();
-    if (this.reloadT > 0 || this.ammo[w.id] >= w.mag) return;
+    if (w.melee || this.reloadT > 0 || this.ammo[w.id] >= w.mag) return;
     this.reloadT = w.reload; this.scoped = false;
     if (this.local) snd.reload();
   }
@@ -48,14 +51,15 @@ export class Actor {
     const mv = this.mover;
     mv.p = [...p]; mv.v = [0, 0, 0]; mv.yaw = yaw; mv.pitch = 0; mv.wall = null; mv.slide = 0; mv.crouch = false;
     this.hp = 100; this.shield = 0; this.dead = false; this.protect = 1.6;
-    this.ammo = { [this.primary]: WEAPONS[this.primary].mag, pistol: WEAPONS.pistol.mag };
+    this.ammo = { [this.primary]: WEAPONS[this.primary].mag, [this.secondary]: WEAPONS[this.secondary].mag };
+    this.swingT = 0; this.burstLeft = 0;
     this.reloadT = 0; this.healT = 0; this.grapple = null; this.cd.q = Math.min(this.cd.q, 2); this.cd.e = Math.min(this.cd.e, 2);
     if (this.slot !== 1) { this.slot = 1; this.refreshGun(); }
     this.rig.root.rotation.x = 0; if (this.rig.model) this.rig.model.rotation.set(0, 0, 0);
   }
   state() {
     const mv = this.mover;
-    return { p: mv.p, yaw: mv.yaw, pitch: mv.pitch, speed: mv.hspeed(), crouch: mv.crouch, slide: mv.slide > 0, air: !mv.grounded && !mv.wall, wall: mv.wall ? 1 : 0, dead: this.dead };
+    return { p: mv.p, yaw: mv.yaw, pitch: mv.pitch, speed: mv.hspeed(), crouch: mv.crouch, slide: mv.slide > 0, air: !mv.grounded && !mv.wall, wall: mv.wall ? 1 : 0, dead: this.dead, swing: this.swingT > 0 ? 1 - this.swingT / this.swingDur : 0, swingKind: WEAPONS[this.swingW]?.swing || 'punch', melee: !!this.weapon().melee };
   }
 }
 
@@ -107,11 +111,14 @@ export class Match {
   // ---------- shooting
   fire(a) {
     const w = a.weapon();
+    if (w.melee) return this.swing(a, w);
     if (a.reloadT > 0 || a.fireCd > 0 || a.dead) return false;
+    if (w.pellets) return this.fireShotgun(a, w);
     if (a.ammo[w.id] <= 0) { if (a.local) snd.empty(); a.startReload(); a.fireCd = 0.25; return false; }
-    if (!w.auto && a.firedHeld) return false;
+    if (!w.auto && a.firedHeld && !(w.burst && a.burstLeft > 0)) return false;
     a.firedHeld = true;
     a.ammo[w.id]--; a.fireCd = 60 / w.rpm; a.shots++;
+    if (w.burst) { if (a.burstLeft > 0) a.burstLeft--; else a.burstLeft = w.burst - 1; if (a.burstLeft === 0) a.fireCd = w.burstCd; }
     const mv = a.mover;
     const moving = Math.min(1, mv.hspeed() / 7);
     let spread = w.spread + moving * w.moveSpread + (!mv.grounded && !mv.wall ? w.airSpread : 0) + Math.min(a.shots, 10) * w.recoil * 0.25;
@@ -130,13 +137,89 @@ export class Match {
     if (a.ammo[w.id] === 0) setTimeout(() => a.startReload(), 150);
     return true;
   }
-  shotFx(a, end, res) {
+  fireShotgun(a, w) {
+    if (a.ammo[w.id] <= 0) { if (a.local) snd.empty(); a.startReload(); a.fireCd = 0.25; return false; }
+    if (a.firedHeld) return false;
+    a.firedHeld = true; a.ammo[w.id]--; a.fireCd = 60 / w.rpm;
+    const mv = a.mover, eye = mv.eye();
+    const cone = (a.ads ? w.adsSpread : w.spread) + (!mv.grounded && !mv.wall ? w.airSpread : 0);
+    const hits = new Map();
+    for (let i = 0; i < w.pellets; i++) {
+      const r = Math.sqrt(Math.random()) * cone, th = Math.random() * Math.PI * 2;
+      const yaw = mv.yaw + Math.cos(th) * r, pitch = mv.pitch + a.recoil + Math.sin(th) * r;
+      const dir = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
+      const res = this.trace(a, eye, dir, w.range);
+      this.shotFx(a, res.point, res, i > 0);
+      if (res.actor) { const h = hits.get(res.actor) || { n: 0, head: 0, dist: res.dist }; h.n++; if (res.head) h.head++; hits.set(res.actor, h); }
+      if (i < 3) this.net?.send({ t: 'shot', from: a.id, b: res.point.map(v => +v.toFixed(2)), w: w.id, n: res.n || null, hitActor: !!res.actor });
+    }
+    for (const [e, h] of hits) {
+      const fall = h.dist > w.falloff[0] ? w.falloff[1] : 1;
+      const dmg = (h.n - h.head + h.head * w.head) * w.dmg * fall;
+      this.applyHit(a, e, { id: w.id, dmg: Math.round(dmg), head: 1 }, h.head > 0, h.dist);
+    }
+    a.recoil += w.recoil;
+    if (a.local) this.onLocalShot?.(w);
+    if (a.ammo[w.id] === 0) setTimeout(() => a.startReload(), 150);
+    return true;
+  }
+  // melee: hit the closest enemy inside the reach cone (with line of sight); backstabs and lunges
+  swing(a, w, quick = false) {
+    if (a.fireCd > 0 || a.dead || (a.swingT > 0 && !quick)) return false;
+    if (!w.auto && a.firedHeld && !quick) return false;
+    a.firedHeld = true;
+    const dur = 60 / w.rpm;
+    a.fireCd = dur; a.swingT = dur; a.swingDur = dur; a.swingW = w.id; a.reloadT = 0;
+    const mv = a.mover, eye = mv.eye();
+    const dir = [-Math.sin(mv.yaw) * Math.cos(mv.pitch), Math.sin(mv.pitch), -Math.cos(mv.yaw) * Math.cos(mv.pitch)];
+    let best = null, bd = 1e9;
+    for (const e of this.actors) {
+      if (e === a || e.dead || !this.isEnemy(a, e)) continue;
+      const c = [e.mover.p[0], e.mover.p[1] + 1.1, e.mover.p[2]];
+      const d = [c[0] - eye[0], c[1] - eye[1], c[2] - eye[2]], L = Math.hypot(...d);
+      const reach = w.reach + (w.lunge || 0);
+      if (L > reach + 0.4) continue;
+      const dot = (d[0] * dir[0] + d[1] * dir[1] + d[2] * dir[2]) / L;
+      if (dot < (L > w.reach ? 0.9 : w.cone)) continue;
+      if (!this.world.los(eye, c)) continue;
+      if (L < bd) { bd = L; best = e; }
+    }
+    if (best && bd > w.reach && w.lunge && this.owns(a)) {   // katana lunge closes the gap
+      const d = [best.mover.p[0] - mv.p[0], best.mover.p[2] - mv.p[2]], L = Math.hypot(...d);
+      mv.v[0] = d[0] / L * 19; mv.v[2] = d[1] / L * 19; mv.v[1] = Math.max(mv.v[1], 2);
+      a.pendingHit = { e: best, t: 0.16, w };
+    } else if (best && bd <= w.reach + 0.4) this.meleeHit(a, best, w);
+    if (a.local) this.onLocalSwing?.(w, !!best);
+    snd.swing?.(w.id, a.local ? 1 : 0.5);
+    this.net?.send({ t: 'melee', from: a.id, w: w.id });
+    return true;
+  }
+  meleeHit(a, e, w) {
+    if (e.dead) return;
+    const ey = e.mover.yaw, fwd = [-Math.sin(ey), -Math.cos(ey)];
+    const to = [e.mover.p[0] - a.mover.p[0], e.mover.p[2] - a.mover.p[2]], L = Math.hypot(...to) || 1;
+    const back = (fwd[0] * to[0] + fwd[1] * to[1]) / L > 0.45;
+    const dmg = Math.round(w.dmg * (back ? w.back : 1));
+    if (w.knock && this.owns(e)) { e.mover.v[0] += to[0] / L * w.knock; e.mover.v[2] += to[1] / L * w.knock; e.mover.v[1] += 4; }
+    this.fx.blood([e.mover.p[0], e.mover.p[1] + 1.2, e.mover.p[2]]);
+    snd.slice?.(w.id);
+    this.applyHit(a, e, { id: w.id, dmg, head: 1 }, back, L);
+  }
+  quickMelee(a) {
+    const w = WEAPONS[a.meleeW];
+    if (a.weapon().melee) return this.swing(a, w);
+    if (a.fireCd > 0.05 || a.dead) return false;
+    a.fireCd = 0; const ok = this.swing(a, w, true);
+    if (ok) a.quickT = 60 / w.rpm;
+    return ok;
+  }
+  shotFx(a, end, res, quiet = false) {
     const muzzle = a.local && !this.thirdPerson ? this.vmMuzzle?.() : null;
     const start = muzzle || (a.rig.gun ? a.rig.gun.userData.muzzle.getWorldPosition(new THREE.Vector3()).toArray() : a.mover.eye());
     this.fx.tracer(start, end);
     if (res.n) this.fx.impact(end, res.n);
     else if (res.hitActor || res.actor) this.fx.blood(end);
-    if (!a.local) {
+    if (!a.local && !quiet) {
       const me = this.me?.mover.p || [0, 0, 0];
       const d = Math.hypot(me[0] - a.mover.p[0], me[2] - a.mover.p[2]);
       snd.shot(a.weapon().id, Math.max(0.05, 1 - d / 70) * 0.8);
@@ -161,7 +244,7 @@ export class Match {
   }
   applyHit(from, to, w, head, dist) {
     let dmg = w.dmg * (head ? w.head : 1);
-    if ((w.id === 'smg' || w.id === 'pistol') && dist > 30) dmg *= 0.8;
+    if (w.falloff && !w.pellets && dist > w.falloff[0]) dmg *= w.falloff[1];
     dmg = Math.round(dmg);
     if (from.local) this.onLocalHit?.(to, dmg, head);
     // authority over the victim: owner client (humans) or host (bots)
@@ -312,6 +395,9 @@ export class Match {
     for (const a of this.actors) {
       a.fireCd -= dt; a.protect -= dt; a.cd.q = Math.max(0, a.cd.q - dt); a.cd.e = Math.max(0, a.cd.e - dt);
       a.recoil *= Math.exp(-dt * 7);
+      if (a.swingT > 0) a.swingT -= dt; if (a.quickT > 0) a.quickT -= dt;
+      if (a.pendingHit) { a.pendingHit.t -= dt; if (a.pendingHit.t <= 0) { const ph = a.pendingHit; a.pendingHit = null; const d = Math.hypot(ph.e.mover.p[0] - a.mover.p[0], ph.e.mover.p[2] - a.mover.p[2]); if (d < ph.w.reach + 0.6 && !a.dead) this.meleeHit(a, ph.e, ph.w); } }
+      if (a.burstLeft > 0 && a.fireCd <= 0 && this.owns(a)) { if (a.weapon().burst) this.fire(a); else a.burstLeft = 0; }
       if (!a.wantFire && !(a.local && localInput?.fire)) { a.firedHeld = false; a.shots = Math.max(0, a.shots - dt * 12); }
       if (a.reloadT > 0) { a.reloadT -= dt; if (a.reloadT <= 0) { a.ammo[a.weapon().id] = a.weapon().mag; a.shots = 0; } }
       if (a.healT > 0 && !a.dead) { a.healT -= dt; a.hp = Math.min(100, a.hp + 70 / 3 * dt); }
@@ -410,13 +496,15 @@ function rayBox(o, d, mn, mx) {
   return t0 > 0 ? t0 : null;
 }
 
+const PRIM_W = ['rifle', 'rifle', 'smg', 'smg', 'burst', 'shotgun', 'shotgun', 'lmg', 'dmr', 'sniper'];
+const pick = l => l[(Math.random() * l.length) | 0];
 export function makeBots(n, teamOf, used = new Set()) {
   const out = [];
   const names = BOT_NAMES.filter(x => !used.has(x));
   for (let i = 0; i < n; i++) {
     const agent = AGENTS[(Math.random() * AGENTS.length) | 0];
     const r = Math.random();
-    out.push({ id: 'bot' + i + '_' + Math.random().toString(36).slice(2, 5), name: names[i % names.length], team: teamOf(i), isBot: true, agent: agent.id, primary: r < 0.65 ? 'rifle' : r < 0.88 ? 'smg' : 'sniper', skins: {} });
+    out.push({ id: 'bot' + i + '_' + Math.random().toString(36).slice(2, 5), name: names[i % names.length], team: teamOf(i), isBot: true, agent: agent.id, primary: pick(PRIM_W), secondary: pick(SECONDARIES), melee: pick(MELEES), skins: {} });
   }
   return out;
 }

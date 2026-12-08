@@ -4,10 +4,11 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as skClone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { skinMat } from './models.js';
+import { WEAPONS } from './data.js';
 
 const TEAM = { a: 0x36a8ff, b: 0xff4d5e };
 const base = new URL('../models/', location.href).href;
-let agentGLTF = null, gunsGLTF = null;
+let agentGLTF = null, gunsGLTF = null, armsGLTF = null;
 export let ready = false;
 
 export async function loadAssets(onProgress) {
@@ -16,6 +17,7 @@ export async function loadAssets(onProgress) {
   try {
     const [a, g] = await Promise.all([loader.loadAsync(base + 'agent.glb', onProgress), loader.loadAsync(base + 'guns.glb')]);
     agentGLTF = a; gunsGLTF = g;
+    armsGLTF = await loader.loadAsync(base + 'fparms.glb').catch(() => null);
     calibrate();
     ready = true;
   } catch (e) { console.warn('model load failed, using fallback models', e); }
@@ -96,46 +98,18 @@ export function makeAgentRig(agent, team) {
   return { root: wrap, model: root, bones, rest, gunHold: holder, phase: Math.random() * 6, gun: null, deadT: 0, glb: true };
 }
 
-// first-person sights: the modelled optics are solid blocks, so on the player's own gun we cut
-// them out and fit an open holo sight (thin frame, clear glass, red dot) that you aim through
-const SIGHTS = {
-  rifle: { cut: { y0: 0.133, z0: -0.102, z1: -0.018, x: 0.026 }, base: 0.138, w: 0.056, h: 0.046, z: -0.062, d: 0.05 },
-  smg: { cut: { y0: 0.098, z0: -0.087, z1: -0.033, x: 0.017 }, base: 0.103, w: 0.044, h: 0.036, z: -0.06, d: 0.04 },
-};
-function cutBox(mesh, c) {
-  const geo = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
-  const P = geo.attributes.position, n = P.count / 3, keep = [];
-  const inside = i => P.getY(i) > c.y0 && P.getZ(i) > c.z0 && P.getZ(i) < c.z1 && Math.abs(P.getX(i)) < c.x;
-  for (let t = 0; t < n; t++) if (!(inside(t * 3) && inside(t * 3 + 1) && inside(t * 3 + 2))) keep.push(t);
-  const out = new THREE.BufferGeometry();
-  for (const [name, attr] of Object.entries(geo.attributes)) {
-    const sz = attr.itemSize, arr = new attr.array.constructor(keep.length * 3 * sz);
-    keep.forEach((t, k) => { for (let v = 0; v < 3; v++) for (let q = 0; q < sz; q++) arr[(k * 3 + v) * sz + q] = attr.array[(t * 3 + v) * sz + q]; });
-    out.setAttribute(name, new THREE.BufferAttribute(arr, sz, attr.normalized));
-  }
-  out.computeBoundingSphere();
-  mesh.geometry = out;
-}
-function holoSight(def, metal) {
-  const grp = new THREE.Group(); grp.name = 'holo';
-  const t = 0.0042, { w, h, d, base } = def, cy = base + t + h / 2;
-  const bar = (sx, sy, sz, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), metal); m.position.set(x, y, z); grp.add(m); };
-  bar(w + t * 2, t, d, 0, base + t / 2, def.z);                 // base plate
-  bar(t, h, d * 0.55, -(w / 2 + t / 2), cy, def.z - d * 0.2);    // left post
-  bar(t, h, d * 0.55, (w / 2 + t / 2), cy, def.z - d * 0.2);     // right post
-  bar(w + t * 2, t, d * 0.55, 0, base + t + h + t / 2, def.z - d * 0.2); // hood
-  const glass = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: 0x7ff6ff, transparent: true, opacity: 0.07, depthWrite: false, side: THREE.DoubleSide }));
-  glass.position.set(0, cy, def.z - d * 0.4); grp.add(glass);
+// sights: every gun carries a sight_<id> empty at the point you aim through. Holo optics get a
+// see-through window and a red dot + ring drawn on top so ADS lines up with the crosshair.
+function redDot(sight, big) {
   const red = new THREE.MeshBasicMaterial({ color: 0xff2a44, toneMapped: false, transparent: true, opacity: 0.95, depthWrite: false, depthTest: false });
-  const dot = new THREE.Mesh(new THREE.CircleGeometry(h * 0.045, 16), red);
-  dot.position.set(0, cy, def.z - d * 0.4 + 0.0005); dot.renderOrder = 10; grp.add(dot);
-  const ring = new THREE.Mesh(new THREE.RingGeometry(h * 0.26, h * 0.29, 40), red);
-  ring.position.copy(dot.position); ring.renderOrder = 10; grp.add(ring);
-  return { grp, aim: dot };
+  const r = big ? 0.0016 : 0.0013;
+  const dot = new THREE.Mesh(new THREE.CircleGeometry(r, 16), red); dot.renderOrder = 10;
+  const ring = new THREE.Mesh(new THREE.RingGeometry(r * 5.5, r * 6.3, 40), red); ring.renderOrder = 10;
+  sight.add(dot, ring);
 }
 
 export function makeGunModel(type, look, fp = false) {
-  const src = gunsGLTF.scene.getObjectByName('gun_' + type);
+  const src = gunsGLTF.scene.getObjectByName('gun_' + type) || gunsGLTF.scene.getObjectByName('gun_rifle');
   const g = src.clone(true);
   g.position.set(0, 0, 0); g.rotation.set(0, 0, 0);
   const skin = look ? skinMat(look) : null;
@@ -145,25 +119,18 @@ export function makeGunModel(type, look, fp = false) {
     const mats = Array.isArray(o.material) ? o.material : [o.material];
     const nm = mats.map(m => {
       if (m.name === 'GunBody' && skin) return skin;
-      if (m.name === 'GunAccent' || m.name === 'GunGlass') { const c = m.clone(); c.toneMapped = false; c.emissiveIntensity = 2; return c; }
+      if (m.name === 'GunAccent') { const c = m.clone(); c.toneMapped = false; c.emissiveIntensity = 2; return c; }
+      if (m.name === 'GunGlass') { const c = m.clone(); c.transparent = true; c.opacity = fp ? 0.08 : 0.35; c.depthWrite = false; c.side = THREE.DoubleSide; c.roughness = 0.05; c.metalness = 0; return c; }
       return m;
     });
     o.material = Array.isArray(o.material) ? nm : nm[0];
   });
   const muzzle = g.getObjectByName('muzzle_' + type) || new THREE.Object3D();
   g.userData.muzzle = muzzle;
-  const def = fp && SIGHTS[type];
-  if (def?.cut) {
-    let metal = null;
-    g.traverse(o => {
-      if (!o.isMesh) return;
-      if (o.material.name === 'GunGlass') { o.visible = false; return; }
-      if (o.material.name === 'GunMetal') { metal = metal || o.material; cutBox(o, def.cut); }
-    });
-    const { grp, aim } = holoSight(def, metal || new THREE.MeshStandardMaterial({ color: 0x222831, metalness: 0.8, roughness: 0.35 }));
-    g.add(grp); g.userData.sight = aim;
-  } else if (def?.point) {
-    const aim = new THREE.Object3D(); aim.position.fromArray(def.point); g.add(aim); g.userData.sight = aim;
+  const sight = g.getObjectByName('sight_' + type);
+  if (sight) {
+    g.userData.sight = sight;
+    if (fp && WEAPONS[type]?.holo) redDot(sight, type === 'lmg' || type === 'dmr');
   }
   return g;
 }
@@ -214,6 +181,13 @@ export function animateAgent(rig, s, dt) {
   rotX(rig, 'head', SIGN.chest * s.pitch * 0.15);
   bones.hips.quaternion.copy(rest.hips.q).multiply(qa.setFromAxisAngle(Yv, Math.sin(ph) * 0.08 * sp));
   if (s.wall) rig.model.rotation.z = s.wall * 0.3; else rig.model.rotation.z = 0;
+  // melee swing: twist the chest and throw the weapon arm through the arc
+  if (s.swing > 0) {
+    const e = Math.sin(Math.min(1, s.swing * 1.6) * Math.PI);
+    if (s.swingKind === 'slash') { const k = Math.min(1, s.swing * 1.8); bones.chest.quaternion.multiply(qa.setFromAxisAngle(Yv, 0.7 - k * 1.4)); rotX(rig, 'upperarm.R', -1.2 * e); }
+    else if (s.swingKind === 'smash') { const k = Math.min(1, s.swing * 1.5); rotX(rig, 'upperarm.R', -2.2 + k * 2.6); bones.chest.quaternion.multiply(qa.setFromAxisAngle(X, SIGN.chest * -0.3 * e)); }
+    else { rotX(rig, 'upperarm.R', -0.9 * e); bones.chest.quaternion.multiply(qa.setFromAxisAngle(Yv, -0.35 * e)); }
+  } else if (bones['upperarm.R']) bones['upperarm.R'].quaternion.copy(rest['upperarm.R'].q);
 }
 
 // First-person arms: same model, only arms + gun drawn
@@ -229,4 +203,111 @@ export function makeFPArms(agent, team) {
   rig.leftArm = []; rig.leftBracer = [];
   rig.model.traverse(o => { if (o.isMesh && /^P_(bracer|glove)L/.test(o.name)) { rig.leftArm.push(o); if (o.name.startsWith('P_bracerL')) rig.leftBracer.push(o); } });
   return rig;
+}
+
+// ---------------------------------------------------------------- first-person gauntlets
+// Hands are modelled around a handle (grip axis +Y, fingers wrapping -Z, palm on +X, wrist behind);
+// they ride on the weapon at its grip points, and each forearm is aimed from the wrist to an elbow
+// point fixed in camera space, so the arms follow recoil, reloads and melee swings on their own.
+const D2R = Math.PI / 180;
+// gun-local grip centres in Blender units (x, forward, up) -> three (x, up, -forward)
+const pg = (y = -0.005, z = -0.065, ang = 17, zr = -0.034) => ({ p: [0, y + zr * Math.sin(ang * D2R), z + 0.035 + zr * Math.cos(ang * D2R)], ang });
+const HANDS = {
+  rifle: { r: pg(), l: { p: [0, 0.3, -0.01], ang: 12, kind: 'v' } },
+  smg: { r: pg(-0.02), l: { p: [0, 0.255, 0.035], kind: 'h' } },
+  sniper: { r: pg(-0.02, -0.065, 22), l: { p: [0, 0.4, 0.035], kind: 'h' } },
+  shotgun: { r: pg(-0.02, -0.065, 20), l: { p: [0, 0.33, 0.028], kind: 'h' } },
+  lmg: { r: pg(-0.02, -0.065, 18), l: { p: [0, 0.36, 0.05], kind: 'h' } },
+  dmr: { r: pg(), l: { p: [0, 0.36, 0.05], kind: 'h' } },
+  burst: { r: pg(0.03), l: { p: [0, 0.18, -0.025], ang: 8, kind: 'v' } },
+  pistol: { r: pg(-0.035, -0.04, 18), l: { p: [-0.016, -0.028, -0.05], ang: 18, kind: 'cup' } },
+  revolver: { r: pg(-0.03, -0.035, 25), l: { p: [-0.016, -0.024, -0.045], ang: 25, kind: 'cup' } },
+  hornet: { r: pg(-0.035, -0.04, 18), l: { p: [0, 0.09, -0.025], ang: 5, kind: 'v' } },
+  knife: { r: { p: [0, -0.045, 0], melee: true }, l: null },
+  katana: { r: { p: [0, -0.03, 0], melee: true }, l: { p: [0, -0.15, 0], kind: 'm' } },
+  hammer: { r: { p: [0, 0.05, 0], melee: true }, l: { p: [0, -0.09, 0], kind: 'm' } },
+};
+const b2t = p => new THREE.Vector3(p[0], p[2], -p[1]);
+// where the weapon's grip sits in camera space at the hip, and how melee weapons are carried
+export const HIP = new THREE.Vector3(0.16, -0.2, -0.46), HIP_P = new THREE.Vector3(0.11, -0.13, -0.42), HIP_M = new THREE.Vector3(0.19, -0.22, -0.4);
+export const MELEE_POSE = { knife: [0.5, 0.25, -0.3], katana: [0.95, 0.12, -0.45], hammer: [1.05, 0.2, -0.65] };
+export const ELBOW_R = new THREE.Vector3(0.36, -0.55, 0.05), ELBOW_L = new THREE.Vector3(-0.45, -0.62, -0.25), ELBOW_LP = new THREE.Vector3(-0.25, -0.62, -0.05);
+export const FPT = { HIP, HIP_P, HIP_M, ELBOW_R, ELBOW_L, ELBOW_LP, MELEE_POSE };
+
+export function hasFPArms() { return !!armsGLTF; }
+export function makeFPRig(agent, team) {
+  const plate = new THREE.Color(agent.color).lerp(new THREE.Color(0x2a2d33), 0.84);
+  const mats = {};
+  armsGLTF.scene.traverse(o => {
+    if (!o.isMesh) return;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      if (mats[m.name]) continue;
+      const c = m.clone();
+      if (c.name === 'GlovePlate') { c.color.copy(plate); c.metalness = 0.6; c.roughness = 0.34; }
+      if (c.name === 'ArmGlow') { const t = new THREE.Color(TEAM[team] || 0x7ff6ff); c.color.copy(t); c.emissive = t; c.emissiveIntensity = 0.6; c.toneMapped = false; }
+      if (c.name === 'Sleeve') { c.color.set(agent.accent).lerp(new THREE.Color(0x16181d), 0.78); c.roughness = 0.92; }
+      if (c.name === 'Glove') { c.roughness = 0.62; }
+      if (c.name === 'ArmMetal') { c.metalness = 0.9; c.roughness = 0.3; }
+      mats[c.name] = c;
+    }
+  });
+  const part = (name, mirror) => {
+    const o = armsGLTF.scene.getObjectByName(name).clone(true);
+    o.traverse(m => { if (m.isMesh) { m.material = Array.isArray(m.material) ? m.material.map(x => mats[x.name] || x) : (mats[m.material.name] || m.material); m.castShadow = false; m.frustumCulled = false; } });
+    o.position.set(0, 0, 0); o.rotation.set(0, 0, 0);
+    if (mirror) o.scale.x = -1;
+    return o;
+  };
+  const root = new THREE.Group();          // moved by bob / sway / ADS / swings
+  const pivot = new THREE.Group(); root.add(pivot);   // sits at the right-hand grip
+  const handR = part('hand_R'), handL = part('hand_R', true);
+  const foreR = part('forearm_R'), foreL = part('forearm_R', true);
+  const wristR = handR.getObjectByName('wrist_R'), wristL = handL.getObjectByName('wrist_R');
+  const arms = new THREE.Group(); arms.add(foreR, foreL);
+  const rig = { root, pivot, arms, handR, handL, foreR, foreL, wristR, wristL, gun: null, gunHold: pivot, leftArm: [handL, foreL], leftBracer: [], hands: null, fp: true };
+  return rig;
+}
+const _w = new THREE.Vector3(), _e = new THREE.Vector3(), _q = new THREE.Quaternion(), _qa = new THREE.Quaternion();
+export function setFPWeapon(rig, type, look) {
+  if (rig.gun) rig.pivot.remove(rig.gun);
+  const g = rig.gun = makeGunModel(type, look, true);
+  const H = HANDS[type] || HANDS.rifle; rig.hands = H;
+  const grip = b2t(H.r.p);
+  g.position.copy(grip).multiplyScalar(-1);
+  const hold = new THREE.Group(); hold.add(g); rig.pivot.add(hold); rig.gun = hold;
+  hold.userData = g.userData;       // muzzle / sight lookups keep working
+  rig.pivot.position.copy(WEAPONS[type]?.slot === 2 ? HIP_P : HIP); rig.pivot.rotation.set(0, 0.035, 0);
+  // right hand on the grip
+  hold.add(rig.handR); rig.handR.position.set(0, 0, 0);
+  if (H.r.melee) {
+    const mp = MELEE_POSE[type];
+    hold.rotation.set(mp[0], mp[1], mp[2]);
+    rig.handR.rotation.set(-Math.PI / 2, 0, 0);
+    rig.pivot.position.copy(HIP_M);
+  } else { hold.rotation.set(0, 0, 0); rig.handR.rotation.set(-H.r.ang * D2R, 0, 0); }
+  // left hand
+  const L = H.l;
+  rig.handL.visible = rig.foreL.visible = !!L;
+  if (L) {
+    hold.add(rig.handL);
+    rig.handL.position.copy(b2t(L.p)).sub(grip);
+    if (L.kind === 'v' || L.kind === 'cup') rig.handL.rotation.set(-(L.ang || 0) * D2R, L.kind === 'cup' ? 0.35 : 0, 0);
+    else if (L.kind === 'm') rig.handL.rotation.set(-Math.PI / 2, 0, 0);
+    else { // round the handguard from below: grip axis forward, palm underneath
+      rig.handL.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2).multiply(_qa.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2));
+      rig.handL.rotation.setFromQuaternion(rig.handL.quaternion);
+    }
+  }
+  rig.elbowL = H.l?.kind === 'cup' ? ELBOW_LP : ELBOW_L;
+  return hold;
+}
+export function updateFPArms(rig) {
+  rig.root.updateMatrixWorld(true);
+  const aim = (fore, wrist, elbow) => {
+    wrist.getWorldPosition(_w);
+    fore.position.copy(_w);
+    fore.lookAt(_e.copy(elbow));
+  };
+  aim(rig.foreR, rig.wristR, ELBOW_R);
+  if (rig.handL.visible) aim(rig.foreL, rig.wristL, rig.elbowL);
 }

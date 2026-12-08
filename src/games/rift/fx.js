@@ -35,8 +35,23 @@ export const snd = {
   shot(w, vol = 1, pan = 0) {
     if (w === 'sniper') { burst({ dur: 0.45, freq: 900, vol: 0.9 * vol, pan }); tone(70, 0.35, { vol: 0.5 * vol, slide: 0.5 }); }
     else if (w === 'pistol') { burst({ dur: 0.12, freq: 2600, vol: 0.5 * vol, pan }); tone(160, 0.08, { vol: 0.2 * vol, slide: 0.5 }); }
+    else if (w === 'revolver') { burst({ dur: 0.28, freq: 1400, vol: 0.75 * vol, pan }); tone(90, 0.22, { vol: 0.4 * vol, slide: 0.45 }); }
+    else if (w === 'hornet') { burst({ dur: 0.06, freq: 3600, vol: 0.32 * vol, pan }); }
     else if (w === 'smg') { burst({ dur: 0.08, freq: 3000, vol: 0.35 * vol, pan }); }
+    else if (w === 'shotgun') { burst({ dur: 0.38, freq: 800, vol: 0.95 * vol, pan }); tone(60, 0.3, { vol: 0.55 * vol, slide: 0.5 }); tone(700, 0.05, { type: 'square', vol: 0.05 * vol, at: 0.32 }); tone(500, 0.05, { type: 'square', vol: 0.05 * vol, at: 0.42 }); }
+    else if (w === 'lmg') { burst({ dur: 0.16, freq: 1300, vol: 0.6 * vol, pan }); tone(85, 0.12, { vol: 0.32 * vol, slide: 0.5 }); }
+    else if (w === 'dmr') { burst({ dur: 0.26, freq: 1150, vol: 0.75 * vol, pan }); tone(80, 0.2, { vol: 0.42 * vol, slide: 0.5 }); }
+    else if (w === 'burst') { burst({ dur: 0.1, freq: 2100, vol: 0.5 * vol, pan }); tone(130, 0.08, { vol: 0.24 * vol, slide: 0.5 }); }
     else { burst({ dur: 0.14, freq: 1700, vol: 0.55 * vol, pan }); tone(110, 0.1, { vol: 0.28 * vol, slide: 0.5 }); }
+  },
+  swing(w, vol = 1) {
+    if (w === 'hammer') { burst({ dur: 0.35, freq: 420, type: 'bandpass', vol: 0.22 * vol }); tone(140, 0.3, { type: 'sawtooth', vol: 0.05 * vol, slide: 0.5 }); }
+    else if (w === 'katana') { burst({ dur: 0.22, freq: 3800, type: 'bandpass', vol: 0.2 * vol }); tone(2400, 0.18, { type: 'sine', vol: 0.035 * vol, slide: 1.4 }); }
+    else burst({ dur: 0.14, freq: 2600, type: 'bandpass', vol: 0.16 * vol });
+  },
+  slice(w) {
+    if (w === 'hammer') { burst({ dur: 0.25, freq: 260, vol: 0.6 }); tone(70, 0.25, { vol: 0.45, slide: 0.5 }); }
+    else { burst({ dur: 0.1, freq: 1800, vol: 0.35 }); tone(420, 0.09, { type: 'square', vol: 0.05, slide: 0.6 }); }
   },
   hit() { tone(1500, 0.06, { type: 'square', vol: 0.06 }); },
   head() { tone(2300, 0.08, { type: 'square', vol: 0.08 }); tone(3100, 0.1, { type: 'triangle', vol: 0.06, at: 0.03 }); },

@@ -55,7 +55,7 @@ export function makeGun(type, look) {
     add(box(0.04, 0.04, 0.08, metal2), 0, 0.03, -0.2);
   }
   const muzzle = new THREE.Object3D();
-  muzzle.position.set(0, 0.02, { rifle: -0.82, smg: -0.45, sniper: -1.12, pistol: -0.25 }[type]);
+  muzzle.position.set(0, 0.02, { rifle: -0.82, smg: -0.45, sniper: -1.12, pistol: -0.25 }[type] ?? -0.55);
   g.add(muzzle);
   g.userData.muzzle = muzzle;
   return g;

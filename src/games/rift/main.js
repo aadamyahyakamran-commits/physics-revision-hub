@@ -3,7 +3,7 @@ import { mountHeader, esc, toast, coinToast, fmt } from '../../core/ui.js';
 import { Account } from '../../core/account.js';
 import { Room } from '../../core/net.js';
 import { getQuality, getQualityName, setQuality, dropQuality, fpsWatch } from '../../core/quality.js';
-import { AGENTS, WEAPONS, PRIMARIES, SKINS, skinById, RARITY, CRATES, rollSkin, DUPE_REFUND, MAPS, DIFFS } from './data.js';
+import { AGENTS, WEAPONS, PRIMARIES, SECONDARIES, MELEES, SKINS, skinById, RARITY, CRATES, rollSkin, DUPE_REFUND, MAPS, DIFFS } from './data.js';
 import { buildMap } from './maps.js';
 import { World } from './world.js';
 import { Match, makeBots } from './game.js';
@@ -92,7 +92,7 @@ function setMenuGun(skin) {
 
 // ---------------- input
 const keys = {};
-const mouse = { dx: 0, dy: 0, l: false, r: false };
+const mouse = { dx: 0, dy: 0, l: false, r: false, lastDx: 0 };
 let locked = false;
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
@@ -106,6 +106,8 @@ addEventListener('keydown', e => {
     const me = G.match.me;
     if (e.code === 'Digit1') me.switchTo(1);
     if (e.code === 'Digit2') me.switchTo(2);
+    if (e.code === 'Digit3') me.switchTo(3);
+    if (e.code === 'KeyF') G.match.quickMelee(me);
     if (e.code === 'KeyR') me.startReload();
     if (e.code === 'KeyQ') G.match.useAbility(me, 'q');
     if (e.code === 'KeyE') G.match.useAbility(me, 'e');
@@ -114,7 +116,7 @@ addEventListener('keydown', e => {
   if (e.code === 'Tab' && G.match) e.preventDefault();
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
-addEventListener('wheel', e => { if (G.match && locked) G.match.me.switchTo(G.match.me.slot === 1 ? 2 : 1); });
+addEventListener('wheel', e => { if (G.match && locked) { const me = G.match.me; me.switchTo(((me.slot - 1 + (e.deltaY > 0 ? 1 : 2)) % 3) + 1); } });
 canvas.addEventListener('mousedown', e => {
   if (!G.match) return;
   if (!locked) { lockPointer(); return; }
@@ -164,7 +166,8 @@ function startMatch(cfg, roster, myId, isAuthority) {
   vmScene.clear(); vmScene.add(new THREE.HemisphereLight(0xffffff, 0x445566, indoor ? 0.55 : 2.2), vmSun);
   renderer.toneMappingExposure = indoor ? 0.75 : 1.05;
   if (bloom) { bloom.strength = indoor ? 0.14 : (Q.level === 'high' ? 0.55 : 0.4); bloom.threshold = indoor ? 1.1 : 0.82; bloom.radius = indoor ? 0.15 : 0.5; }
-  if (R3.ready) { G.fpRig = R3.makeFPArms(me.agent, cfg.mode === 'ffa' ? 'a' : me.team); G.vm = G.fpRig.root; }
+  if (R3.ready && R3.hasFPArms()) { G.fpRig = R3.makeFPRig(me.agent, cfg.mode === 'ffa' ? 'a' : me.team); G.vm = G.fpRig.root; vmScene.add(G.fpRig.arms); }
+  else if (R3.ready) { G.fpRig = R3.makeFPArms(me.agent, cfg.mode === 'ffa' ? 'a' : me.team); G.vm = G.fpRig.root; }
   else { G.fpRig = null; G.vm = makeViewmodel(me.agent); }
   vmScene.add(G.vm);
   vmScene.environment = scene.environment;
@@ -172,6 +175,7 @@ function startMatch(cfg, roster, myId, isAuthority) {
   m.onSwitch = a => { if (a.local) refreshVM(); };
   m.vmMuzzle = () => { scene.updateMatrixWorld(); const p = G.vmGun.userData.muzzle.getWorldPosition(new THREE.Vector3()); return vmToWorld(p); };
   m.onLocalShot = w => { snd.shot(w.id, 1); G.kick = Math.min(1, G.kick + (w.id === 'sniper' ? 1 : 0.35)); G.fx.flash(G.vmGun.userData.muzzle); };
+  m.onLocalSwing = (w, hit) => { G.kick = Math.min(1, G.kick + 0.2); };
   m.onLocalHit = (to, dmg, head) => { head ? snd.head() : snd.hit(); flashHit(head); };
   m.onLocalHurt = (from, dmg) => { snd.hurt(); const h = G.hud?.querySelector('.hurt'); if (h) { h.classList.add('on'); setTimeout(() => h.classList.remove('on'), 80); } };
   m.onKill = (k, v, head) => {
@@ -223,10 +227,11 @@ function tacticalVM(root) {
 function refreshVM() {
   const me = G.match.me, w = me.weapon();
   if (G.fpRig) {
-    R3.setGun(G.fpRig, w.id, skinById(sd().equipped[w.id])?.look, true);
+    if (G.fpRig.fp) R3.setFPWeapon(G.fpRig, w.id, skinById(sd().equipped[w.id])?.look);
+    else R3.setGun(G.fpRig, w.id, skinById(sd().equipped[w.id])?.look, true);
     G.vmGun = G.fpRig.gun;
     tacticalVM(G.vm);
-    for (const o of G.fpRig.leftArm) o.visible = w.id !== 'pistol';
+    if (!G.fpRig.fp) for (const o of G.fpRig.leftArm) o.visible = w.slot === 1;
     G.fpRig.gun.traverse(o => { if (o.isMesh) o.castShadow = false; });
     return;
   }
@@ -275,7 +280,7 @@ function buildHUD() {
     <div class="tpanel hull"><span class="tag">HULL</span><div class="hrow"><span>SUIT INTEGRITY</span><em class="hstate">NOMINAL</em></div><div class="segs">${'<i></i>'.repeat(20)}</div><div class="hnum"><b class="hpnum">100</b><span>/ 100</span><em class="shv"></em></div><div class="bar sh"><i style="width:0"></i></div></div>
     <div class="tpanel suit"><span class="tag">SUIT</span><div class="kv"><span>SPD</span><b class="vspd">0.0 m/s</b></div><div class="kv"><span>ALT</span><b class="valt">0.0 m</b></div><div class="kv"><span>MODE</span><b class="vmode">STILL</b></div>
       ${['q', 'e'].map(k => `<div class="kv ab" data-k="${k}" style="--c:${col}"><span>${k.toUpperCase()}</span><b class="abn">${esc(ag[k].name.toUpperCase())}</b><em></em><div class="cd"></div></div>`).join('')}</div>
-    <div class="tpanel wpn"><span class="tag">ARMS</span><div class="slots"><span class="s1">1 PRIMARY</span><span class="s2">2 SIDEARM</span></div><div class="wname"></div><div class="ammo"><b>0</b><span>/0</span></div><div class="wstate">READY</div></div>
+    <div class="tpanel wpn"><span class="tag">ARMS</span><div class="slots"><span class="s1">1 PRIMARY</span><span class="s2">2 SIDEARM</span><span class="s3">3 MELEE</span></div><div class="wname"></div><div class="ammo"><b>0</b><span>/0</span></div><div class="wstate">READY</div></div>
     <div class="perf"></div>
     <div class="deadwrap"></div>
     <div class="sbwrap"></div>`;
@@ -297,7 +302,7 @@ requestAnimationFrame(perfTick);
 function bootSequence() {
   const me = G.match.me, mapName = (MAPS.find(x => x.id === G.match.cfg.map)?.name || '').toUpperCase();
   const lines = [['link', `RIFT PROTOCOL // ${mapName}`], ['unit', `${me.agent.name.toUpperCase()} · ${me.agent.role.toUpperCase()}`], ['opr', (Account.user?.name || 'Guest').toUpperCase()],
-    ['arms', `${WEAPONS[me.primary]?.name || ''} · Sidearm`.toUpperCase()], ['suit', 'hull integrity nominal'], ['comms', 'channel open']];
+    ['arms', `${WEAPONS[me.primary]?.name || ''} · ${WEAPONS[me.secondary]?.name || ''} · ${WEAPONS[me.meleeW]?.name || ''}`.toUpperCase()], ['suit', 'hull integrity nominal'], ['comms', 'channel open']];
   const b = document.createElement('div'); b.className = 'boot';
   G.hud.appendChild(b);
   lines.forEach(([k, v], i) => setTimeout(() => { if (!b.isConnected) return; const t = (i * 0.37 + Math.random() * 0.08).toFixed(3); b.insertAdjacentHTML('beforeend', `<div><span>[${t.padStart(7, ' ')}]</span><b>${k}</b><em>${esc(v)}</em><i>[ OK ]</i></div>`); }, 120 + i * 190));
@@ -318,11 +323,12 @@ function updateHUD(dt) {
   const hs = h.querySelector('.hstate'); hs.textContent = me.dead ? 'OFFLINE' : hp <= 30 ? 'CRITICAL' : hp <= 60 ? 'DAMAGED' : 'NOMINAL'; hs.className = 'hstate ' + (hp <= 30 ? 'crit' : hp <= 60 ? 'warn' : '');
   h.querySelector('.bar.sh i').style.width = me.shield + '%';
   h.querySelector('.shv').textContent = me.shield > 0 ? `+${Math.ceil(me.shield)} SHIELD` : '';
-  h.querySelector('.ammo b').textContent = me.reloadT > 0 ? '--' : String(me.ammo[w.id]).padStart(2, '0');
-  h.querySelector('.ammo span').textContent = ' / ' + w.mag;
+  h.querySelector('.ammo b').textContent = w.melee ? '∞' : me.reloadT > 0 ? '--' : String(me.ammo[w.id]).padStart(2, '0');
+  h.querySelector('.ammo span').textContent = w.melee ? ' MELEE' : ' / ' + w.mag;
   h.querySelector('.wname').textContent = w.name.toUpperCase();
-  const ws = h.querySelector('.wstate'); ws.textContent = me.reloadT > 0 ? 'RELOADING' : me.ammo[w.id] <= Math.ceil(w.mag * 0.25) ? 'LOW AMMO' : 'READY'; ws.className = 'wstate ' + (me.reloadT > 0 || me.ammo[w.id] <= Math.ceil(w.mag * 0.25) ? 'warn' : '');
-  h.querySelector('.s1').classList.toggle('on', me.slot === 1); h.querySelector('.s2').classList.toggle('on', me.slot !== 1);
+  const low = !w.melee && me.ammo[w.id] <= Math.ceil(w.mag * 0.25);
+  const ws = h.querySelector('.wstate'); ws.textContent = w.melee ? (me.swingT > 0 ? 'SWING' : 'READY') : me.reloadT > 0 ? 'RELOADING' : low ? 'LOW AMMO' : w.burst ? 'BURST' : 'READY'; ws.className = 'wstate ' + (me.reloadT > 0 || low ? 'warn' : '');
+  for (const k of [1, 2, 3]) h.querySelector('.s' + k).classList.toggle('on', me.slot === k);
   for (const k of ['q', 'e']) {
     const el = h.querySelector(`.ab[data-k="${k}"]`), ab = me.agent[k];
     const frac = me.cd[k] / ab.cd;
@@ -431,17 +437,18 @@ function gameFrame(dt) {
   const s = settings();
   if (vmScene.environment !== scene.environment) vmScene.environment = scene.environment;
   // look
-  const zoom = me.scoped ? WEAPONS.sniper.zoom : (mouse.r && me.weapon().id !== 'sniper' ? me.weapon().zoom : 1);
+  const zoom = me.scoped ? WEAPONS.sniper.zoom : (mouse.r && me.weapon().id !== 'sniper' && !me.weapon().melee ? me.weapon().zoom : 1);
   const sens = 0.0022 * s.sens / zoom;
   if (!me.dead) {
     G.look.yaw -= mouse.dx * sens; G.look.pitch -= mouse.dy * sens;
     G.look.pitch = Math.max(-1.5, Math.min(1.5, G.look.pitch));
   }
-  mouse.dx = mouse.dy = 0;
+  mouse.lastDx = mouse.lastDx * 0.6 + mouse.dx * 0.4; mouse.dx = mouse.dy = 0;
   const inp = {
     fwd: (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0), right: (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0),
     jump: !!keys.Space, crouch: !!(keys.ControlLeft || keys.KeyC || keys.ShiftLeft), yaw: G.look.yaw, pitch: G.look.pitch, fire: locked && mouse.l && !me.dead,
   };
+  me.ads = mouse.r && !me.weapon().melee;
   acc += dt;
   while (acc >= STEP) { acc -= STEP; m.step(STEP, inp); }
   // recoil pushes view up and recovers
@@ -460,33 +467,52 @@ function gameFrame(dt) {
   G.dip *= Math.exp(-dt * 8);
   const sp = mv.hspeed();
   if (mv.grounded && sp > 1) G.bob += dt * sp * 1.4;
-  const targetRoll = mv.wall ? (mv.wall.n[0] * Math.cos(G.look.yaw) - mv.wall.n[2] * Math.sin(G.look.yaw)) * -0.2 : 0;
-  G.roll += (targetRoll - G.roll) * Math.min(1, dt * 8);
+  // camera tilt: lean into strafes, away from walls when wall-running, a little more when sliding
+  const vRight = mv.v[0] * Math.cos(G.look.yaw) - mv.v[2] * Math.sin(G.look.yaw);
+  const vFwd = -mv.v[0] * Math.sin(G.look.yaw) - mv.v[2] * Math.cos(G.look.yaw);
+  let targetRoll = -Math.max(-1, Math.min(1, vRight / 11)) * (mv.grounded ? 0.05 : 0.035);
+  if (mv.slide > 0) targetRoll *= 1.8;
+  if (mv.wall) targetRoll = (mv.wall.n[0] * Math.cos(G.look.yaw) - mv.wall.n[2] * Math.sin(G.look.yaw)) * -0.16;
+  targetRoll -= Math.max(-0.02, Math.min(0.02, mouse.lastDx * 0.0006));
+  G.roll += (targetRoll - G.roll) * Math.min(1, dt * 10);
+  const targetLean = Math.max(-1, Math.min(1, vFwd / 11)) * (mv.grounded ? 0.012 : 0) + (mv.slide > 0 ? -0.03 : 0);
+  G.lean = (G.lean || 0) + (targetLean - (G.lean || 0)) * Math.min(1, dt * 6);
   G.kick *= Math.exp(-dt * 12);
   if (m.thirdPerson && !me.dead) {
     const back = [Math.sin(G.look.yaw) * 3.5, 1.2, Math.cos(G.look.yaw) * 3.5];
     camera.position.set(eye[0] + back[0], eye[1] + 0.3 + back[1] - G.look.pitch * 2, eye[2] + back[2]);
   } else camera.position.set(eye[0], eye[1] - G.dip + (mv.grounded ? Math.sin(G.bob * 2) * 0.025 : 0), eye[2]);
   if (me.dead) { camera.position.y += Math.min(2, (3 - me.respawnT) * 1.5); }
-  camera.rotation.set(G.look.pitch + me.recoil, G.look.yaw, G.roll, 'YXZ');
+  camera.rotation.set(G.look.pitch + me.recoil - G.lean, G.look.yaw, G.roll, 'YXZ');
   const fovBase = s.fov * 0.78;
-  const wantFov = fovBase / zoom + Math.min(10, Math.max(0, sp - 8) * 0.7);
+  const wantFov = fovBase / zoom + Math.min(10, Math.max(0, sp - 11.5) * 0.7);
   camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 12); camera.updateProjectionMatrix();
   // viewmodel motion
   if (G.vm) {
     G.vm.visible = !me.dead && !me.scoped && !m.thirdPerson;
     const bx = mv.grounded ? Math.sin(G.bob) * 0.012 * Math.min(1, sp / 6) : 0, by = mv.grounded ? Math.abs(Math.cos(G.bob)) * 0.012 * Math.min(1, sp / 6) : 0;
     const reload = me.reloadT > 0 ? Math.sin(Math.min(1, me.reloadT / me.weapon().reload) * Math.PI) : 0;
-    const ads = mouse.r && !me.scoped ? 1 : 0;
+    const ads = mouse.r && !me.scoped && !me.weapon().melee ? 1 : 0;
     if (G.fpRig) {
       // right hand rests at (0.12, 1.2, -0.38) in model space; put it low-right of the view
       G.vmAds = (G.vmAds || 0) + (ads - (G.vmAds || 0)) * Math.min(1, dt * 14);
       const a = G.vmAds, w0 = me.weapon().id;
-      G.vm.position.set(0.1 - a * 0.215 + bx, -1.45 + a * 0.085 + by - reload * 0.12 - (mv.slide > 0 ? 0.04 : 0), -0.07 + G.kick * 0.07 + a * 0.04);
-      G.vm.rotation.set(G.kick * 0.1 + reload * 0.45, -0.03 + a * 0.03, -G.roll * 0.6 + (mv.slide > 0 ? 0.2 : 0));
+      if (G.fpRig.fp) G.vm.position.set(bx * 1.4, by - reload * 0.1 - (mv.slide > 0 ? 0.04 : 0), G.kick * 0.06);
+      else G.vm.position.set(0.1 - a * 0.215 + bx, -1.45 + a * 0.085 + by - reload * 0.12 - (mv.slide > 0 ? 0.04 : 0), -0.07 + G.kick * 0.07 + a * 0.04);
+      G.sway = (G.sway || 0) + ((Math.max(-40, Math.min(40, mouse.lastDx)) * 0.0012 * (1 - a)) - (G.sway || 0)) * Math.min(1, dt * 10);
+      G.vm.rotation.set(G.kick * 0.1 + reload * 0.45, -0.03 + a * 0.03 + G.sway, -G.roll * 1.2 + (mv.slide > 0 ? 0.2 : 0));
       // aim down sights: slide the gun so the eye looks straight through the sight (red dot on the crosshair)
       // the forearm runs back towards the eye when aiming and fills half the screen, so tuck it away
-      if (w0 !== 'pistol') for (const o of G.fpRig.leftBracer) o.visible = a < 0.45;
+      if (!G.fpRig.fp && me.weapon().slot === 1) for (const o of G.fpRig.leftBracer) o.visible = a < 0.45;
+      // melee swings: stab / slash / smash arcs; quick-melee punches the gun forward
+      const sw = me.swingT > 0 ? 1 - me.swingT / me.swingDur : 0;
+      if (sw > 0) {
+        const kind = WEAPONS[me.swingW]?.swing, e = Math.sin(Math.min(1, sw * 1.6) * Math.PI);
+        if (me.quickT > 0 && !me.weapon().melee) { G.vm.position.z -= e * 0.16; G.vm.position.y -= e * 0.05; G.vm.rotation.x -= e * 0.35; G.vm.rotation.z += e * 0.4; }
+        else if (kind === 'stab') { G.vm.position.z -= e * 0.22; G.vm.position.x -= e * 0.06; G.vm.rotation.y += e * 0.25; }
+        else if (kind === 'slash') { const k = Math.min(1, sw * 1.8); G.vm.position.x += 0.18 - k * 0.42; G.vm.position.y += 0.1 - k * 0.2; G.vm.rotation.z += 0.9 - k * 1.8; G.vm.rotation.y += -0.5 + k * 1.0; G.vm.rotation.x -= e * 0.4; }
+        else if (kind === 'smash') { const k = Math.min(1, sw * 1.5); G.vm.rotation.x += 0.9 - k * 1.9; G.vm.position.y += 0.12 - k * 0.22; G.vm.position.z -= e * 0.1; }
+      }
       const sight = G.vmGun?.userData.sight;
       if (sight && a > 0.002) {
         G.vm.updateMatrixWorld(true);
@@ -494,6 +520,7 @@ function gameFrame(dt) {
         G.vm.position.x -= s.x * sa; G.vm.position.y -= s.y * sa;
         G.vm.position.z += (-0.33 - s.z) * sa;
       }
+      if (G.fpRig.fp) { G.fpRig.arms.visible = G.vm.visible; R3.updateFPArms(G.fpRig); }
     } else {
       G.vm.position.set(0.2 + bx - (ads ? 0.2 : 0), -0.2 + by - reload * 0.12 - (mv.slide > 0 ? 0.04 : 0) + (ads ? 0.07 : 0), -0.45 + G.kick * 0.06);
       G.vm.rotation.set(G.kick * 0.12 + reload * 0.5, 0, -G.roll * 0.6 + (mv.slide > 0 ? 0.25 : 0));
@@ -574,7 +601,10 @@ function showMenu(tab = menu.tab) {
     const wsel = menu.lw || prim;
     const owned = SKINS.filter(sk => sk.weapon === wsel && d.inventory.includes(sk.id));
     body = `<div class="card2"><span class="lbl">Primary weapon</span><div class="seg" data-g="primary">${PRIMARIES.map(w => `<button data-v="${w}" class="${prim === w ? 'on' : ''}">${WEAPONS[w].name}</button>`).join('')}</div>
-      <p style="margin:8px 0 0;font-size:12.5px;color:var(--dim)">Sidearm: ${WEAPONS.pistol.name} (always)</p></div>
+      <p style="margin:6px 0 0;font-size:12.5px;color:var(--dim)">${WEAPONS[prim].kind} · ${wstat(WEAPONS[prim])}</p>
+      <span class="lbl" style="margin-top:12px">Sidearm</span><div class="seg" data-g="secondary">${SECONDARIES.map(w => `<button data-v="${w}" class="${(d.secondary || 'pistol') === w ? 'on' : ''}">${WEAPONS[w].name}</button>`).join('')}</div>
+      <span class="lbl" style="margin-top:12px">Melee <span style="opacity:.6">(3 to equip, F to quick-swing)</span></span><div class="seg" data-g="melee">${MELEES.map(w => `<button data-v="${w}" class="${(d.melee || 'knife') === w ? 'on' : ''}">${WEAPONS[w].name}</button>`).join('')}</div>
+      <p style="margin:6px 0 0;font-size:12.5px;color:var(--dim)">${WEAPONS[d.melee || 'knife'].kind} · ${WEAPONS[d.melee || 'knife'].dmg} damage, ${WEAPONS[d.melee || 'knife'].back > 1.4 ? 'big backstab bonus' : WEAPONS[d.melee || 'knife'].lunge ? 'lunges at targets' : 'knocks enemies back'}</p></div>
       <div class="card2"><span class="lbl">Skins for</span><div class="seg" data-g="lw">${Object.keys(WEAPONS).map(w => `<button data-v="${w}" class="${wsel === w ? 'on' : ''}">${WEAPONS[w].name}</button>`).join('')}</div>
       <div class="skins" style="margin-top:10px"><button class="sk ${!d.equipped[wsel] ? 'on' : ''}" data-eq=""><div class="sw" style="background:#5a606c"></div><b>Default</b><i style="color:var(--dim)">Standard</i></button>
       ${owned.map(sk => `<button class="sk ${d.equipped[wsel] === sk.id ? 'on' : ''}" data-eq="${sk.id}"><div class="sw" style="background-image:url(${skinTexture(sk.look).userData.canvas.toDataURL()})"></div><b>${esc(sk.name.split(' | ')[1])}</b><i style="color:${RARITY[sk.rarity].color}">${RARITY[sk.rarity].name}</i></button>`).join('')}</div>
@@ -597,6 +627,8 @@ function showMenu(tab = menu.tab) {
     if (g === 'mode') { menu.mode = v; menu.size = v === 'tdm' ? 5 : 6; }
     else if (g === 'size') menu.size = +v;
     else if (g === 'primary') { Account.update(d2 => { d2.shooter.primary = v; }); menu.lw = v; setMenuAgent(); }
+    else if (g === 'secondary') { Account.update(d2 => { d2.shooter.secondary = v; }); menu.lw = v; }
+    else if (g === 'melee') { Account.update(d2 => { d2.shooter.melee = v; }); menu.lw = v; }
     else if (g === 'lw') menu.lw = v;
     else if (g === 'quality') { setQuality(v); location.reload(); return; }
     else menu[g] = v;
@@ -613,7 +645,8 @@ function showMenu(tab = menu.tab) {
   s.querySelector('#jf')?.addEventListener('submit', e => { e.preventDefault(); joinRoom(s.querySelector('#code').value); });
 }
 
-function myRosterEntry(id, team) { const d = sd(); return { id, name: Account.user?.name || 'Guest', team, agent: d.agent, primary: d.primary || 'rifle', skins: d.equipped }; }
+function myRosterEntry(id, team) { const d = sd(); return { id, name: Account.user?.name || 'Guest', team, agent: d.agent, primary: d.primary || 'rifle', secondary: d.secondary || 'pistol', melee: d.melee || 'knife', skins: d.equipped }; }
+function wstat(w) { return w.pellets ? `${w.pellets} pellets x ${w.dmg}, ${w.mag} shells` : `${w.dmg} dmg, ${w.burst ? w.burst + '-round burst' : w.auto ? w.rpm + ' rpm' : 'semi-auto'}, ${w.mag} rounds`; }
 function quickPlay() {
   const cfg = { mode: menu.mode, map: menu.map, diff: menu.diff };
   const me = myRosterEntry('me', 'a');
@@ -669,7 +702,7 @@ function setupRoomHandlers(room) {
   room.on('msg', (msg, from) => {
     const m = G.match;
     switch (msg.t) {
-      case 'hello': if (room.isHost) { G.lobby.players.set(msg.from, { id: msg.from, name: msg.name, agent: msg.agent, primary: msg.primary, skins: msg.skins }); pushLobby(); showLobby(); chat.system(`${msg.name} joined`); room.send({ t: 'sys', text: `${msg.name} joined` }); } break;
+      case 'hello': if (room.isHost) { G.lobby.players.set(msg.from, { id: msg.from, name: msg.name, agent: msg.agent, primary: msg.primary, secondary: msg.secondary, melee: msg.melee, skins: msg.skins }); pushLobby(); showLobby(); chat.system(`${msg.name} joined`); room.send({ t: 'sys', text: `${msg.name} joined` }); } break;
       case 'sys': chat.system(msg.text); break;
       case 'lobbyState': if (!room.isHost) { G.lobby = { players: new Map(msg.players.map(p => [p.id, p])), cfg: msg.cfg }; if (!G.match) showLobby(); } break;
       case 'lobby': if (!room.isHost) { endMatchCleanup(); showLobby(); } break;
@@ -683,6 +716,7 @@ function setupRoomHandlers(room) {
       case 'hit': if (m) { const to = m.actors.find(x => x.id === msg.to), fr = m.actors.find(x => x.id === msg.from); if (to && m.owns(to)) m.damage(to, msg.dmg, fr, msg.head, msg.w); } break;
       case 'kill': if (m) m.kill(msg.victim, msg.killer, msg.head, msg.w); break;
       case 'abil': if (m) m.remoteAbility(msg); break;
+      case 'melee': if (m) { const a = m.actors.find(x => x.id === msg.from); if (a && !a.local) { const w = WEAPONS[msg.w]; if (w) { a.swingT = a.swingDur = 60 / w.rpm; a.swingW = w.id; snd.swing(w.id, 0.5); } } } break;
       case 'chat': chat.push(msg); break;
       case 'end': if (m && !m.over) { m.score = msg.score; m.end(); } break;
       case 'bye': if (room.isHost) { G.lobby?.players.delete(msg.from); pushLobby(); if (!G.match) showLobby(); } if (m) m.removeActor(msg.from); break;
@@ -709,7 +743,7 @@ async function joinRoom(code) {
   toast('Connecting…');
   try { await room.join(code); } catch (e) { toast(e.message || 'Could not join'); G.room = null; return; }
   const d = sd();
-  room.send({ t: 'hello', name: Account.user?.name || 'Guest', agent: d.agent, primary: d.primary || 'rifle', skins: d.equipped });
+  room.send({ t: 'hello', name: Account.user?.name || 'Guest', agent: d.agent, primary: d.primary || 'rifle', secondary: d.secondary || 'pistol', melee: d.melee || 'knife', skins: d.equipped });
   G.lobby = { players: new Map(), cfg: {} };
   showLobby();
 }
@@ -739,7 +773,7 @@ function showLobby() {
   l.querySelectorAll('.seg[data-g] button').forEach(b => b.onclick = () => { const g = b.parentElement.dataset.g; cfg[g] = ['fill'].includes(g) ? +b.dataset.v : b.dataset.v; if (g === 'mode') cfg.fill = cfg.mode === 'tdm' ? 5 : 6; pushLobby(); showLobby(); });
   l.querySelector('#leave').onclick = () => { G.room?.send({ t: 'bye' }); G.room?.close(); G.room = null; l.remove(); showMenu('friends'); };
   l.querySelector('#start')?.addEventListener('click', () => {
-    const humans = [myRosterEntry(G.room.id, 'a'), ...[...G.lobby.players.values()].map(p => ({ id: p.id, name: p.name, agent: p.agent, primary: p.primary, skins: p.skins || {} }))];
+    const humans = [myRosterEntry(G.room.id, 'a'), ...[...G.lobby.players.values()].map(p => ({ id: p.id, name: p.name, agent: p.agent, primary: p.primary, secondary: p.secondary, melee: p.melee, skins: p.skins || {} }))];
     humans.forEach((h, i) => { h.team = cfg.mode === 'tdm' ? (i % 2 ? 'b' : 'a') : 'p' + i; });
     let bots = [];
     if (cfg.mode === 'tdm') {
@@ -763,4 +797,4 @@ Promise.all([Account.ready, R3.loadAssets()]).then(() => {
   setTimeout(() => warmBaked('facility', Q.level === 'low'), 400);
 });
 requestAnimationFrame(frame);
-window.__rift = { G, keys, mouse, quickPlay, menu, openCrate, showMenu, renderer, get bloom() { return bloom; } };
+window.__rift = { G, keys, mouse, quickPlay, menu, openCrate, showMenu, renderer, R3, get bloom() { return bloom; } };

@@ -36,6 +36,17 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 ## Stubbed / not done
 - Google sign-in needs your own Firebase project (SETUP.md, ~5 minutes). Until then: local profiles, and the racing "world record" only covers profiles in that browser.
 
+## Rift: faster movement, 13 weapons, melee, gauntlets
+- Movement: run speed 11 m/s (was ~8), snappier ground accel and friction so you stop where you aim, stronger air strafing, longer slides, wall-runs at 14 m/s.
+- Camera tilts with movement: leans into strafes, more on slides, tilts off the wall during wall-runs, a little with fast mouse turns, plus a slight dip when you run forward. The FOV kicks out at high speed.
+- 13 weapons, all modelled in Blender (art/rift_weapons.blend, tools in outputs): primaries Arc Rifle, Viper SMG, Triad (3-round burst bullpup), Breacher (pump shotgun, 8 pellets, damage falls off), Torrent (100-round LMG), Lancer (DMR, 1.9x zoom), Longshot (sniper). Sidearms Flicker (pistol), Judge (heavy revolver), Hornet (machine pistol). Melee Fang (knife, huge backstab bonus), Arc Blade (katana, lunges at targets up to 7 m away), Breaker (hammer, knocks enemies back).
+- Loadout tab: pick primary, sidearm and melee. Keys: 1/2/3 to switch, wheel cycles, F = quick melee with whatever you're holding.
+- Melee works online (swing sound and animation shown to other players) and bots use it when you get close. Bots now carry random loadouts and shotgun/SMG bots push in.
+- New sounds for each gun plus swing / slice / hammer impact.
+- First-person gauntlets modelled in Blender (fparms.glb): armoured glove with curled fingers and knuckle plates, segmented bracer with a team-colour glow line and a wrist display. Hands sit on each weapon's grip and handguard (vertical foregrip, under the handguard, pistol cup grip, two hands on the katana and hammer) and the forearms aim themselves at fixed elbow points, so they follow recoil, reloads and swings.
+- Holo sights on the new guns have a red dot + ring drawn on top; aiming lines up the gun's own sight point with the crosshair.
+- Tested: weapon screenshots for every gun, ADS, swings and strafing tilt on the real GPU; headless bot match with every weapon dealing damage (melee hits included) and no errors.
+
 ## Rift: SANGUINE-level visuals (new map FACILITY)
 - New default map **Facility**: an indoor research complex. A 13 m tall main hall with glossy concrete floor, catwalks on both long walls at 5 m (stairs at opposite ends), a bridge across the middle, containers, crates and concrete barriers; a storage wing (shelving) and a server wing (racks with blinking LEDs) on the sides; team spawn rooms at each end with blue/red neon. Point-symmetric so neither team has an advantage.
 - Built in Blender from the same collision boxes the game uses (src/games/rift/facility.js -> art/facility_layout.json -> tools/facility_build.py), with detail on top: pipes, cable trays, roof trusses, hanging strip lights, wall ribs, door frames, real railings, floor lines.
@@ -86,9 +97,10 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 ## Known limitations
 - Facility lighting is baked, so muzzle flashes and abilities don't cast new light on the walls, and players don't cast shadows on the floor (the floor reflection grounds them instead). Only the hall floor has the live mirror reflection; the wings use the reflection probes.
 - The other two maps (Neon Yard, Skyline) keep their old real-time lighting; only Facility is baked so far.
-- The first-person hands are still the agent's own arms, not the detailed robotic gauntlets from the reference.
+- First-person arms are rigid (hand + forearm aimed at an elbow point), no reload hand animation: the gun just dips. Other players still see the agent's body with the gun in one hand.
+- Melee hit detection is a cone check from the attacker's side (no lag compensation), same trust model as guns.
 - The redesigned tracks have new ids, so PBs, ghosts and world records from the old layouts don't carry over.
-- Rift first-person sights: the modelled optics were solid blocks that hid the target when aiming. On your own gun the rifle and SMG now get open holo sights (thin frame, clear glass, red dot) and aiming lines the dot up with the crosshair; the left forearm tucks away while aiming. Other players still see the original modelled optic. The sniper keeps its full-screen scope.
+- Rift sights: guns with holo optics get a see-through window and a drawn red dot in first person. The sniper keeps its full-screen scope.
 - Rift's DEPLOY button is pinned to the bottom of the menu (it used to sit below the fold on shorter screens) and Enter also deploys. If the browser refuses mouse lock, the pause screen comes up so one more click grabs the mouse.
 - Orbit Golf and Hordebreaker were replaced (Orbit Golf with the physics theme, Hordebreaker by Skyfront). Both are still in git history.
 - Skyfront's shared world runs peer-to-peer through the free PeerJS broker: the host's browser runs the bots and relays everyone (16 planes max). If the host has a slow connection everyone feels it. A real dedicated server would fix that.

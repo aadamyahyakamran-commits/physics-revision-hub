@@ -21,12 +21,26 @@ export const AGENTS = [
 ];
 
 export const WEAPONS = {
-  rifle: { id: 'rifle', name: 'Arc Rifle', slot: 1, auto: true, rpm: 600, dmg: 34, head: 2.9, mag: 25, reload: 2.2, spread: 0.004, moveSpread: 0.03, airSpread: 0.09, recoil: 0.012, range: 120, zoom: 1.25, speedMul: 0.95 },
-  smg: { id: 'smg', name: 'Viper SMG', slot: 1, auto: true, rpm: 900, dmg: 22, head: 2.5, mag: 30, reload: 1.8, spread: 0.012, moveSpread: 0.016, airSpread: 0.04, recoil: 0.007, range: 60, zoom: 1.15, speedMul: 1.05 },
-  sniper: { id: 'sniper', name: 'Longshot', slot: 1, auto: false, rpm: 45, dmg: 95, head: 2.2, mag: 5, reload: 3.0, spread: 0.0, moveSpread: 0.07, airSpread: 0.15, recoil: 0.06, range: 300, zoom: 3.5, scopedSpread: 0.0, speedMul: 0.9 },
-  pistol: { id: 'pistol', name: 'Flicker', slot: 2, auto: false, rpm: 380, dmg: 28, head: 3.2, mag: 12, reload: 1.4, spread: 0.006, moveSpread: 0.02, airSpread: 0.05, recoil: 0.018, range: 70, zoom: 1.15, speedMul: 1.08 },
+  // primaries
+  rifle: { id: 'rifle', name: 'Arc Rifle', slot: 1, kind: 'AR', auto: true, rpm: 600, dmg: 34, head: 2.9, mag: 25, reload: 2.2, spread: 0.004, moveSpread: 0.03, airSpread: 0.09, recoil: 0.012, range: 120, zoom: 1.25, speedMul: 0.95, holo: true },
+  smg: { id: 'smg', name: 'Viper SMG', slot: 1, kind: 'SMG', auto: true, rpm: 900, dmg: 22, head: 2.5, mag: 30, reload: 1.8, spread: 0.012, moveSpread: 0.016, airSpread: 0.04, recoil: 0.007, range: 60, zoom: 1.15, speedMul: 1.05, holo: true, falloff: [30, 0.8] },
+  burst: { id: 'burst', name: 'Triad', slot: 1, kind: 'Burst', auto: false, burst: 3, burstCd: 0.3, rpm: 950, dmg: 31, head: 2.7, mag: 24, reload: 2.1, spread: 0.003, moveSpread: 0.028, airSpread: 0.08, recoil: 0.009, range: 110, zoom: 1.3, speedMul: 0.97, holo: true },
+  shotgun: { id: 'shotgun', name: 'Breacher', slot: 1, kind: 'Shotgun', auto: false, rpm: 75, pellets: 8, dmg: 14, head: 1.5, mag: 6, reload: 2.6, spread: 0.055, adsSpread: 0.04, moveSpread: 0.0, airSpread: 0.01, recoil: 0.05, range: 40, zoom: 1.1, speedMul: 1.0, falloff: [12, 0.55] },
+  lmg: { id: 'lmg', name: 'Torrent', slot: 1, kind: 'LMG', auto: true, rpm: 720, dmg: 27, head: 2.3, mag: 100, reload: 4.2, spread: 0.008, moveSpread: 0.05, airSpread: 0.12, recoil: 0.01, range: 110, zoom: 1.3, speedMul: 0.86, holo: true },
+  dmr: { id: 'dmr', name: 'Lancer', slot: 1, kind: 'DMR', auto: false, rpm: 280, dmg: 52, head: 2.6, mag: 12, reload: 2.4, spread: 0.002, moveSpread: 0.045, airSpread: 0.1, recoil: 0.03, range: 180, zoom: 1.9, speedMul: 0.93, holo: true },
+  sniper: { id: 'sniper', name: 'Longshot', slot: 1, kind: 'Sniper', auto: false, rpm: 45, dmg: 95, head: 2.2, mag: 5, reload: 3.0, spread: 0.0, moveSpread: 0.07, airSpread: 0.15, recoil: 0.06, range: 300, zoom: 3.5, scopedSpread: 0.0, speedMul: 0.9 },
+  // sidearms
+  pistol: { id: 'pistol', name: 'Flicker', slot: 2, kind: 'Pistol', auto: false, rpm: 380, dmg: 28, head: 3.2, mag: 12, reload: 1.4, spread: 0.006, moveSpread: 0.02, airSpread: 0.05, recoil: 0.018, range: 70, zoom: 1.15, speedMul: 1.08, falloff: [30, 0.8] },
+  revolver: { id: 'revolver', name: 'Judge', slot: 2, kind: 'Revolver', auto: false, rpm: 140, dmg: 62, head: 2.3, mag: 6, reload: 2.3, spread: 0.004, moveSpread: 0.03, airSpread: 0.07, recoil: 0.055, range: 90, zoom: 1.2, speedMul: 1.05 },
+  hornet: { id: 'hornet', name: 'Hornet', slot: 2, kind: 'Machine pistol', auto: true, rpm: 1100, dmg: 15, head: 2.2, mag: 22, reload: 1.6, spread: 0.018, moveSpread: 0.012, airSpread: 0.035, recoil: 0.006, range: 45, zoom: 1.1, speedMul: 1.08, falloff: [20, 0.7] },
+  // melee
+  knife: { id: 'knife', name: 'Fang', slot: 3, kind: 'Knife', melee: true, rpm: 150, dmg: 55, back: 2.5, reach: 2.4, cone: 0.72, speedMul: 1.15, mag: 0, swing: 'stab' },
+  katana: { id: 'katana', name: 'Arc Blade', slot: 3, kind: 'Blade', melee: true, rpm: 85, dmg: 85, back: 1.5, reach: 3.2, cone: 0.55, lunge: 7, speedMul: 1.1, mag: 0, swing: 'slash' },
+  hammer: { id: 'hammer', name: 'Breaker', slot: 3, kind: 'Hammer', melee: true, rpm: 52, dmg: 120, back: 1.2, reach: 2.8, cone: 0.65, knock: 12, speedMul: 0.98, mag: 0, swing: 'smash' },
 };
-export const PRIMARIES = ['rifle', 'smg', 'sniper'];
+export const PRIMARIES = ['rifle', 'smg', 'burst', 'shotgun', 'lmg', 'dmr', 'sniper'];
+export const SECONDARIES = ['pistol', 'revolver', 'hornet'];
+export const MELEES = ['knife', 'katana', 'hammer'];
 
 export const RARITY = {
   common: { name: 'Common', color: '#9aa3b5', weight: 60 },

@@ -1,8 +1,8 @@
 // Movement shared by the player and bots: Source-style air strafing + auto bunny-hop,
 // slides, wall-runs, double jump and step-up on stairs.
 export const MV = {
-  grav: 22, jump: 7.4, djump: 6.8, run: 8.2, crouch: 3.6, accel: 12, airAccel: 80, airCap: 1.1,
-  friction: 7.5, stop: 3, maxH: 26, slideBoost: 4.2, slideFric: 0.55, stepH: 0.62,
+  grav: 24, jump: 7.9, djump: 7.2, run: 11, crouch: 5, accel: 18, airAccel: 110, airCap: 1.8,
+  friction: 10, stop: 5, maxH: 32, slideBoost: 5.5, slideFric: 0.5, stepH: 0.62,
   R: 0.4, H: 1.8, HC: 1.05,
 };
 
@@ -35,7 +35,7 @@ export class Mover {
     // crouch / slide
     const wantCrouch = !!inp.crouch;
     if (wantCrouch && !this.crouch && this.slide <= 0) {
-      if (this.grounded && this.hspeed() > 6 && this.slideCd <= 0) {
+      if (this.grounded && this.hspeed() > 7.5 && this.slideCd <= 0) {
         this.slide = 1.05; this.slideCd = 1.1;
         const hs = this.hspeed();
         const k = (hs + MV.slideBoost) / hs; v[0] *= k; v[2] *= k;
@@ -87,7 +87,7 @@ export class Mover {
       const into = v[0] * n[0] + v[2] * n[2];
       v[0] -= n[0] * into; v[2] -= n[2] * into;
       const hs = this.hspeed();
-      if (hs < 11 * this.speedMul) { const k = (hs + 6 * dt) / (hs || 1); v[0] *= k; v[2] *= k; }
+      if (hs < 14 * this.speedMul) { const k = (hs + 8 * dt) / (hs || 1); v[0] *= k; v[2] *= k; }
       if (this.wallT > 1.7 || inp.fwd <= 0 || hs < 4) { this.wall = null; this.wallCd = 0.4; }
     } else {
       accelerateAir(v, wx, wz, wl > 0 ? MV.run * this.speedMul : 0, dt);

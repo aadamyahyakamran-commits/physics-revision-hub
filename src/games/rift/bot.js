@@ -74,6 +74,10 @@ export class BotBrain {
       inp.fwd = hd > 28 ? 1 : hd < 9 ? -0.6 : 0;
       if (inp.fwd) { const f = inp.fwd > 0 ? 1 : -1; const pr = [mv.p[0] - sy * f * 1.4, mv.p[1] + 0.3, mv.p[2] - cy * f * 1.4]; if (!this.m.world.ray(pr, [0, -1, 0], 3.5)) inp.fwd = 0; }
       if (w.id === 'sniper') inp.fwd = hd < 18 ? -1 : 0;
+      else if (w.pellets || w.id === 'smg' || w.id === 'hornet') inp.fwd = hd > 7 ? 1 : hd < 3 ? -0.5 : 0;   // close-range guns push in
+      // knife fights: anyone within arm's reach gets a quick melee
+      this.meleeT = (this.meleeT || 0) - dt;
+      if (hd < 2.3 && this.reactT <= 0 && this.meleeT <= 0 && offYaw < 0.5) { this.meleeT = rand(0.6, 1.4); if (Math.random() < 0.55 + this.d.burst * 0.3) this.m.quickMelee(a); }
       this.jumpT -= dt;
       inp.jump = false;
       if (this.jumpT <= 0) { inp.jump = this.d.burst > 0.5 && Math.random() < 0.5; this.jumpT = rand(1.2, 3.5); }
