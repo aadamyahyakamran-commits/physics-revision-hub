@@ -206,3 +206,10 @@ body { overflow: hidden; background: #07080c; }
 .boot span { opacity: .55; } .boot b { font-weight: 500; opacity: .8; } .boot i { font-style: normal; color: var(--mint2); }
 .hud::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(0deg, #ffffff05 0 1px, transparent 1px 3px), radial-gradient(ellipse at center, transparent 55%, #000a 100%); }
 @media (max-width: 900px) { .hull, .comms { display: none; } .suit, .wpn { width: 200px; } .obj { width: 190px; } }
+
+.mapload { position: absolute; inset: 0; background: #020604; display: grid; place-items: center; z-index: 9; transition: opacity .45s; font: 500 13px var(--mono); }
+.mapload.out { opacity: 0; }
+.mapload div { width: min(420px, 80vw); display: flex; flex-direction: column; gap: 8px; }
+.mapload b { font: 700 16px var(--mono); letter-spacing: .3em; color: var(--mint2); animation: recb 1s steps(2) infinite; }
+.mapload span { letter-spacing: .2em; opacity: .7; }
+.mapload i { height: 4px; background: #bff5d218; display: block; } .mapload u { display: block; height: 100%; width: 0; background: var(--mint2); box-shadow: 0 0 10px var(--mint2); transition: width .2s; }

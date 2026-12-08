@@ -46,6 +46,7 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 - **Boot sequence**: on spawn the suit "powers up" with a terminal log ([ OK ] lines) that fades out after ~2 s, without blocking play.
 - First-person: gun and arm materials switched to real metal / rubber / armour values so the map's reflections show on them.
 - Indoor exposure and bloom tuned so the lights read as bright bars without haze.
+- Loading: the Facility files (~6 MB: lightmap, GLB, textures cut down to 2K/1K) start downloading while you're in the menu, and if you deploy before they're in, an ESTABLISHING LINK screen with a progress bar shows until the map is ready.
 - Tested: bots path through the doors, catwalks and wings and fight (headless sim), screenshots on the real GPU in the hall, wings and spawn.
 
 ## Rift: chat

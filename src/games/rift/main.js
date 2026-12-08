@@ -16,6 +16,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { createChat } from './chat.js';
+import { warmBaked, bakedProgress } from './bakedmap.js';
 import './style.css';
 
 const header = mountHeader({ crumb: 'Rift Protocol', home: '../index.html' });
@@ -280,7 +281,15 @@ function buildHUD() {
     <div class="sbwrap"></div>`;
   ui.appendChild(h);
   chat.attach(h.querySelector('.comms'));
-  bootSequence();
+  const baked = G.map.baked;
+  if (baked && !baked.ready) {
+    const ov = document.createElement('div'); ov.className = 'mapload';
+    ov.innerHTML = `<div><b>ESTABLISHING LINK</b><span>loading ${esc((MAPS.find(x => x.id === G.match.cfg.map)?.name || '').toUpperCase())}</span><i><u></u></i></div>`;
+    h.appendChild(ov);
+    const tick = () => { if (!ov.isConnected) return; ov.querySelector('u').style.width = Math.round(bakedProgress() * 100) + '%'; if (!baked.ready) setTimeout(tick, 150); };
+    tick();
+    baked.onReady = () => { ov.classList.add('out'); setTimeout(() => ov.remove(), 500); bootSequence(); };
+  } else bootSequence();
 }
 let perfFps = 60, perfLast = performance.now();
 function perfTick() { const n = performance.now(), d = n - perfLast; perfLast = n; if (d > 0 && d < 500) perfFps += (1000 / d - perfFps) * 0.05; requestAnimationFrame(perfTick); }
@@ -751,6 +760,7 @@ Promise.all([Account.ready, R3.loadAssets()]).then(() => {
   if (!d.primary) Account.update(x => { x.shooter.primary = 'rifle'; });
   setMenuAgent();
   showMenu('play');
+  setTimeout(() => warmBaked('facility', Q.level === 'low'), 400);
 });
 requestAnimationFrame(frame);
 window.__rift = { G, keys, mouse, quickPlay, menu, openCrate, showMenu, renderer, get bloom() { return bloom; } };

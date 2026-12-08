@@ -94,6 +94,13 @@ export function makeMaterials(low) {
   };
 }
 
+// start downloading a baked map's files (called from the menu so they're ready by DEPLOY)
+export function warmBaked(name, low = false) { preloadBaked(name).catch(() => {}); makeMaterials(low); }
+export function bakedProgress() {
+  const t = Object.values(texCache); if (!t.length) return 0;
+  return t.filter(x => x.image && (x.image.complete ?? true) && (x.image.naturalWidth ?? 1) > 0).length / t.length;
+}
+
 const EMIT = { emit_white: [1, 0.97, 0.92, 7], emit_cool: [0.85, 0.95, 1, 2.6], emit_blue: [0.2, 0.55, 1, 9], emit_red: [1, 0.25, 0.3, 9] };
 
 export function buildBaked(name, def, scene, renderer, group, quality) {
