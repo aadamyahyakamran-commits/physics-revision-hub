@@ -94,15 +94,16 @@ function fireTrail(el) {
   const c = document.createElement('canvas'); c.className = 'ma-fire'; document.body.appendChild(c);
   c.width = innerWidth * devicePixelRatio; c.height = innerHeight * devicePixelRatio;
   const g = c.getContext('2d'), parts = [];
-  let on = true;
+  let on = true, last = performance.now();
   (function f() {
+    const now = performance.now(), fr = Math.min(3, (now - last) / 16.7); last = now;   // frame-rate independent
     const r = el.getBoundingClientRect(), k = devicePixelRatio;
     const x = (r.left + r.width / 2) * k, y = (r.top + r.height / 2) * k, s = r.width * k;
-    if (on) for (let i = 0; i < 9; i++) parts.push({ x: x + (Math.random() - .5) * s * .5, y: y + (Math.random() - .5) * s * .5, vx: (Math.random() - .5) * 2, vy: (Math.random() - .5) * 2 - 1, life: 1, r: s * (0.18 + Math.random() * 0.22) });
+    if (on) for (let i = 0; i < Math.round(9 * fr); i++) parts.push({ x: x + (Math.random() - .5) * s * .5, y: y + (Math.random() - .5) * s * .5, vx: (Math.random() - .5) * 2, vy: (Math.random() - .5) * 2 - 1, life: 1, r: s * (0.18 + Math.random() * 0.22) });
     g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, c.width, c.height);
     g.globalCompositeOperation = 'lighter';
     for (let i = parts.length - 1; i >= 0; i--) {
-      const p = parts[i]; p.life -= 0.035; p.x += p.vx * k; p.y += p.vy * k; p.r *= 0.985;
+      const p = parts[i]; p.life -= 0.035 * fr; p.x += p.vx * k * fr; p.y += p.vy * k * fr; p.r *= Math.pow(0.985, fr);
       if (p.life <= 0) { parts.splice(i, 1); continue; }
       const gr = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r);
       const hot = p.life > 0.6;
@@ -115,24 +116,34 @@ function fireTrail(el) {
 }
 
 // ------------------------------------------------------------------ public API
-// Start a move: the piece lifts off its square and hovers. Returns a controller; call .go(kind) once the
-// engine has rated the move. Resolves when the piece has landed (and the board effects are done).
+// Start a move: the piece launches toward its target straight away (no waiting in place). Returns a
+// controller; call .go(kind) once the engine has rated the move and the rest of the flight plays in
+// that rating's style from wherever the piece is. If the rating is slow, the piece keeps drifting
+// forward slowly instead of stopping.
 export function startMove({ el, from, to, wrap, ghost, mover }) {
   css();
   el.classList.remove('anim');
   el.classList.add('lift');
-  el.style.transform = T(...from);
-  const hover = el.animate([
-    { transform: T(from[0], from[1]) },
-    { transform: T(from[0], from[1] - 0.14, 'scale(1.12)'), offset: 0.3 },
-    { transform: T(from[0], from[1] - 0.2, 'scale(1.14)'), offset: 0.65 },
-    { transform: T(from[0], from[1] - 0.14, 'scale(1.12)') },
-  ], { duration: 900, fill: 'forwards', iterations: Infinity, direction: 'alternate', easing: 'ease-in-out' });
-  const lifted = [from[0], from[1] - 0.15];
+  const [ox, oy] = from, [tx0, ty0] = to;
+  const at = (k, lift) => [lerp(ox, tx0, k), lerp(oy, ty0, k) - lift];
+  const L1 = at(0.32, 0.32), L2 = at(0.45, 0.42);
+  el.style.transform = T(ox, oy);
+  const launch = el.animate([{ transform: T(ox, oy) }, { transform: T(...L1, 'scale(1.12)') }], { duration: 170, fill: 'forwards', easing: 'cubic-bezier(.2,.8,.4,1)' });
+  let drift = null;
+  const launched = launch.finished.catch(() => {}).then(() => {
+    if (started) return;
+    drift = el.animate([{ transform: T(...L1, 'scale(1.12)') }, { transform: T(...L2, 'scale(1.14)') }], { duration: 900, fill: 'forwards', easing: 'ease-out' });
+  });
   let started = false;
   async function go(kind) {
     if (started) return; started = true;
-    hover.cancel();
+    await launched;
+    // where is the piece right now?
+    let p = 0;
+    if (drift) { const ct = drift.currentTime || 0; const x = Math.min(1, ct / 900); p = 1 - (1 - x) * (1 - x); drift.cancel(); }
+    launch.cancel();
+    const lifted = [lerp(L1[0], L2[0], p), lerp(L1[1], L2[1], p)];
+    el.style.transform = T(...lifted, 'scale(1.12)');
     const [fx, fy] = lifted, [tx, ty] = to;
     const dir = Math.sign(tx - fx) || 1;
     const land = async (squash = 1) => {
@@ -212,8 +223,8 @@ export function startMove({ el, from, to, wrap, ghost, mover }) {
     } else {
       // confident arc
       const P = t => [lerp(fx, tx, t), lerp(fy, ty, t) - 0.35 * Math.sin(Math.PI * t)];
-      const steps = [0, 0.25, 0.5, 0.75, 1].map(t => ({ transform: T(...P(t), `scale(${1.12 + 0.08 * Math.sin(Math.PI * t)})`) }));
-      await anim(el, steps, { duration: 240, easing: 'cubic-bezier(.3,.7,.4,1)' });
+      const steps = [0, 0.25, 0.5, 0.75, 1].map(t => ({ transform: T(...P(t), `scale(${1.12 - 0.06 * t})`) }));
+      await anim(el, steps, { duration: 170, easing: 'cubic-bezier(.3,.7,.4,1)' });
       fadeGhost(ghost); await land(kind === 'best' ? 0.5 : 0.3);
     }
     el.classList.remove('lift', 'meteor');

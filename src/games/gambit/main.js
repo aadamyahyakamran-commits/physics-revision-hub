@@ -388,6 +388,8 @@ async function botTurn() {
   } else {
     uci = await botEngine.botMove(fen, S.bot);
   }
+  // rate the bot's move while it "thinks", so its piece can fly in its rating's style with no wait
+  try { const g2 = new Chess(fen); g2.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] || 'q' }); if (!g2.isGameOver()) analyse(g2.fen()); } catch {}
   const minDelay = 450 + Math.random() * 500;
   const wait = Math.max(minDelay - (performance.now() - t0), 0);
   await new Promise(r => setTimeout(r, wait));
@@ -714,6 +716,20 @@ window.__gambit = { S, makeMove, startBotGame, classifyNode, celebrate, playFX: 
   walkout: () => playWalkout({ pieceUrl: PIECE('w', 'q'), san: 'Qd8+', moveNo: 14, detail: 'queen sacrifice', coins: 25 }),
   brilliant: (piece = 'q', sac = true) => brilliant3d().then(m => m.playBrilliant3D({ piece, color: 'w', san: 'Qxh7+', moveNo: 14, sac, detail: 'queen sacrifice', coins: 25 })),
   great: (piece = 'n') => playGreatScene({ pieceUrl: PIECE('w', piece), piece, san: 'Nf5', moveNo: 12 }),
+  // set up a position and play one move as if it got a given rating, cutscene included:
+  // __gambit.demo('rnbqkb1r/pppp1ppp/5n2/4P3/8/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1', 'e5', 'f6', 'brilliant', 'n')
+  demo: async (fen, from, to, kind = 'brilliant', sac = null) => {
+    resetGame(); S.mode = 'bot'; S.myColor = 'w'; S.flipped = false; S.game = new Chess(fen); S.nodes = [{ fen }]; S.view = 0;
+    buildSquares(); renderBoard(); renderBars(); renderSide();
+    await new Promise(r => setTimeout(r, 400));
+    const mv = S.game.move({ from, to, promotion: 'q' });
+    const node = { fen: S.game.fen(), san: mv.san, move: mv, prevFen: fen };
+    S.nodes.push(node); S.view = 1;
+    const styl = {}; renderBoard(mv, styl); node.cls = { kind, sac };
+    const c = startMove({ el: styl.el, from: styl.from, to: styl.to, wrap: wrapEl, ghost: styl.ghost });
+    await new Promise(r => setTimeout(r, 300));
+    await c.go(kind); renderHighlights(); celebrate(1);
+  },
   // fly a piece with a given rating's movement on the current board: __gambit.moveAs('blunder', 'e2', 'e4')
   moveAs: (kind, from, to) => { const el = [...piecesEl.children].find(e => e.dataset.sq === from); if (!el) return; const c = startMove({ el, from: sqXY(from), to: sqXY(to), wrap: wrapEl }); return new Promise(r => setTimeout(r, 400)).then(() => c.go(kind)); },
 }; // for testing

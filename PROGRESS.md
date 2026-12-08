@@ -37,7 +37,7 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 - Google sign-in needs your own Firebase project (SETUP.md, ~5 minutes). Until then: local profiles, and the racing "world record" only covers profiles in that browser.
 
 ## Chess: cutscenes and stylised moves
-- Your piece now lifts and hovers on its square while Stockfish rates the move (about 0.3-0.5 s), then moves the way its rating says. The rating badge only appears once it lands.
+- No more hovering: your piece launches toward its square the instant you move. Stockfish rates the move while it's in the air (about 0.3-0.5 s) and the rest of the flight switches to that rating's style mid-air. If the rating is slow the piece keeps gliding forward instead of stopping. The bot's moves are rated while it's "thinking", so they fly in style with no delay at all. The rating badge only appears once the piece lands.
   - Brilliant: blasts off the top of the board, the board goes dark, then it comes back down as a flaming meteor. Impact flash, cracks in the board, the captured piece gets launched, every other piece hops, the screen shakes.
   - Great: hangs in the air, then slams into the square with a shockwave and shake.
   - Best/good/excellent: a clean confident arc.
@@ -45,6 +45,7 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 - Brilliant cutscene (new, 3D, about 14 s, click to skip): a meteor tears across a starfield into a glowing chessboard arena, the piece that played the move rises out of the crater as a 3D hero (glowing eyes, teal aura, orbiting energy rings) and says two lines out loud (deep synthesized voice plus subtitles, picked per piece type, with sacrifice lines when it was a sac, e.g. the queen: "I gave you a queen, and you gave me the whole game."). Lightning, it leaps and slams back down, BRILLIANT !! title, stat card, confetti. Falls back to the old 2D walkout if WebGL isn't available.
 - Great cutscene (new, about 3.5 s, click to skip): letterbox bars, speed lines, the piece smashes into frame, two inverted impact frames, GREAT MOVE ! stamp with shockwave rings and a one-liner from the piece.
 - FX setting still works: "off" turns the stylised moves off too, "mine" only plays cutscenes for your own moves.
+- Brilliant cutscene for every piece recorded on the real GPU (RTX 5070) through headless Chrome, with the game's own synth audio rendered offline and the lines voiced by the Windows David voice (pitched down). `__gambit.demo(fen, from, to, 'brilliant', sacPiece)` plays any move as a given rating from any position.
 - Tested: a bot game where I hung a rook (blunder stumble, then the red FX, bot waited for both) and the bot's Bxa3 got rated great (slam, then the great cutscene, both before the board unlocked). 30-move bot game with no stalls. Brilliant cutscene checked on the real GPU for the queen and the knight.
 
 ## Racer: neon megacity + drift + 400 km/h

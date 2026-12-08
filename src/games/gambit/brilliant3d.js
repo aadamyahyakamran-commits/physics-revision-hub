@@ -232,7 +232,7 @@ export async function playBrilliant3D({ piece = 'q', color = 'w', san = '', move
   const wave = (y, size, col) => { const m = new THREE.Mesh(new THREE.RingGeometry(0.8, 1.2, 96), new THREE.MeshBasicMaterial({ color: col, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false })); m.rotation.x = -Math.PI / 2; m.position.y = y; scene.add(m); waves.push({ m, t: 0, size }); };
   // debris rocks
   const rockGeo = new THREE.DodecahedronGeometry(0.35, 0);
-  const rocks = new THREE.InstancedMesh(rockGeo, new THREE.MeshStandardMaterial({ color: 0x1b2326, roughness: 0.9, emissive: 0xff5a10, emissiveIntensity: 0.6 }), 90);
+  const rocks = new THREE.InstancedMesh(rockGeo, new THREE.MeshStandardMaterial({ color: 0x252b2e, roughness: 0.85, flatShading: true, emissive: 0xff4a00, emissiveIntensity: 0.28 }), 90);
   const rockState = []; rocks.count = 0; scene.add(rocks);
   // lightning
   const bolts = [];
@@ -270,7 +270,7 @@ export async function playBrilliant3D({ piece = 'q', color = 'w', san = '', move
       for (let i = 0; i < 600; i++) { const a = Math.random() * Math.PI * 2, s = 6 + Math.random() * 26; emit(0, 0.5, 0, Math.cos(a) * s, 4 + Math.random() * 18, Math.sin(a) * s, 1 + Math.random() * 1.4, 0.25 + Math.random() * 0.4, 1.6, 0.6 + Math.random() * 0.5, 0.15, 18); }
       for (let i = 0; i < 160; i++) { const a = Math.random() * Math.PI * 2, s = 2 + Math.random() * 8; puff(Math.cos(a) * 1.5, 0.5, Math.sin(a) * 1.5, Math.cos(a) * s, 1 + Math.random() * 4, Math.sin(a) * s, 3 + Math.random() * 4); }
       rocks.count = 90;
-      for (let i = 0; i < 90; i++) { const a = Math.random() * Math.PI * 2, s = 4 + Math.random() * 12; rockState.push({ p: new THREE.Vector3(Math.cos(a), 0.5, Math.sin(a)), v: new THREE.Vector3(Math.cos(a) * s, 6 + Math.random() * 14, Math.sin(a) * s), r: new THREE.Euler(Math.random() * 6, Math.random() * 6, 0), s: 0.5 + Math.random() * 1.4 }); }
+      for (let i = 0; i < 90; i++) { const a = Math.random() * Math.PI * 2, s = 4 + Math.random() * 12; rockState.push({ p: new THREE.Vector3(Math.cos(a), 0.5, Math.sin(a)), v: new THREE.Vector3(Math.cos(a) * s, 6 + Math.random() * 14, Math.sin(a) * s), r: new THREE.Euler(Math.random() * 6, Math.random() * 6, 0), s: 0.4 + Math.random() * 0.9 }); }
     });
     once('eyes', 4.05, t, () => { eyes.visible = true; flash(0.25); });
     once('line1', 4.4, t, () => subtitle(line1));
