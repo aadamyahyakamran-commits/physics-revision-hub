@@ -823,4 +823,4 @@ Promise.all([Account.ready, loadJets()]).then(() => {
   manageBots();
   requestAnimationFrame(frame);
 });
-window.__sky = { S, keys, takeOff, showHangar, steer(pl, turn) { const d = pl.fl.vel.clone().normalize(); const r = new THREE.Vector3(-d.z, 0, d.x); return steerTo(pl.fl, d.addScaledVector(r, turn).normalize(), {}); }, ff(secs) { for (let i = 0; i < secs * 30; i++) tick(1 / 30); }, get world() { return world; }, get wpn() { return wpn; }, aimDir, applyDamage };
+window.__sky = { S, keys, takeOff, showHangar, impact: () => predictImpact(S.me.fl.pos, S.me.fl.vel, world.height), steer(pl, turn) { const d = pl.fl.vel.clone().normalize(); const r = new THREE.Vector3(-d.z, 0, d.x); return steerTo(pl.fl, d.addScaledVector(r, turn).normalize(), {}); }, ff(secs) { for (let i = 0; i < secs * 30; i++) tick(1 / 30); }, get world() { return world; }, get wpn() { return wpn; }, aimDir, applyDamage };
