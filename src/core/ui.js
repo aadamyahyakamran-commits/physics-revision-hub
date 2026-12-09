@@ -47,7 +47,7 @@ export function mountHeader({ crumb = '', home = '/' } = {}) {
     <a class="logo" href="${home}">${LOGO}<span>Physics Revision Hub</span></a>
     ${crumb ? `<span class="crumb">/ ${esc(crumb)}</span>` : ''}
     <span class="spacer"></span>
-    <span class="coins" title="Coins: earn them in every game, spend them on crates"><span class="coin-ico"></span><b id="hdrCoins">0</b></span>
+    <span class="coins" title="Coins"><span class="coin-ico"></span><b id="hdrCoins">0</b></span>
     <button class="acct" id="acctBtn" aria-haspopup="true"></button>
     <div class="menu" id="acctMenu"></div>`;
   document.body.prepend(bar);

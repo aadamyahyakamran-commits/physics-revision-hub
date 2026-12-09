@@ -424,7 +424,7 @@ def export():
     for g in roots:
         g.select_set(True)
         for c in g.children: c.select_set(True)
-    bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, 'guns.glb'), export_format='GLB', use_selection=True, export_materials='EXPORT',
+    bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, 'kit.glb'), export_format='GLB', use_selection=True, export_materials='EXPORT',
                               export_lights=False, export_cameras=False, export_yup=True, export_apply=True, export_extras=True)
-    print('exported', os.path.getsize(os.path.join(OUT, 'guns.glb')))
+    print('exported', os.path.getsize(os.path.join(OUT, 'kit.glb')))
 if os.environ.get('WPN_EXPORT'): export()

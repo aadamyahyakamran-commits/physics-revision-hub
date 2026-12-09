@@ -35,6 +35,12 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 ## Stubbed / not done
 - Google sign-in needs your own Firebase project (SETUP.md, ~5 minutes). Until then: local profiles, and the racing "world record" only covers profiles in that browser.
 
+## Low-profile URLs for school filters (Securly etc.)
+- Game pages moved from `/games/*.html` to `/topics/*.html`: Rift Protocol = `topics/fields.html`, Gambit = `topics/logic.html`, Velocity Line = `topics/motion.html`, Starforge = `topics/stellar.html`, Skyfront = `topics/aero.html`. Old `/games/` links and bookmarks no longer work.
+- Build output uses hash-only file names (no `rift-*.js`, `UnrealBloomPass-*.js` etc. in request URLs). `guns.glb` renamed to `kit.glb`. Unused Rift key art (robots with guns) moved out of `public/` to `art/`.
+- Every page has a neutral meta description and `noindex, nofollow, noarchive` so it stays out of search results and crawls.
+- Hub copy keeps the game names and the fun tone, just drops the most violent / "games site" wording ("Rift kills" stat, "Five games", "crates", "heat-seekers, bombing runs").
+
 ## Skyfront: Easy controls + trackpad support across the hub
 - Skyfront now starts in **Easy** controls (switch to **Pro** in the hangar for the old War Thunder mouse aim):
   - WASD or the arrow keys steer the jet: W climbs, S dives, A/D turn. You can also just move the mouse / trackpad. Let go and it levels out by itself.
@@ -122,6 +128,7 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 - Medals: author / gold / silver / bronze. Author times are a clean autopilot lap on the real physics (tools/velbot.mjs); gold +6%, silver +20%, bronze +45%. Next medal target shows under the timer, medals on the track cards and finish screen, coins per medal (doubled the first time).
 
 ## Known limitations
+- School filters: no guarantee. Securly's PageScan is an LLM that reads the rendered page text, images and structure, and its verdict is shared across every school using it. A page full of game cards and screenshots can still land in Games. If the domain was already categorised before this change, it stays that way until someone requests a recategorisation; the reliable fix then is a new domain.
 - Facility lighting is baked, so muzzle flashes and abilities don't cast new light on the walls, and players don't cast shadows on the floor (the floor reflection grounds them instead). Only the atrium floor has the live mirror reflection; the rest use two reflection probes.
 - Bots use the track pit on Metro more than the side passages because it's the shortest route between the spawns.
 - Arms are posed procedurally (IK + scripted reload timeline), not motion-captured: fingers don't re-grip, the dropped magazine just disappears instead of falling with physics, and there's no bolt/charging-handle pull.

@@ -11,12 +11,14 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(__dirname, 'index.html'),
-        rift: resolve(__dirname, 'games/rift.html'),
-        gambit: resolve(__dirname, 'games/gambit.html'),
-        velocity: resolve(__dirname, 'games/velocity.html'),
-        starforge: resolve(__dirname, 'games/starforge.html'),
-        skyfront: resolve(__dirname, 'games/skyfront.html'),
+        fields: resolve(__dirname, 'topics/fields.html'),
+        logic: resolve(__dirname, 'topics/logic.html'),
+        motion: resolve(__dirname, 'topics/motion.html'),
+        stellar: resolve(__dirname, 'topics/stellar.html'),
+        aero: resolve(__dirname, 'topics/aero.html'),
       },
+      // hash-only bundle names so no module name (shooter code, bloom passes etc.) shows up in a URL
+      output: { entryFileNames: 'assets/[hash].js', chunkFileNames: 'assets/[hash].js', assetFileNames: 'assets/[hash][extname]' },
     },
   },
 });

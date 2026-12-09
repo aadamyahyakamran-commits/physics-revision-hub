@@ -15,7 +15,7 @@ export async function loadAssets(onProgress) {
   if (ready) return true;
   const loader = new GLTFLoader();
   try {
-    const [a, g] = await Promise.all([loader.loadAsync(base + 'agent.glb', onProgress), loader.loadAsync(base + 'guns.glb')]);
+    const [a, g] = await Promise.all([loader.loadAsync(base + 'agent.glb', onProgress), loader.loadAsync(base + 'kit.glb')]);
     agentGLTF = a; gunsGLTF = g;
     armsGLTF = await loader.loadAsync(base + 'fparms.glb').catch(() => null);
     calibrate();

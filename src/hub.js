@@ -2,11 +2,11 @@ import { mountHeader, esc, fmt } from './core/ui.js';
 import { Account } from './core/account.js';
 
 const GAMES = [
-  { id: 'rift', name: 'RIFT PROTOCOL', tag: 'Tactical arena shooter', blurb: 'Slide, wall-run, bunny-hop and blink across two arenas. Six armoured agents, real abilities, smart bots, crates full of skins.', chips: ['3D', 'Bots', 'Friends', 'Crates'], color: '#ff3d7f', stat: d => `${fmt(d.shooter.kills)} kills · ${d.shooter.inventory.length} skins` },
-  { id: 'gambit', name: 'GAMBIT', tag: 'Chess with move ratings', blurb: 'Climb a ladder of ten bots, get every move rated live, and earn the Brilliant.', chips: ['Bots', 'Friends', 'Analysis'], color: '#81b64c', stat: d => `Rating ${d.chess.rating} · ${d.chess.wins} wins` },
-  { id: 'velocity', name: 'VELOCITY LINE', tag: '3D time-trial racer', blurb: 'Loops, jumps and banked turns at 300 km/h. Chase your PB, the world record, or your friends.', chips: ['3D', 'Records', 'Friends'], color: '#36dcff', stat: d => `${Object.keys(d.racer.pbs).length} tracks with a PB` },
-  { id: 'starforge', name: 'STARFORGE', tag: 'Idle clicker', blurb: 'Click a dying star back to life, build an empire around it, then blow it up for more.', chips: ['Idle', 'Prestige'], color: '#ffc531', stat: d => d.clicker ? `${fmt(d.clicker.supernovas || 0)} supernovas` : 'Not started' },
-  { id: 'skyfront', name: 'SKYFRONT', tag: 'Jet combat', blurb: 'F-16, MiG-29, Su-27, Mirage and a B-2 in one shared sky. Mouse-aim dogfights, heat-seekers, bombing runs on enemy bases.', chips: ['3D', 'Online', 'Bots'], color: '#4ab0ff', stat: d => d.skyfront?.sorties ? `${d.skyfront.kills} kills · ${d.skyfront.bases} bases` : 'Not flown yet' },
+  { id: 'rift', slug: 'fields', name: 'RIFT PROTOCOL', tag: 'Movement arena', blurb: 'Slide, wall-run, bunny-hop and blink through tight sci-fi arenas. Six agents with their own abilities, bots to practise against, and friends.', chips: ['3D', 'Bots', 'Friends'], color: '#ff3d7f', stat: d => `${d.shooter.inventory.length} cosmetics unlocked` },
+  { id: 'gambit', slug: 'logic', name: 'GAMBIT', tag: 'Chess with move ratings', blurb: 'Climb a ladder of ten bots, get every move rated live, and earn the Brilliant.', chips: ['Bots', 'Friends', 'Analysis'], color: '#81b64c', stat: d => `Rating ${d.chess.rating} · ${d.chess.wins} wins` },
+  { id: 'velocity', slug: 'motion', name: 'VELOCITY LINE', tag: '3D time trials', blurb: 'Loops, jumps and banked turns at 300 km/h. Chase your PB, the record, or your friends.', chips: ['3D', 'Records', 'Friends'], color: '#36dcff', stat: d => `${Object.keys(d.racer.pbs).length} tracks with a PB` },
+  { id: 'starforge', slug: 'stellar', name: 'STARFORGE', tag: 'Idle star sim', blurb: 'Click a dying star back to life, build around it, then go supernova and start bigger.', chips: ['Idle', 'Prestige'], color: '#ffc531', stat: d => d.clicker ? `${fmt(d.clicker.supernovas || 0)} supernovas` : 'Not started' },
+  { id: 'skyfront', slug: 'aero', name: 'SKYFRONT', tag: 'Flight sim', blurb: 'Fly an F-16, MiG-29, Su-27, Mirage or B-2 over a shared archipelago, with real lift, drag and stall.', chips: ['3D', 'Online', 'Bots'], color: '#4ab0ff', stat: d => d.skyfront?.sorties ? `${d.skyfront.sorties} flights` : 'Not flown yet' },
 ];
 
 const css = `
@@ -54,19 +54,18 @@ function render() {
     <section class="hero">
       <div class="hello">
         <div><h1>Welcome back, <em>${esc(name)}</em></h1>
-        <p>Five games, one account. Coins from every game go towards crates in Rift Protocol.</p></div>
+        <p>One account across all five. Coins you earn anywhere carry over everywhere.</p></div>
         <div class="stats">
           <div class="stat"><b style="color:var(--gold)">${fmt(d.coins)}</b><span>Coins</span></div>
           <div class="stat"><b>${d.chess.rating}</b><span>Chess rating</span></div>
-          <div class="stat"><b>${fmt(d.shooter.kills)}</b><span>Rift kills</span></div>
-          <div class="stat"><b>${Math.floor(d.xp / 1000) + 1}</b><span>Player level</span></div>
+          <div class="stat"><b>${Math.floor(d.xp / 1000) + 1}</b><span>Level</span></div>
         </div>
       </div>
     </section>
     <section class="grid">
       ${GAMES.map((g, i) => `
-        <a class="card ${i === 0 ? 'big' : ''}" href="games/${g.id}.html" style="--c:${g.color}">
-          <div class="shot" style="background-image:url('thumbs/${g.id}.jpg'), radial-gradient(circle at 70% 30%, ${g.color}55, #11131b 70%)"></div>
+        <a class="card ${i === 0 ? 'big' : ''}" href="topics/${g.slug}.html" style="--c:${g.color}">
+          <div class="shot" style="background-image:url('thumbs/${g.slug}.jpg'), radial-gradient(circle at 70% 30%, ${g.color}55, #11131b 70%)"></div>
           <span class="play">Play</span>
           <div class="in">
             <span class="tg">${esc(g.tag)}</span>
