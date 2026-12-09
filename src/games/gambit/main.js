@@ -15,8 +15,8 @@ import { BOTS, QUIPS, pick, botAvatar } from './bots.js';
 import './style.css';
 guardZoom();
 
-mountHeader({ crumb: 'Gambit', home: '../index.html' });
-document.title = 'Gambit · Physics Revision Hub';
+mountHeader({ crumb: 'Logic', home: '../index.html' });
+document.title = 'Logic · Physics Revision Hub';
 
 const PIECE = (c, t) => `../pieces/${c}${t.toUpperCase()}.svg`;
 const FILES = 'abcdefgh';

@@ -4,8 +4,8 @@ import { Account } from '../../core/account.js';
 import './style.css';
 guardZoom();
 
-mountHeader({ crumb: 'Starforge', home: '../index.html' });
-document.title = 'Starforge · Physics Revision Hub';
+mountHeader({ crumb: 'Stellar', home: '../index.html' });
+document.title = 'Stellar · Physics Revision Hub';
 
 // ---------------- data
 const GENS = [

@@ -20,8 +20,8 @@ import { audio } from './audio.js';
 import './style.css';
 guardZoom();
 
-mountHeader({ crumb: 'Skyfront', home: '../index.html' });
-document.title = 'Skyfront · Physics Revision Hub';
+mountHeader({ crumb: 'Aerodynamics', home: '../index.html' });
+document.title = 'Aerodynamics · Physics Revision Hub';
 
 // ---------------------------------------------------------------- renderer
 const stage = document.createElement('div'); stage.id = 'stage'; document.body.appendChild(stage);

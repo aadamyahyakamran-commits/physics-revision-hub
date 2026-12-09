@@ -20,8 +20,8 @@ import { createChat } from './chat.js';
 import { warmBaked, bakedProgress } from './bakedmap.js';
 import './style.css';
 
-const header = mountHeader({ crumb: 'Rift Protocol', home: '../index.html' });
-document.title = 'Rift Protocol · Physics Revision Hub';
+const header = mountHeader({ crumb: 'Fields', home: '../index.html' });
+document.title = 'Fields · Physics Revision Hub';
 const stage = document.createElement('div'); stage.id = 'stage'; document.body.appendChild(stage);
 
 // ---------------- renderer

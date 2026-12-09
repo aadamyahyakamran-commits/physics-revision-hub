@@ -68,6 +68,11 @@ Run: `npm run dev`, open http://localhost:5180/topics/aero.html (live: /topics/a
 - The home page is now just the revision notes plus a plain text list of "Interactive topics" (Aerodynamics, Motion, Stellar, Fields, Logic) linking to the five pages. No screenshots, game names, Play buttons, coins, chess rating or level on it, and the coin counter in the header is hidden there.
 - Logo + favicon changed from a play button to an atom. Unused card screenshots (public/thumbs) deleted. Footer links a plain licences.txt (keeps the Stockfish GPL notice).
 
+## Topic pages open on revision notes
+- Every topic page (topics/aero, motion, stellar, fields, logic) now opens on real revision notes for that topic (aerodynamics, SUVAT + momentum + circular motion, stellar life cycle, projectiles + fields + reaction time, problem-solving + exam review) with an "Open interactive" button. The game code isn't downloaded until it's clicked (src/topic.js dynamic-imports it); after one click the page goes straight in for the rest of the browser session. Same page for every visitor.
+- Tab titles and header labels use the topic names (Aerodynamics, Motion, Stellar, Fields, Logic) instead of the game names.
+- Verified: on all five pages no game module is requested before the click, the button loads the game with no errors, a reload in the same session skips the notes.
+
 ## Low-profile URLs for school filters (Securly etc.)
 - Game pages moved from `/games/*.html` to `/topics/*.html`: Rift Protocol = `topics/fields.html`, Gambit = `topics/logic.html`, Velocity Line = `topics/motion.html`, Starforge = `topics/stellar.html`, Skyfront = `topics/aero.html`. Old `/games/` links and bookmarks no longer work.
 - Build output uses hash-only file names (no `rift-*.js`, `UnrealBloomPass-*.js` etc. in request URLs). `guns.glb` renamed to `kit.glb`. Unused Rift key art (robots with guns) moved out of `public/` to `art/`.

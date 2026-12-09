@@ -16,8 +16,8 @@ import { createCarFX } from './carfx.js';
 import './style.css';
 guardZoom();
 
-mountHeader({ crumb: 'Velocity Line', home: '../index.html' });
-document.title = 'Velocity Line · Physics Revision Hub';
+mountHeader({ crumb: 'Motion', home: '../index.html' });
+document.title = 'Motion · Physics Revision Hub';
 
 const stage = document.createElement('div');
 stage.id = 'stage';
