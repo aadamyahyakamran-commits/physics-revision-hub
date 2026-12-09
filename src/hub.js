@@ -11,7 +11,7 @@ const GAMES = [
 
 const css = `
 #intro { max-width: 1320px; margin: 0 auto; padding: 18px max(16px,3vw) 0; }
-#intro p { margin: 0; max-width: 110ch; color: var(--dim); font-size: 14px; line-height: 1.55; }
+#intro p { margin: 0 0 8px; max-width: 110ch; color: var(--dim); font-size: 14px; line-height: 1.55; }
 .hero { padding: clamp(24px,4vw,48px) max(16px,3vw) 8px; max-width: 1320px; margin: 0 auto; }
 .hello { display:flex; flex-wrap:wrap; align-items:flex-end; justify-content:space-between; gap:16px; margin-bottom:22px; }
 .hello h1 { margin:0; font: 700 clamp(30px,4.4vw,50px)/1.04 var(--head); letter-spacing:.2px; }
