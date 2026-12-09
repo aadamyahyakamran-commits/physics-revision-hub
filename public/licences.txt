@@ -1,0 +1,9 @@
+Physics Revision Hub - open-source licences
+
+three.js (MIT) - https://github.com/mrdoob/three.js
+PeerJS (MIT) - https://github.com/peers/peerjs
+Stockfish (GPL v3) - https://github.com/official-stockfish/Stockfish
+  The Stockfish engine is used unmodified as a WebAssembly build (stockfish.js / lichess build).
+  Its source code is available at the link above under the GNU General Public License v3.
+Firebase JS SDK (Apache 2.0) - https://github.com/firebase/firebase-js-sdk
+Fonts: Space Grotesk, Inter (SIL Open Font License)

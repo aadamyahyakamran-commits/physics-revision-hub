@@ -64,6 +64,10 @@ Run: `npm run dev`, open http://localhost:5180/topics/aero.html (live: /topics/a
 - **Paint shader** (procedural, no textures): irregular panel lines and rivet rows that fade with distance, per-jet camo (F-16 two greys, MiG-29 grey-green, Su-27 blue splinter, Mirage grey, B-2 near-black with big quiet panels), soot streaks towards the tail, roughness variation, less chrome.
 - Verified on the PC GPU with tools in _to_delete/skycap.py: close-ups of each jet, a mid-air kill over land (breakup, spiral, impact), a low-level kill, and a sea crash.
 
+## Home page looks like a study page
+- The home page is now just the revision notes plus a plain text list of "Interactive topics" (Aerodynamics, Motion, Stellar, Fields, Logic) linking to the five pages. No screenshots, game names, Play buttons, coins, chess rating or level on it, and the coin counter in the header is hidden there.
+- Logo + favicon changed from a play button to an atom. Unused card screenshots (public/thumbs) deleted. Footer links a plain licences.txt (keeps the Stockfish GPL notice).
+
 ## Low-profile URLs for school filters (Securly etc.)
 - Game pages moved from `/games/*.html` to `/topics/*.html`: Rift Protocol = `topics/fields.html`, Gambit = `topics/logic.html`, Velocity Line = `topics/motion.html`, Starforge = `topics/stellar.html`, Skyfront = `topics/aero.html`. Old `/games/` links and bookmarks no longer work.
 - Build output uses hash-only file names (no `rift-*.js`, `UnrealBloomPass-*.js` etc. in request URLs). `guns.glb` renamed to `kit.glb`. Unused Rift key art (robots with guns) moved out of `public/` to `art/`.
