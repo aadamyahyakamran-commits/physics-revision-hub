@@ -11,7 +11,9 @@ import { buildWorld, BASES } from './world.js';
 import { loadJets, makePlane, animatePlane, Particles } from './planes.js';
 import { Weapons, solveLead, predictImpact } from './weapons.js';
 import { Brain } from './ai.js';
+import { guardZoom, wheelStepper, isTrackpad, inputPickerHTML, bindInputPicker } from '../../core/input.js';
 import './style.css';
+guardZoom();
 
 mountHeader({ crumb: 'Skyfront', home: '../index.html' });
 document.title = 'Skyfront · Physics Revision Hub';
@@ -50,6 +52,9 @@ const S = {
   score: { a: 0, b: 0 }, round: 1, roundOver: 0, feed: [], t: 0,
   room: null, host: true, online: false, myId: 'me-' + Math.random().toString(36).slice(2, 7), netT: 0, scoreT: 0,
   stats: {}, sortieKills: 0, deadT: 0, killer: null, view: 'chase', zoom: 0, freeLook: false, flY: 0, flP: 0,
+  // Easy (default): WASD/arrows or the mouse point the jet, auto throttle, auto-level, auto pull-up, gun assist.
+  // Pro: the original War Thunder-style mouse aim with manual throttle, roll and rudder.
+  easy: localStorage.getItem('sky_ctrl') !== 'pro', invert: localStorage.getItem('sky_inv') === '1', mouseT: -99, autoPull: 0,
 };
 const sd = () => Account.data.skyfront;
 
@@ -289,15 +294,19 @@ function manageBots() {
 // ---------------------------------------------------------------- input
 const keys = {};
 let mouseL = false, mouseR = false;
+const STEER_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
   keys[e.code] = true;
-  if (['Space', 'Tab'].includes(e.code)) e.preventDefault();
+  if (['Space', 'Tab'].includes(e.code) || (S.mode === 'fly' && STEER_KEYS.includes(e.code))) e.preventDefault();
   if (S.mode === 'fly') {
+    audio.start();
     if (e.code === 'KeyV') S.view = S.view === 'chase' ? 'nose' : 'chase';
+    if (e.code === 'KeyX') S.zoom = S.zoom > 0 ? 0 : 1;
     if (e.code === 'KeyM') { audio.muted = !audio.muted; localStorage.setItem('sky_mute', audio.muted ? '1' : '0'); toast(audio.muted ? 'Sound off' : 'Sound on'); }
     if (e.code === 'KeyJ' && S.me && !S.me.dead) applyDamage(null, S.me, 9999, 'crash');
     if (e.code === 'KeyG') S.bayToggle = !S.bayToggle;
+    if (e.code === 'KeyH') { const k = ui.querySelector('.keys'); if (k) k.classList.toggle('big'); }
   }
   if (S.mode === 'dead' && e.code === 'Enter' && S.deadT > 2) showHangar();
   if (e.code === 'Escape' && S.mode === 'fly') showPause();
@@ -310,30 +319,91 @@ canvas.addEventListener('mousedown', e => {
 });
 addEventListener('mouseup', e => { if (e.button === 0) mouseL = false; if (e.button === 2) mouseR = false; });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
-addEventListener('wheel', e => { if (S.mode === 'fly') S.zoom = Math.max(0, Math.min(1, S.zoom + (e.deltaY < 0 ? 0.25 : -0.25))); }, { passive: true });
+// trackpads send dozens of tiny wheel events per swipe: turn them into one zoom step per swipe
+const zoomStep = wheelStepper({ threshold: 80, cooldown: 280 });
+addEventListener('wheel', e => { if (S.mode !== 'fly') return; const st = zoomStep(e); if (st) S.zoom = Math.max(0, Math.min(1, S.zoom + (st < 0 ? 0.5 : -0.5))); }, { passive: true });
 function lockMouse() { try { const p = canvas.requestPointerLock(); p?.catch?.(() => {}); } catch {} audio.start(); }
+const sensMul = () => (+localStorage.getItem('sky_sens') || 1) * (isTrackpad() ? 1.6 : 1);
 addEventListener('mousemove', e => {
   if (document.pointerLockElement !== canvas || S.mode !== 'fly') return;
-  const sens = 0.0016 * (1 - S.zoom * 0.6) * (+localStorage.getItem('sky_sens') || 1);
+  const sens = 0.0016 * (1 - S.zoom * 0.6) * sensMul();
   if (keys.KeyC) { S.flY -= e.movementX * sens; S.flP = Math.max(-1.2, Math.min(1.2, S.flP - e.movementY * sens)); return; }
-  S.aimYaw -= e.movementX * sens; S.aimPitch = Math.max(-1.5, Math.min(1.5, S.aimPitch - e.movementY * sens));
+  if (Math.abs(e.movementX) + Math.abs(e.movementY) > 0) S.mouseT = S.t;
+  S.aimYaw -= e.movementX * sens; S.aimPitch = Math.max(-1.5, Math.min(1.5, S.aimPitch - e.movementY * sens * (S.easy && S.invert ? -1 : 1)));
 });
 const aimDir = new THREE.Vector3();
 function updateAimDir() { const cp = Math.cos(S.aimPitch); aimDir.set(-Math.sin(S.aimYaw) * cp, Math.sin(S.aimPitch), -Math.cos(S.aimYaw) * cp); }
 
 // ---------------------------------------------------------------- player control each step
 let lockT = 0, lockTarget = null, lockState = 0, mslCd = 0, flareCd = 0, bombCd = 0;
+const wrapA = a => Math.atan2(Math.sin(a), Math.cos(a));
+// Easy steering: keys move the aim point at a steady rate, the aim point never runs more than ~30°
+// ahead of where the jet is going (so turns stay smooth), the jet levels itself when you let go,
+// and it pulls up on its own before you fly into the ground or the sea.
+function easySteer(dt, me) {
+  const fl = me.fl, v = fl.vel, sp = Math.max(1, v.length());
+  const L = keys.KeyA || keys.ArrowLeft, R = keys.KeyD || keys.ArrowRight, U = keys.KeyW || keys.ArrowUp, D = keys.KeyS || keys.ArrowDown;
+  const inv = S.invert ? -1 : 1;
+  if (L) S.aimYaw += 1.0 * dt; if (R) S.aimYaw -= 1.0 * dt;
+  if (U) S.aimPitch += 0.75 * dt * inv; if (D) S.aimPitch -= 0.75 * dt * inv;
+  const steering = L || R || U || D;
+  const vYaw = Math.atan2(-v.x, -v.z), vPitch = Math.asin(Math.max(-1, Math.min(1, v.y / sp)));
+  if (steering) {
+    const dy = wrapA(S.aimYaw - vYaw), dp = S.aimPitch - vPitch;
+    S.aimYaw = vYaw + Math.max(-0.55, Math.min(0.55, dy));
+    S.aimPitch = vPitch + Math.max(-0.45, Math.min(0.45, dp));
+  }
+  // no up/down input (keys or mouse): ease the nose back to level flight
+  if (!U && !D && S.t - S.mouseT > 1.2) S.aimPitch -= S.aimPitch * Math.min(1, dt * 0.9);
+  S.aimPitch = Math.max(-1.2, Math.min(1.2, S.aimPitch));
+  // auto pull-up: look 4 s ahead (and straight down) for terrain or water
+  const gh = Math.max(0, world.height(fl.pos.x, fl.pos.z));
+  const ax = fl.pos.x + v.x * 3, az = fl.pos.z + v.z * 3, gAhead = Math.max(0, world.height(ax, az));
+  const agl = fl.pos.y - Math.max(gh, gAhead * 0.9);
+  const tti = v.y < 0 ? agl / -v.y : 99;
+  if (tti < 4 || agl < 120) { S.aimPitch = Math.max(S.aimPitch, agl < 60 ? 0.6 : 0.3); S.autoPull = 0.8; }
+  S.autoPull = Math.max(0, S.autoPull - dt);
+}
 function playerStep(dt) {
   const me = S.me; if (!me || me.dead) return;
+  if (S.easy) easySteer(dt, me);
   updateAimDir();
   steerTo(me.fl, aimDir, me.ctrl);
-  // keyboard assist on top of mouse aim
-  if (keys.KeyA) me.ctrl.yaw = -1; if (keys.KeyD) me.ctrl.yaw = 1;
-  if (keys.KeyQ) me.ctrl.roll = -1; if (keys.KeyE) me.ctrl.roll = 1;
-  if (keys.KeyW) me.fl.throttle = Math.min(1.1, me.fl.throttle + dt * 0.5);
-  if (keys.KeyS) me.fl.throttle = Math.max(0, me.fl.throttle - dt * 0.5);
-  me.fl.airbrake = keys.KeyS && me.fl.throttle < 0.05 ? 1 : 0;
-  me.firing = (mouseL || keys.ControlLeft) && me.ammo > 0 && !!me.ac.gun;
+  let missileKey, flareKey, bombKey;
+  if (S.easy) {
+    const boost = keys.ShiftLeft || keys.ShiftRight, slow = keys.ControlLeft || keys.ControlRight || keys.KeyZ;
+    const minSpd = me.ac.mass > 50000 ? 150 : 165;
+    const want = boost ? 1.1 : slow ? 0.3 : me.fl.speed() < minSpd ? 1.05 : 0.9;
+    me.fl.throttle += (want - me.fl.throttle) * Math.min(1, dt * 2.5);
+    me.fl.airbrake = slow ? 1 : 0;
+    me.firing = (mouseL || keys.Space) && me.ammo > 0 && !!me.ac.gun;
+    missileKey = keys.KeyE || mouseR; flareKey = keys.KeyF || keys.KeyQ; bombKey = keys.KeyB;
+    me.bay = me.ac.bombs > 0 && (S.bayToggle || keys.KeyB) ? 1 : 0;
+    // gun assist: if the nose is within a few degrees of the lead point, the rounds go to it
+    me.assist = null;
+    if (me.firing) {
+      const f = me.fl.fwd(new THREE.Vector3());
+      let best = 0.06;
+      for (const p of S.planes) {
+        if (p.dead || p.team === me.team || p.fl.pos.distanceTo(me.fl.pos) > 1600) continue;
+        const L = solveLead(me.fl.pos, me.fl.vel, me.ac.gun.muzzle, p.fl.pos, p.fl.vel);
+        if (!L) continue;
+        const a = Math.acos(Math.max(-1, Math.min(1, L.dir.dot(f))));
+        if (a < best) { best = a; me.assist = L.dir.clone(); }
+      }
+    }
+  } else {
+    // keyboard assist on top of mouse aim
+    if (keys.KeyA) me.ctrl.yaw = -1; if (keys.KeyD) me.ctrl.yaw = 1;
+    if (keys.KeyQ) me.ctrl.roll = -1; if (keys.KeyE) me.ctrl.roll = 1;
+    if (keys.KeyW) me.fl.throttle = Math.min(1.1, me.fl.throttle + dt * 0.5);
+    if (keys.KeyS) me.fl.throttle = Math.max(0, me.fl.throttle - dt * 0.5);
+    me.fl.airbrake = keys.KeyS && me.fl.throttle < 0.05 ? 1 : 0;
+    me.firing = (mouseL || keys.ControlLeft) && me.ammo > 0 && !!me.ac.gun;
+    missileKey = keys.Space || mouseR; flareKey = keys.KeyF; bombKey = keys.KeyB;
+    me.bay = me.ac.bombs > 0 && (S.bayToggle || keys.KeyB) ? 1 : 0;
+    me.assist = null;
+  }
   // IR seeker: find the enemy nearest the nose inside the seeker cone
   lockState = 0;
   if (me.missilesLeft > 0) {
@@ -350,15 +420,14 @@ function playerStep(dt) {
     lockState = lockTarget ? (lockT > 0.8 ? 2 : 1) : 0;
   }
   mslCd -= dt; flareCd -= dt; bombCd -= dt;
-  if ((keys.Space || mouseR) && lockState === 2 && mslCd <= 0) {
+  if (missileKey && lockState === 2 && mslCd <= 0) {
     mslCd = 1.2; me.missilesLeft--; hideMissile(me);
     wpn.fireMissile(me, lockTarget, true);
     S.room?.send({ t: 'msl', id: me.id, to: lockTarget.id });
     audio.blip(400, 0.4, 0.12); lockT = 0;
-  } else if ((keys.Space || mouseR) && me.missilesLeft > 0 && lockState !== 2 && mslCd <= 0) { mslCd = 0.5; audio.blip(200, 0.08, 0.05); }
-  if (keys.KeyF && flareCd <= 0 && me.flares > 0) { flareCd = 0.3; me.flares -= 2; wpn.dropFlares(me); S.room?.send({ t: 'flare', id: me.id }); }
-  me.bay = me.ac.bombs > 0 && (S.bayToggle || keys.KeyB) ? 1 : 0;
-  if (keys.KeyB && me.bombs > 0 && bombCd <= 0 && me.vis.bayOpen > 0.6) { bombCd = 0.3; me.bombs--; wpn.dropBomb(me, true); S.room?.send({ t: 'bomb', id: me.id }); }
+  } else if (missileKey && me.missilesLeft > 0 && lockState !== 2 && mslCd <= 0) { mslCd = 0.5; audio.blip(200, 0.08, 0.05); if (S.easy) banner('No lock yet: keep the enemy in the big circle', '#ffcf3a', 1.6); }
+  if (flareKey && flareCd <= 0 && me.flares > 0) { flareCd = 0.3; me.flares -= 2; wpn.dropFlares(me); S.room?.send({ t: 'flare', id: me.id }); }
+  if (bombKey && me.bombs > 0 && bombCd <= 0 && me.vis.bayOpen > 0.6) { bombCd = 0.3; me.bombs--; wpn.dropBomb(me, true); S.room?.send({ t: 'bomb', id: me.id }); }
 }
 
 // ---------------------------------------------------------------- simulation
@@ -397,7 +466,7 @@ function simulate(dt) {
       // guns
       if (pl.firing && pl.ac.gun) {
         pl.gunCd -= STEP;
-        while (pl.gunCd <= 0 && pl.ammo > 0) { pl.gunCd += 1 / pl.ac.gun.rate; pl.ammo--; wpn.fireGun(pl, true); }
+        while (pl.gunCd <= 0 && pl.ammo > 0) { pl.gunCd += 1 / pl.ac.gun.rate; pl.ammo--; wpn.fireGun(pl, true, pl.assist); }
       } else pl.gunCd = Math.max(0, pl.gunCd - STEP);
       // ground / sea / ceiling
       const gh = Math.max(0, world.height(fl.pos.x, fl.pos.z));
@@ -625,7 +694,8 @@ function drawHUD(dt) {
   }
   const gh = Math.max(0, world.height(fl.pos.x, fl.pos.z));
   const tti = fl.vel.y < 0 ? (fl.pos.y - gh) / -fl.vel.y : 99;
-  if (tti < 5 && Math.sin(S.t * 18) > 0) { hx.fillStyle = '#ffcf3a'; hx.fillText('PULL UP', W / 2, H * 0.7); }
+  if (S.easy && S.autoPull > 0) { hx.fillStyle = '#7dff8a'; hx.fillText('AUTO PULL-UP', W / 2, H * 0.7); }
+  else if (tti < 5 && Math.sin(S.t * 18) > 0) { hx.fillStyle = '#ffcf3a'; hx.fillText('PULL UP', W / 2, H * 0.7); }
   if (fl.stalled && Math.sin(S.t * 12) > 0) { hx.fillStyle = '#ffcf3a'; hx.fillText('STALL', W / 2, H * 0.74); }
   audio.set(me, me.firing, lockState, incoming.length > 0);
 }
@@ -694,8 +764,16 @@ function banner(text, color, secs = 2.4) {
 function flyHud() {
   ui.innerHTML = `<div class="scorebar"></div><div class="feed"></div><div class="banner"></div><div class="inst"></div><div class="weps"></div>
     <div class="mini"><canvas width="200" height="200"></canvas></div><div class="board"></div>
-    <div class="keys"><b>Mouse</b> aim · <b>LMB</b> guns · <b>RMB/Space</b> missile · <b>F</b> flares${S.me?.ac.bombs ? ' · <b>G</b> bay · <b>B</b> bomb' : ''} · <b>W/S</b> throttle · <b>Q/E</b> roll · <b>A/D</b> rudder · <b>C</b> look · <b>V</b> view · <b>Wheel</b> zoom · <b>Tab</b> scores</div>
-    <div class="clickme">Click to take control</div><div class="net" id="net">${S.online ? (S.host ? 'Hosting the world' : 'Connected to the world') : 'Connecting…'}</div>`;
+    <div class="keys">${controlsHTML(S.me?.ac)}<i>H: bigger / smaller</i></div>
+    <div class="clickme">${S.easy ? 'Steer with <b>WASD</b> or arrows · click to steer with the mouse / trackpad too' : 'Click to take control'}</div><div class="net" id="net">${S.online ? (S.host ? 'Hosting the world' : 'Connected to the world') : 'Connecting…'}</div>`;
+}
+// the control list, shown in the hangar and in flight (H toggles the big version)
+function controlsHTML(ac) {
+  const k = (keys2, what) => `<p><span>${keys2.map(x => `<kbd>${x}</kbd>`).join('')}</span>${what}</p>`;
+  if (S.easy) return k(['W', 'A', 'S', 'D'], 'steer (or arrows / move the mouse)') + k(['Space'], 'guns (or click)') + k(['E'], 'missile, once it says LOCK (or right-click)') + k(['F'], 'flares when a missile is coming')
+    + k(['Shift'], 'boost') + k(['Ctrl'], 'slow down') + (ac?.bombs ? k(['B'], 'hold to open the bay and drop bombs') : '') + k(['X'], 'zoom') + k(['V'], 'cockpit / chase view') + k(['C'], 'hold to look around') + k(['Tab'], 'scores');
+  return k(['Mouse'], 'aim') + k(['Click'], 'guns') + k(['Right-click', 'Space'], 'missile') + k(['F'], 'flares') + k(['W', 'S'], 'throttle') + k(['Q', 'E'], 'roll') + k(['A', 'D'], 'rudder')
+    + (ac?.bombs ? k(['G'], 'bay') + k(['B'], 'bomb') : '') + k(['C'], 'look') + k(['V'], 'view') + k(['Wheel', 'X'], 'zoom') + k(['Tab'], 'scores');
 }
 function showHangar() {
   S.mode = 'hangar'; document.exitPointerLock?.();
@@ -710,6 +788,11 @@ function showHangar() {
       <div class="row"><button class="btn go" id="takeoff">TAKE OFF</button><span class="net" id="net">${S.online ? (S.host ? 'You are hosting the shared world' : 'Connected to the shared world') : 'Connecting to the shared world…'}</span></div>
       <div class="row small"><span class="lbl">Graphics</span><span class="seg">${['auto', 'low', 'medium', 'high'].map(q => `<button data-q="${q}" class="${getQualityName() === q ? 'on' : ''}">${q}</button>`).join('')}</span>
         <span class="lbl">Mouse</span><input type="range" min="0.4" max="2" step="0.05" value="${+localStorage.getItem('sky_sens') || 1}" id="sens"></div>
+    </div>
+    <div class="hr"><h3>HOW TO FLY</h3>      <div class="ctrlbox"><div class="row small"><span class="lbl">Controls</span><span class="seg" id="ctrlseg"><button data-ctrl="easy" class="${S.easy ? 'on' : ''}">Easy</button><button data-ctrl="pro" class="${S.easy ? '' : 'on'}">Pro (mouse aim)</button></span>
+        <label class="chk"><input type="checkbox" id="inv" ${S.invert ? 'checked' : ''}> Invert up/down</label></div>
+        <div class="row small"><span class="lbl">Using</span>${inputPickerHTML()}</div>
+        <div class="ctrls" id="ctrls">${controlsHTML(AIRCRAFT[S.pick])}</div></div>
     </div></div>`;
   const info = () => {
     const a = AIRCRAFT[S.pick];
@@ -726,6 +809,9 @@ function showHangar() {
   ui.querySelectorAll('[data-ac]').forEach(b => b.onclick = () => { S.pick = b.dataset.ac; localStorage.setItem('sky_pick', S.pick); ui.querySelectorAll('[data-ac]').forEach(x => x.classList.toggle('on', x === b)); info(); });
   ui.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { setQuality(b.dataset.q); location.reload(); });
   ui.querySelector('#sens').oninput = e => localStorage.setItem('sky_sens', e.target.value);
+  ui.querySelectorAll('[data-ctrl]').forEach(b => b.onclick = () => { S.easy = b.dataset.ctrl === 'easy'; localStorage.setItem('sky_ctrl', b.dataset.ctrl); ui.querySelectorAll('[data-ctrl]').forEach(x => x.classList.toggle('on', x === b)); ui.querySelector('#ctrls').innerHTML = controlsHTML(AIRCRAFT[S.pick]); });
+  ui.querySelector('#inv').onchange = e => { S.invert = e.target.checked; localStorage.setItem('sky_inv', S.invert ? '1' : '0'); };
+  bindInputPicker(ui);
   ui.querySelector('#takeoff').onclick = takeOff;
 }
 function takeOff() {
@@ -740,7 +826,9 @@ function takeOff() {
   S.mode = 'fly'; S.sortieKills = 0; S.bayToggle = false;
   header.style.display = 'none'; resize();
   Account.update(d => { d.skyfront.sorties++; d.skyfront.plane = S.pick; });
-  flyHud(); lockMouse();
+  S.me.fl.assist = S.easy;
+  flyHud(); if (!S.easy || !isTrackpad()) lockMouse();
+  if (S.easy && !(+localStorage.getItem('sky_tips') >= 3)) { localStorage.setItem('sky_tips', (+localStorage.getItem('sky_tips') || 0) + 1); setTimeout(() => banner('WASD to steer · Space to shoot · E to fire a missile', '#ffffff', 5), 600); }
   manageBots();
 }
 function showPause() {

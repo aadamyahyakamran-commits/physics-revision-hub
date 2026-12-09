@@ -48,3 +48,5 @@ body { background: #05060d; overflow: hidden; }
 .dm { display: flex; justify-content: center; align-items: baseline; gap: 8px; margin: 8px 0; color: var(--dim); font-size: 13px; }
 .dm b { font: 700 26px var(--head); color: #ff8af5; }
 @media (max-width: 800px) { .sf { grid-template-columns: 1fr; grid-template-rows: 55% 45%; } .shop { border-left: 0; border-top: 1px solid var(--line); } }
+.tapkey { position: absolute; top: 14px; right: 16px; font-size: 12px; color: var(--dim); pointer-events: none; }
+.tapkey kbd { padding: 1px 6px; border-radius: 5px; border: 1px solid #ffffff33; background: #ffffff14; color: #fff; font: 700 11px var(--body); }

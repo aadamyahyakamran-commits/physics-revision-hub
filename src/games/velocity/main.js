@@ -1,3 +1,4 @@
+import { guardZoom } from '../../core/input.js';
 import * as THREE from 'three';
 import { mountHeader, esc, toast, coinToast, fmt } from '../../core/ui.js';
 import { Account, submitRecord, topRecords } from '../../core/account.js';
@@ -13,6 +14,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { createCarFX } from './carfx.js';
 import './style.css';
+guardZoom();
 
 mountHeader({ crumb: 'Velocity Line', home: '../index.html' });
 document.title = 'Velocity Line · Physics Revision Hub';

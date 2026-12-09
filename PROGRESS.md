@@ -35,6 +35,23 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 ## Stubbed / not done
 - Google sign-in needs your own Firebase project (SETUP.md, ~5 minutes). Until then: local profiles, and the racing "world record" only covers profiles in that browser.
 
+## Skyfront: Easy controls + trackpad support across the hub
+- Skyfront now starts in **Easy** controls (switch to **Pro** in the hangar for the old War Thunder mouse aim):
+  - WASD or the arrow keys steer the jet: W climbs, S dives, A/D turn. You can also just move the mouse / trackpad. Let go and it levels out by itself.
+  - Throttle is automatic (it also opens up if you get slow). Shift boosts, Ctrl slows down.
+  - Space or click fires the guns, E or right-click fires a missile once it says LOCK, F drops flares, B (hold) opens the bay and drops bombs, X zooms, V switches view.
+  - Assists: auto pull-up before you hit the ground or sea (AUTO PULL-UP on screen), stall protection, turns bleed less speed, and gun rounds bend onto the lead point when your nose is within ~3° of it.
+  - The hangar has a "How to fly" card with every control, an invert up/down option and an Auto / Mouse / Trackpad picker. In flight the control list sits top left (H makes it big). First three flights show a quick tip.
+- Trackpads everywhere (src/core/input.js):
+  - Pinch-zoom and ctrl+scroll no longer zoom the page in any game.
+  - Two-finger swipes count as one step: one weapon per swipe in Rift, one zoom step per swipe in Skyfront (before, a single swipe fired 20+ wheel events).
+  - Trackpads are detected automatically from their scroll events, or you can pick Mouse / Trackpad in the settings. On a trackpad, look speed gets a boost.
+  - Rift: aim down sights can be "click to toggle" (automatic on a trackpad, so a two-finger click aims), X also fires, sensitivity goes up to 4.
+  - Starforge: Space or Enter taps the star.
+  - Gambit: a click that wobbles a few pixels on a trackpad no longer turns into a drag; click a piece then click the square still works.
+  - Velocity is keyboard-driven already, it just got the zoom guard.
+- Tested: headless flights with keys only (hands-off stays level, holding D turns ~16°/s, holding S for 40 s dives to 200 m and the auto pull-up saves it every time, boost + turn stays stable), an off-axis gun test (target 9 m off the nose at 500 m goes down with the assist), real Chrome on the PC with real key presses (steering works without capturing the mouse), a burst of tiny trackpad wheel events = exactly one zoom step, Starforge Space taps.
+
 ## Rift: three SANGUINE-style maps (Neon Yard and Skyline removed)
 - The old outdoor maps (Neon Yard, Skyline) are gone, along with their sky HDRs and textures. Every map is now an indoor, light-baked one built the same way as Facility.
 - **Reactor** (new): a power plant. Two 9 m turbine halls (one per team) with turbine sets as lane cover and sodium lighting, a 14 m reactor hall with a glowing core (cyan bands, coolant pipes, pumps) and a 5 m gallery on each side with stairs, pump rooms with vertical tanks, decon/locker rooms, a workshop, storage with drums, and side tunnels with a big coolant tank. Brick lower walls, ribbed cladding above, rusty grating in the service areas.

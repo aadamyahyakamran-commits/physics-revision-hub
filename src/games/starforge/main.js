@@ -1,6 +1,8 @@
+import { guardZoom } from '../../core/input.js';
 import { mountHeader, esc, toast, coinToast, fmt } from '../../core/ui.js';
 import { Account } from '../../core/account.js';
 import './style.css';
+guardZoom();
 
 mountHeader({ crumb: 'Starforge', home: '../index.html' });
 document.title = 'Starforge · Physics Revision Hub';
@@ -97,6 +99,7 @@ document.body.insertAdjacentHTML('beforeend', `
     <canvas id="cv"></canvas>
     <div class="counter"><b id="dust">0</b><span>stardust</span><em id="dps">0 per second</em></div>
     <div class="tier" id="tier"></div>
+    <div class="tapkey">Click the star, or press <kbd>Space</kbd></div>
     <div class="buff" id="buff"></div>
     <button class="comet" id="comet" aria-label="Catch the comet">☄</button>
   </section>
@@ -192,6 +195,13 @@ const ripples = [];
 const stars = Array.from({ length: 220 }, () => ({ x: Math.random(), y: Math.random(), s: Math.random() * 1.6 + 0.2, t: Math.random() * 6 }));
 function burst(x, y, n, col) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, sp = 1 + Math.random() * 5; parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, col }); } }
 function tier() { let t = TIERS[0]; for (const x of TIERS) if (S.total >= x.at) t = x; return t; }
+// Space / Enter tap the star too (handy on a trackpad), one tap per key press
+addEventListener('keydown', e => {
+  if (e.repeat || !['Space', 'Enter', 'NumpadEnter'].includes(e.code) || e.target.closest?.('input,textarea,button')) return;
+  e.preventDefault();
+  const r = cv.getBoundingClientRect(), a = Math.random() * 6.28, d = Math.random() * Math.min(W, H) * 0.12;
+  cv.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + W / 2 + Math.cos(a) * d, clientY: r.top + H / 2 + Math.sin(a) * d, bubbles: true }));
+});
 cv.addEventListener('pointerdown', e => {
   const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
   const R = Math.min(W, H) * 0.24 * tier().size * (1 + pulse * 0.05);

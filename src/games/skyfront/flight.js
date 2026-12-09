@@ -50,7 +50,8 @@ export class Flight {
     this.stalled = aa > stall * 1.02 && V > 20;
     const M = this.mach;
     const cd0 = ac.CD0 * (1 + 2.4 * smooth(0.8, 1.05, M) - 0.7 * smooth(1.15, 2.0, M)) + this.airbrake * 0.06;
-    const CD = cd0 + ac.K * CL * CL + 0.1 * Math.abs(this.beta);
+    // assist (Easy controls): turns bleed less speed and the stall limiter kicks in earlier
+    const CD = cd0 + ac.K * (this.assist ? 0.55 : 1) * CL * CL + 0.1 * Math.abs(this.beta);
     this.fwd(_f); this.up(_u); this.right(_r);
     _d.copy(this.vel).divideScalar(V);
     _l.crossVectors(_r, _d).normalize();
@@ -69,9 +70,10 @@ export class Flight {
     const gRate = (ac.gMax * G) / V;                       // pitch rate that would pull max G
     let pc = ctrl.pitch >= 0 ? ctrl.pitch * Math.min(ac.pitchRate * D2R * auth, gRate) : ctrl.pitch * Math.min(ac.pitchRate * D2R * auth, gRate * 0.4);
     pc += -(a - a1g) * 3.0 * auth * (1 - Math.min(1, Math.abs(ctrl.pitch) * 1.5));   // weathervane towards trim AoA when the stick is centred
-    if (a > stall * 0.92 && pc > 0) pc *= Math.max(0, 1 - (a - stall * 0.92) / (stall * 0.12));   // AoA limiter
+    const lim = this.assist ? 0.75 : 0.92;
+    if (a > stall * lim && pc > 0) pc *= Math.max(0, 1 - (a - stall * lim) / (stall * 0.12));   // AoA limiter
     if (this.load > ac.gMax && pc > 0) pc *= 0.3;
-    const rc = -ctrl.roll * ac.roll * D2R * Math.sqrt(auth);
+    const rc = -ctrl.roll * ac.roll * D2R * Math.sqrt(auth) * (this.assist ? 1.15 : 1);
     let yc = -(ctrl.yaw || 0) * 0.35 * auth - this.beta * 4 * auth;
     if (this.stalled) { pc -= (aa - stall) * 2.5; }       // nose drops when the wing lets go
     const tau = ac.mass > 50000 ? 0.55 : 0.12;

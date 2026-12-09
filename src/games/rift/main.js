@@ -1,3 +1,4 @@
+import { guardZoom, wheelStepper, isTrackpad, inputPickerHTML, bindInputPicker } from '../../core/input.js';
 import * as THREE from 'three';
 import { mountHeader, esc, toast, coinToast, fmt } from '../../core/ui.js';
 import { Account } from '../../core/account.js';
@@ -51,7 +52,10 @@ addEventListener('resize', resize); resize();
 
 const ui = document.createElement('div'); ui.style.cssText = 'position:absolute;inset:0'; stage.appendChild(ui);
 const sd = () => Account.data.shooter;
-const settings = () => ({ sens: sd().sens || 1, fov: sd().fov || 90, xc: sd().xc || '#c6ff2e' });
+const settings = () => ({ sens: sd().sens || 1, fov: sd().fov || 90, xc: sd().xc || '#c6ff2e', ads: sd().ads || 'auto' });
+// trackpad-friendly: aim down sights toggles on a (two-finger) click instead of needing a held click
+const adsToggle = () => { const a = settings().ads; return a === 'toggle' || (a === 'auto' && isTrackpad()); };
+guardZoom();
 
 // ---------------- menu scene (agent on a pedestal)
 const menu = { scene: new THREE.Scene(), rig: null, gun: null, tab: 'play', mode: 'tdm', map: 'facility', diff: 'normal', size: 5, preview: 'agent' };
@@ -116,14 +120,15 @@ addEventListener('keydown', e => {
   if (e.code === 'Tab' && G.match) e.preventDefault();
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
-addEventListener('wheel', e => { if (G.match && locked) { const me = G.match.me; me.switchTo(((me.slot - 1 + (e.deltaY > 0 ? 1 : 2)) % 3) + 1); } });
+const wheelStep = wheelStepper();   // one weapon per swipe on a trackpad, one per notch on a wheel
+addEventListener('wheel', e => { if (G.match && locked) { const st = wheelStep(e); if (st) { const me = G.match.me; me.switchTo(((me.slot - 1 + (st > 0 ? 1 : 2)) % 3) + 1); } } }, { passive: true });
 canvas.addEventListener('mousedown', e => {
   if (!G.match) return;
   if (!locked) { lockPointer(); return; }
   if (e.button === 0) mouse.l = true;
-  if (e.button === 2) { mouse.r = true; const me = G.match.me; if (me.weapon().id === 'sniper' && me.reloadT <= 0) me.scoped = !me.scoped; }
+  if (e.button === 2) { mouse.r = adsToggle() ? !mouse.r : true; const me = G.match.me; if (me.weapon().id === 'sniper' && me.reloadT <= 0) me.scoped = !me.scoped; }
 });
-addEventListener('mouseup', e => { if (e.button === 0) mouse.l = false; if (e.button === 2) mouse.r = false; });
+addEventListener('mouseup', e => { if (e.button === 0) mouse.l = false; if (e.button === 2 && !adsToggle()) mouse.r = false; });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('mousemove', e => { if (locked) { mouse.dx += e.movementX; mouse.dy += e.movementY; } });
 function lockPointer() {
@@ -394,7 +399,7 @@ function showPause() {
   const p = document.createElement('div'); p.className = 'pause';
   p.innerHTML = `<div class="pbox"><h2>PAUSED</h2><p style="color:var(--dim);margin:0">${G.room ? 'The match keeps running for everyone else.' : 'Bots are still out there.'}</p>
     <button class="btn go" id="res">Resume</button>
-    <label class="lbl">Mouse sensitivity <b id="sv">${settings().sens.toFixed(2)}</b></label><input type="range" min="0.2" max="3" step="0.05" value="${settings().sens}" id="sens">
+    <label class="lbl">Sensitivity <b id="sv">${settings().sens.toFixed(2)}</b></label><input type="range" min="0.2" max="4" step="0.05" value="${settings().sens}" id="sens">
     <label class="lbl">Field of view <b id="fv">${settings().fov}</b></label><input type="range" min="70" max="110" step="1" value="${settings().fov}" id="fov">
     <button class="btn" id="leave">Leave match</button></div>`;
   ui.appendChild(p);
@@ -438,7 +443,7 @@ function gameFrame(dt) {
   if (vmScene.environment !== scene.environment) vmScene.environment = scene.environment;
   // look
   const zoom = me.scoped ? WEAPONS.sniper.zoom : (mouse.r && me.weapon().id !== 'sniper' && !me.weapon().melee ? me.weapon().zoom : 1);
-  const sens = 0.0022 * s.sens / zoom;
+  const sens = 0.0022 * s.sens * (isTrackpad() ? 1.5 : 1) / zoom;
   if (!me.dead) {
     G.look.yaw -= mouse.dx * sens; G.look.pitch -= mouse.dy * sens;
     G.look.pitch = Math.max(-1.5, Math.min(1.5, G.look.pitch));
@@ -446,7 +451,7 @@ function gameFrame(dt) {
   mouse.lastDx = mouse.lastDx * 0.6 + mouse.dx * 0.4; mouse.dx = mouse.dy = 0;
   const inp = {
     fwd: (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0), right: (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0),
-    jump: !!keys.Space, crouch: !!(keys.ControlLeft || keys.KeyC || keys.ShiftLeft), yaw: G.look.yaw, pitch: G.look.pitch, fire: locked && mouse.l && !me.dead,
+    jump: !!keys.Space, crouch: !!(keys.ControlLeft || keys.KeyC || keys.ShiftLeft), yaw: G.look.yaw, pitch: G.look.pitch, fire: locked && (mouse.l || !!keys.KeyX) && !me.dead,
   };
   me.ads = mouse.r && !me.weapon().melee;
   acc += dt;
@@ -593,7 +598,7 @@ function showMenu(tab = menu.tab) {
       <span class="lbl" style="margin-top:10px">Bot difficulty</span><div class="seg" data-g="diff">${Object.entries(DIFFS).map(([k, v]) => `<button data-v="${k}" class="${menu.diff === k ? 'on' : ''}">${v.name}</button>`).join('')}</div>
       <span class="lbl" style="margin-top:10px">${menu.mode === 'tdm' ? 'Team size' : 'Players'}</span><div class="seg" data-g="size">${(menu.mode === 'tdm' ? [2, 3, 4, 5] : [4, 6, 8]).map(n => `<button data-v="${n}" class="${menu.size === n ? 'on' : ''}">${menu.mode === 'tdm' ? n + 'v' + n : n}</button>`).join('')}</div>
     </div><button class="btn go" id="go">DEPLOY <span style="font:600 12px var(--body);opacity:.7;font-style:normal;margin-left:6px">Enter</span></button>
-    <div style="color:var(--dim);font-size:12.5px">WASD move · Space jump (hold to bunny-hop, tap again to double jump) · Ctrl/C slide · run into walls mid-air to wall-run · Q/E abilities · 1/2 weapons · R reload · Tab scores · V third person</div>`;
+    <div style="color:var(--dim);font-size:12.5px">WASD move · Space jump (hold to bunny-hop, tap again to double jump) · Ctrl/C slide · run into walls mid-air to wall-run · Click or X fire · Right-click aim · Q/E abilities · 1/2/3 or swipe weapons · F quick melee · R reload · Tab scores · V third person</div>`;
   if (tab === 'friends') body = `<div class="card2"><span class="lbl">Host a room</span><p style="margin:0 0 10px;color:var(--dim);font-size:13.5px">Friends join with a code. Empty slots fill with bots.</p><button class="btn go" id="host" style="width:100%">Create room</button>
       <span class="lbl" style="margin-top:14px">Join a room</span><form id="jf" style="display:flex;gap:8px"><input class="input" id="code" maxlength="5" placeholder="CODE" style="flex:1;text-transform:uppercase;letter-spacing:3px;font-weight:700"><button class="btn">Join</button></form></div>`;
   if (tab === 'agents') body = `<div class="agents">${AGENTS.map(a => `<button class="ag ${a.id === d.agent ? 'on' : ''}" data-ag="${a.id}" style="--c:#${a.color.toString(16).padStart(6, '0')}"><b>${a.name}</b><span>${a.role}</span></button>`).join('')}</div>
@@ -618,7 +623,10 @@ function showMenu(tab = menu.tab) {
   if (tab === 'settings') body = `<div class="card2">
       <span class="lbl">Graphics</span><div class="seg" data-g="quality">${['auto', 'low', 'medium', 'high'].map(q => `<button data-v="${q}" class="${getQualityName() === q ? 'on' : ''}">${q}</button>`).join('')}</div>
       <p style="font-size:12.5px;color:var(--dim);margin:6px 0 0">Low is tuned for Chromebooks. Auto drops to Low by itself if the frame rate dips.</p>
-      <span class="lbl" style="margin-top:12px">Mouse sensitivity <b id="sv">${settings().sens.toFixed(2)}</b></span><input type="range" min="0.2" max="3" step="0.05" value="${settings().sens}" id="sens" style="width:100%">
+      <span class="lbl" style="margin-top:12px">Playing with</span>${inputPickerHTML()}
+      <span class="lbl" style="margin-top:12px">Aim down sights</span><div class="seg" data-g="ads">${[['auto', 'Auto'], ['hold', 'Hold right-click'], ['toggle', 'Click to toggle']].map(([v, l]) => `<button data-v="${v}" class="${settings().ads === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <p style="font-size:12.5px;color:var(--dim);margin:6px 0 0">On a trackpad: two-finger click toggles aiming, <b>X</b> fires as well as clicking, and one swipe switches one weapon.</p>
+      <span class="lbl" style="margin-top:12px">Sensitivity <b id="sv">${settings().sens.toFixed(2)}</b></span><input type="range" min="0.2" max="4" step="0.05" value="${settings().sens}" id="sens" style="width:100%">
       <span class="lbl" style="margin-top:12px">Field of view <b id="fv">${settings().fov}</b></span><input type="range" min="70" max="110" step="1" value="${settings().fov}" id="fov" style="width:100%">
       <span class="lbl" style="margin-top:12px">Crosshair colour</span><div style="display:flex;gap:8px">${['#c6ff2e', '#36dcff', '#ff3d7f', '#ffffff', '#ffc531'].map(c => `<button data-xc="${c}" style="width:34px;height:34px;border-radius:50%;background:${c};border:3px solid ${settings().xc === c ? '#fff' : 'transparent'}"></button>`).join('')}</div></div>`;
   s.innerHTML = `<div class="menu-l"><h1>RIFT<b>PROTOCOL</b></h1><div class="tag">${fmt(d.kills)} kills · ${d.wins} wins · K/D ${(d.kills / Math.max(1, d.deaths)).toFixed(2)}</div>
@@ -634,6 +642,7 @@ function showMenu(tab = menu.tab) {
     else if (g === 'melee') { Account.update(d2 => { d2.shooter.melee = v; }); menu.lw = v; }
     else if (g === 'lw') menu.lw = v;
     else if (g === 'quality') { setQuality(v); location.reload(); return; }
+    else if (g === 'ads') { Account.update(d2 => { d2.shooter.ads = v; }); }
     else menu[g] = v;
     showMenu(tab);
   });
@@ -644,6 +653,7 @@ function showMenu(tab = menu.tab) {
   s.querySelector('#sens')?.addEventListener('input', e => { Account.update(d2 => { d2.shooter.sens = +e.target.value; }); s.querySelector('#sv').textContent = (+e.target.value).toFixed(2); });
   s.querySelector('#fov')?.addEventListener('input', e => { Account.update(d2 => { d2.shooter.fov = +e.target.value; }); s.querySelector('#fv').textContent = e.target.value; });
   s.querySelectorAll('[data-xc]').forEach(b => b.onclick = () => { Account.update(d2 => { d2.shooter.xc = b.dataset.xc; }); showMenu('settings'); });
+  bindInputPicker(s, () => showMenu(tab));
   s.querySelector('#host')?.addEventListener('click', hostRoom);
   s.querySelector('#jf')?.addEventListener('submit', e => { e.preventDefault(); joinRoom(s.querySelector('#code').value); });
 }

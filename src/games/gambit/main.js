@@ -1,3 +1,4 @@
+import { guardZoom } from '../../core/input.js';
 import { Chess } from 'chess.js';
 import { mountHeader, esc, toast, coinToast, modal, fmt } from '../../core/ui.js';
 import { Account } from '../../core/account.js';
@@ -12,6 +13,7 @@ import { playMate } from './matescene.js';
 const brilliant3d = () => import('./brilliant3d.js');
 import { BOTS, QUIPS, pick, botAvatar } from './bots.js';
 import './style.css';
+guardZoom();
 
 mountHeader({ crumb: 'Gambit', home: '../index.html' });
 document.title = 'Gambit · Physics Revision Hub';
@@ -709,7 +711,7 @@ boardEl.addEventListener('pointerdown', e => {
     S.selected = sq; renderHighlights();
     const el = pieceEls.find(p => p.dataset.sq === sq);
     if (el) {
-      drag = { from: sq, el, moved: false };
+      drag = { from: sq, el, moved: false, x0: e.clientX, y0: e.clientY };
       boardEl.setPointerCapture(e.pointerId);
     }
   }
@@ -718,6 +720,8 @@ boardEl.addEventListener('pointermove', e => {
   if (!drag) return;
   const r = boardEl.getBoundingClientRect();
   const s = r.width / 8;
+  // a trackpad click wobbles a few pixels: only start dragging after a real move
+  if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 7) return;
   drag.moved = true;
   drag.el.classList.add('drag');
   drag.el.style.transform = `translate(${e.clientX - r.left - s / 2}px, ${e.clientY - r.top - s / 2}px)`;

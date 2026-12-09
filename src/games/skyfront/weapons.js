@@ -53,10 +53,11 @@ export class Weapons {
     this.onHitBase = null;    // (owner, base, dmg)
   }
 
-  fireGun(pl, real) {
+  fireGun(pl, real, assist) {
     const fl = pl.fl, gun = pl.ac.gun;
     const f = fl.fwd(_a);
     const dir = f.clone();
+    if (assist) dir.lerp(assist, 0.85).normalize();   // Easy controls: rounds bend onto the lead point
     dir.x += (Math.random() - 0.5) * gun.spread * 2; dir.y += (Math.random() - 0.5) * gun.spread * 2; dir.z += (Math.random() - 0.5) * gun.spread * 2; dir.normalize();
     const muzzle = fl.pos.clone().addScaledVector(f, pl.ac.len * 0.45);
     if (this.bullets.length >= this.MAXB) this.bullets.shift();
