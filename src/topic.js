@@ -20,6 +20,7 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 #notes p { margin: 0 0 16px; }
 #open { margin-top: 10px; font: 600 15px var(--head, system-ui); padding: 11px 20px; border-radius: 10px; border: 1px solid #ffffff30; background: #ffffff12; color: #fff; cursor: pointer; }
 #open:hover { background: #ffffff20; }
+header .coins { display: none !important; }
 </style>`);
 
 function launch() {
