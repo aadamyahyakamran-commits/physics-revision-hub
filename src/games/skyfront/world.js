@@ -72,7 +72,7 @@ export function buildWorld(scene, renderer, Q) {
   // ---------- sky + sun
   const sky = new Sky(); sky.scale.setScalar(450000);
   const su = sky.material.uniforms;
-  su.turbidity.value = 2.2; su.rayleigh.value = 2.4; su.mieCoefficient.value = 0.0022; su.mieDirectionalG.value = 0.86;
+  su.turbidity.value = 1.7; su.rayleigh.value = 1.35; su.mieCoefficient.value = 0.0014; su.mieDirectionalG.value = 0.86;
   const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 32), THREE.MathUtils.degToRad(205));
   su.sunPosition.value.copy(sunDir);
   group.add(sky);

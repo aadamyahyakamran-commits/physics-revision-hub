@@ -35,6 +35,19 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 ## Stubbed / not done
 - Google sign-in needs your own Firebase project (SETUP.md, ~5 minutes). Until then: local profiles, and the racing "world record" only covers profiles in that browser.
 
+## Skyfront rebuilt from scratch (arcade jet combat)
+Run: `npm run dev`, open http://localhost:5180/topics/aero.html (live: /topics/aero.html).
+- **New flight model** (flight.js): arcade "point and it goes there". No spins or stalls you can't recover from, wings auto-level when you let go, banking turns the jet like a coordinated turn, climbing slows you and diving speeds you up, too slow and the nose gently drops.
+- **Controls**: inverted pitch by default (S / Down = nose up, W / Up = nose down, toggle in settings). A/D bank to ~70° and the jet pulls itself round (hold D = turn right, let go = wings level). Q/E rudder, Shift afterburner, Z airbrake. Mouse aim (War Thunder style, camera follows the cursor, jet flies to it) is on by default; touching W/S/A/D takes over instantly and the aim point follows the nose. Sensitivity slider, invert-mouse, trackpad boost.
+- **Guns** (guns.js): every round is a real projectile with travel time, drawn as a bright glowing tracer dash; muzzle-flash sprites + flash cones at each real gun port (Mirage fires from two), a light on your nose while firing, per-round cannon thumps, camera shake. Impacts throw sparks, a flash and smoke; misses splash the sea or kick up dust. Gun heat + overheat instead of ammo. Lead pipper ("FIRE" when the gun cross is on it) and a gentle aim assist (toggle).
+- **Missiles** (missiles.js): hold the target box in the seeker cone until LOCK (tone changes), right-click / R. Drop off the rail, motor, thick smoke trail, proportional navigation, proximity fuse. Flares (F) pull them off. Missiles and flares slowly refill.
+- **AI** (ai.js): lead pursuit, burst fire, missile locks, breaks when someone sits on its six, beams incoming missiles and pops flares, extends after overshooting, terrain avoidance. Skill scales aim error, turn authority and top speed, so early waves are beatable and later ones aren't pushovers.
+- **Modes**: Dogfight (endless waves, wave n = n+2 bandits up to 8, wingmen join from wave 3, repair + rearm between waves, score + best wave), Training (4 target drones that don't shoot), Online battle (shared world, random team, bots fill to 10, respawn after 4 s).
+- **HUD** (hud.js): gun cross, flight-path marker, mouse-aim circle, pitch ladder, heading tape, speed/alt boxes, G, vertical speed, enemy brackets with distance + HP sliver, lock diamond, off-screen arrows, hit/kill markers, MISSILE warning with direction arrow, PULL UP / STALL, radar, hull/gun heat/missiles/flares/throttle panel. G and damage vignette.
+- **Audio** (audio.js, all synthesised): turbine whine + roar, afterburner rumble, wind with speed, cannon rounds, missile launch, lock tones, missile warning, hit / hurt sounds, delayed far explosions.
+- Kept from before: the refined jet models + paint shader, crash physics, island world (sky tweaked bluer). Removed: the B-2, bombs, bases/AA gameplay (the bases are still there as scenery).
+- Verified on the PC GPU: inverted pitch (S raised the nose 43°), A/D turn (84° in 2 s, levels on release), mouse aim (lands within 0.4° of the cursor), gun burst killed a target at 420 m, missile lock + kill, autopilot cleared wave 1 (3 kills in 36 s) while bots landed some hits back, two-browser online session (host + 9 bots + remote, client sees all 10).
+
 ## Google sign-in + cloud saves live
 - Firebase project `physics-hub-aadam` (Spark, free). Firestore `(default)` in eur3, rules from `firestore.rules` deployed with `firebase deploy --only firestore:rules`.
 - The first project (`physics-db160`) had a stuck Security Rules service (every ruleset upload returned 400, in the console too), so it was abandoned.
@@ -143,6 +156,7 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 - Medals: author / gold / silver / bronze. Author times are a clean autopilot lap on the real physics (tools/velbot.mjs); gold +6%, silver +20%, bronze +45%. Next medal target shows under the timer, medals on the track cards and finish screen, coins per medal (doubled the first time).
 
 ## Known limitations
+- Skyfront: no touch controls yet (keyboard / mouse / trackpad only). Online battles have no round end (scores just keep counting) and both teams can contain humans or only bots depending on who joins. Enemy damage is shooter-authoritative online, so a laggy connection can mean hits that look like near misses.
 - Skyfront crashes: which wing breaks off is random on each client, and debris/fires aren't networked, so two players can see slightly different wreckage. jets.glb grew from 0.7 MB to 3.7 MB with the smoother bodies.
 - School filters: no guarantee. Securly's PageScan is an LLM that reads the rendered page text, images and structure, and its verdict is shared across every school using it. A page full of game cards and screenshots can still land in Games. If the domain was already categorised before this change, it stays that way until someone requests a recategorisation; the reliable fix then is a new domain.
 - Facility lighting is baked, so muzzle flashes and abilities don't cast new light on the walls, and players don't cast shadows on the floor (the floor reflection grounds them instead). Only the atrium floor has the live mirror reflection; the rest use two reflection probes.
