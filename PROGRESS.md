@@ -35,6 +35,16 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 ## Stubbed / not done
 - Google sign-in needs your own Firebase project (SETUP.md, ~5 minutes). Until then: local profiles, and the racing "world record" only covers profiles in that browser.
 
+## Skyfront: crash physics + sharper jets
+- **Mid-air kills**: fireball, then a wing (with its aileron, pylons and missiles) and sometimes a tailplane or fin rip off as real pieces of the model. They tumble, burn and trail smoke, bounce on the ground or splash into the sea. The wreck loses its lift and spirals in towards the missing wing.
+- **Ground impact**: white-hot flash plus a light that lights up the terrain, rolling fireball with a rising mushroom of fire, a hot shockwave ring and a slower dust ring, a spray of sparks (new spark particles with gravity), 12+ burning chunks that bounce and skid with sparks, 3-5 delayed cook-off explosions, and a burning wreck with a smoke column for ~24 s.
+- **Sea impact**: tall spray column, a skirt of spray, mist and a ring on the water.
+- **Camera shake** from impacts, mid-air kills and bombs, scaled by distance (smooth rumble, capped so the horizon never flips).
+- Mid-air breakups now run in onKill, so every player in an online match sees them, not only the host.
+- **Jets** (tools/jets_refine.py, art/skyfront_jets.blend; old version kept locally as skyfront_jets_v1.blend): wings and tails rebuilt as real airfoils with sharp trailing edges, subdivided smooth fuselages, pitot tubes, blade antennas, formation light strips, nozzle petals and intake lips.
+- **Paint shader** (procedural, no textures): irregular panel lines and rivet rows that fade with distance, per-jet camo (F-16 two greys, MiG-29 grey-green, Su-27 blue splinter, Mirage grey, B-2 near-black with big quiet panels), soot streaks towards the tail, roughness variation, less chrome.
+- Verified on the PC GPU with tools in _to_delete/skycap.py: close-ups of each jet, a mid-air kill over land (breakup, spiral, impact), a low-level kill, and a sea crash.
+
 ## Low-profile URLs for school filters (Securly etc.)
 - Game pages moved from `/games/*.html` to `/topics/*.html`: Rift Protocol = `topics/fields.html`, Gambit = `topics/logic.html`, Velocity Line = `topics/motion.html`, Starforge = `topics/stellar.html`, Skyfront = `topics/aero.html`. Old `/games/` links and bookmarks no longer work.
 - Build output uses hash-only file names (no `rift-*.js`, `UnrealBloomPass-*.js` etc. in request URLs). `guns.glb` renamed to `kit.glb`. Unused Rift key art (robots with guns) moved out of `public/` to `art/`.
@@ -128,6 +138,7 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 - Medals: author / gold / silver / bronze. Author times are a clean autopilot lap on the real physics (tools/velbot.mjs); gold +6%, silver +20%, bronze +45%. Next medal target shows under the timer, medals on the track cards and finish screen, coins per medal (doubled the first time).
 
 ## Known limitations
+- Skyfront crashes: which wing breaks off is random on each client, and debris/fires aren't networked, so two players can see slightly different wreckage. jets.glb grew from 0.7 MB to 3.7 MB with the smoother bodies.
 - School filters: no guarantee. Securly's PageScan is an LLM that reads the rendered page text, images and structure, and its verdict is shared across every school using it. A page full of game cards and screenshots can still land in Games. If the domain was already categorised before this change, it stays that way until someone requests a recategorisation; the reliable fix then is a new domain.
 - Facility lighting is baked, so muzzle flashes and abilities don't cast new light on the walls, and players don't cast shadows on the floor (the floor reflection grounds them instead). Only the atrium floor has the live mirror reflection; the rest use two reflection probes.
 - Bots use the track pit on Metro more than the side passages because it's the shortest route between the spawns.

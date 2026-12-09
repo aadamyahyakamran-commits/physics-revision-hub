@@ -11,6 +11,7 @@ import { buildWorld, BASES } from './world.js';
 import { loadJets, makePlane, animatePlane, Particles } from './planes.js';
 import { Weapons, solveLead, predictImpact } from './weapons.js';
 import { Brain } from './ai.js';
+import { Crash } from './crash.js';
 import { guardZoom, wheelStepper, isTrackpad, inputPickerHTML, bindInputPicker } from '../../core/input.js';
 import './style.css';
 guardZoom();
@@ -46,7 +47,7 @@ function resize() {
 addEventListener('resize', resize); resize();
 
 // ---------------------------------------------------------------- state
-let world, fx, wpn;
+let world, fx, wpn, crash;
 const S = {
   mode: 'loading', planes: [], me: null, pick: localStorage.getItem('sky_pick') || 'f16',
   score: { a: 0, b: 0 }, round: 1, roundOver: 0, feed: [], t: 0,
@@ -128,7 +129,7 @@ function spawn(pl) {
   pl.fl.vel.set(0, 0, -1).applyQuaternion(pl.fl.q).multiplyScalar(big ? 200 : 240);
   pl.fl.w.set(0, 0, 0); pl.fl.throttle = big ? 1 : 0.95;
   pl.hp = pl.ac.hp; pl.dead = false; pl.deadT = 0; pl.ammo = pl.ac.gun ? pl.ac.gun.ammo : 0; pl.missilesLeft = pl.ac.missiles.n || 0; pl.flares = pl.ac.flares; pl.bombs = pl.ac.bombs;
-  pl.lastHitBy = null; pl.vis.root.visible = true; pl.vis.missiles.forEach(m => m.visible = true);
+  pl.lastHitBy = null; pl.vis.root.visible = true; pl.vis.missiles.forEach(m => m.visible = true); crash?.restore(pl.vis); pl.impactV = null;
   if (pl === S.me) { S.aimYaw = yaw; S.aimPitch = 0; }
 }
 function teamCounts() { const c = { a: 0, b: 0 }; for (const p of S.planes) if (p.kind !== 'preview') c[p.team]++; return c; }
@@ -147,8 +148,6 @@ function applyDamage(attacker, pl, dmg, kind) {
 function killPlane(pl, byId, kind) {
   if (pl.dead) return;
   pl.dead = true; pl.deadT = 0; pl.hp = 0;
-  fx.explosion(pl.fl.pos, pl.ac.mass > 50000 ? 2.6 : 1.4, pl.fl.vel.clone().multiplyScalar(0.3));
-  audio.boom(camera.position.distanceTo(pl.fl.pos), 1.5);
   const killer = S.planes.find(p => p.id === byId);
   const msg = { t: 'kill', victim: pl.id, killer: byId, k: kind };
   S.room?.send(msg);
@@ -157,7 +156,17 @@ function killPlane(pl, byId, kind) {
 function onKill({ victim, killer: kid, k }) {
   S.stats[k] = (S.stats[k] || 0) + 1;
   const v = S.planes.find(p => p.id === victim), killer = S.planes.find(p => p.id === kid);
-  if (v) { v.dead = true; v.deaths++; }
+  if (v) {
+    // mid-air kill: fireball, a wing and tail bits come off, the wreck spirals in (ground hits are handled on impact)
+    const fl = v.fl, big = v.ac.mass > 50000 ? 2 : 1;
+    if (!v.vis.broken.length && fl.pos.y > Math.max(0, world.height(fl.pos.x, fl.pos.z)) + 25) {
+      fx.explosion(fl.pos, 1.4 * big, fl.vel.clone().multiplyScalar(0.3));
+      crash.breakup(v.vis, fl, big);
+      crash.addShake(fl.pos, 0.7 * big);
+      audio.boom(camera.position.distanceTo(fl.pos), 1.5);
+    }
+    v.dead = true; v.deaths++;
+  }
   if (killer) killer.kills++;
   const vName = v ? `${v.name}` : '?', kName = killer ? killer.name : k === 'crash' ? '' : k === 'aa' ? 'AA fire' : '';
   feed(killer ? `<b style="color:${TEAM[killer.team].color}">${esc(kName)}</b> <span class="wk">${k === 'missile' ? '⟶' : k === 'bomb' ? '✸' : '⁍'}</span> <b style="color:${v ? TEAM[v.team].color : '#fff'}">${esc(vName)}</b>` : `<b style="color:${v ? TEAM[v.team].color : '#fff'}">${esc(vName)}</b> ${k === 'aa' ? 'was shot down by AA' : 'crashed'}`);
@@ -242,7 +251,7 @@ function applyState(s, kind) {
   pl.fl.throttle = s.th; pl.ctrl.pitch = s.c[0]; pl.ctrl.roll = s.c[1]; pl.ctrl.yaw = s.c[2];
   pl.hp = s.hp; pl.firing = !!s.f; pl.bay = s.by; pl.kills = s.k; pl.deaths = s.dt;
   if (s.d && !pl.dead) { pl.dead = true; pl.deadT = 0; }
-  if (!s.d && pl.dead) { pl.dead = false; pl.fl.pos.copy(pl.net.p); pl.vis.root.visible = true; pl.vis.missiles.forEach(m => m.visible = true); }
+  if (!s.d && pl.dead) { pl.dead = false; pl.fl.pos.copy(pl.net.p); pl.vis.root.visible = true; pl.vis.missiles.forEach(m => m.visible = true); crash.restore(pl.vis); }
   pl.seen = performance.now();
 }
 function onMsg(m) {
@@ -445,8 +454,10 @@ function simulate(dt) {
       if (pl.dead) {
         // wreck: no thrust, tumbles and falls
         fl.throttle = 0; pl.deadT += STEP;
-        fl.step(STEP, { pitch: -0.3, roll: 0.8, yaw: 0 });
-        fl.vel.multiplyScalar(1 - STEP * 0.15);
+        fl.step(STEP, { pitch: -0.3, roll: pl.vis.lostSide ? pl.vis.lostSide : 0.8, yaw: 0 });
+        fl.vel.multiplyScalar(1 - STEP * 0.15); fl.vel.y -= STEP * (pl.vis.lostSide ? 16 : 9);
+        const wh = Math.max(0, world.height(fl.pos.x, fl.pos.z)) + 1;
+        if (fl.pos.y < wh) { if (!pl.impactV) pl.impactV = fl.vel.clone(); fl.pos.y = wh; fl.vel.set(0, 0, 0); fl.w.set(0, 0, 0); }
         continue;
       }
       if (pl.kind === 'bot') {
@@ -522,7 +533,10 @@ function updateVisuals(dt) {
     const v = pl.vis, fl = pl.fl;
     v.root.position.copy(fl.pos); v.root.quaternion.copy(fl.q);
     if (pl.dead && pl.deadT > 0.05 && fl.pos.y <= Math.max(0, world.height(fl.pos.x, fl.pos.z)) + 3) {
-      if (v.root.visible) { fx.explosion(fl.pos, 1.8); audio.boom(camera.position.distanceTo(fl.pos), 1.2); }
+      if (v.root.visible) {
+        const hit = crash.impact(fl.pos, pl.impactV || fl.vel, pl.ac.mass > 50000 ? 2 : 1);
+        audio.boom(camera.position.distanceTo(fl.pos), hit === 'water' ? 0.7 : 2);
+      }
       v.root.visible = false;
     }
     animatePlane(v, { pitch: pl.ctrl.pitch, roll: pl.ctrl.roll, yaw: pl.ctrl.yaw, throttle: pl.dead ? 0 : fl.throttle, bay: pl.bay, t: S.t, dt });
@@ -532,7 +546,7 @@ function updateVisuals(dt) {
     const frac = pl.hp / pl.ac.hp;
     if ((pl.dead || frac < 0.55) && pl.smokeT > 0.03) {
       pl.smokeT = 0;
-      const p = _t.set((Math.random() - 0.5) * 2, 0, pl.ac.len * 0.3).applyQuaternion(fl.q).add(fl.pos);
+      const p = _t.set((Math.random() - 0.5) * 2, 0, pl.ac.len * 0.3).applyQuaternion(fl.q).add(fl.pos).addScaledVector(fl.vel, -Math.random() * 0.03);
       if (pl.dead || frac < 0.3) fx.emit(p, fl.vel.clone().multiplyScalar(0.1), { size: 4, life: 0.5, grow: 8, r: 2.4, g: 1.2, b: 0.4, a: 0.9, fire: true });
       fx.emit(p, fl.vel.clone().multiplyScalar(0.05), { size: 5, life: pl.dead ? 6 : 3.5, grow: 9, r: 0.16, g: 0.15, b: 0.15, a: pl.dead ? 0.75 : 0.45 });
     }
@@ -856,7 +870,7 @@ function frame(now) {
   watch();
   tick(dt);
   if (S.mode === 'dead') { S.deadT += dt; if (Math.floor(S.deadT * 4) !== Math.floor((S.deadT - dt) * 4)) deadScreen(); }
-  updateCamera(dt);
+  updateCamera(dt); window.__sky.camHook?.(camera, dt); crash?.jitter(camera);
   world.update(dt, S.t, camera.position);
   drawHUD(dt);
   if (Math.floor(now / 100) !== Math.floor((now - dt * 1000) / 100)) updateDomHud();
@@ -878,7 +892,7 @@ function tick(dt) {
   }
   updateAA(dt);
   wpn.update(dt, S.planes, world.bases);
-  fx.update(dt);
+  fx.update(dt); crash.update(dt);
   // respawn dead bots
   if (S.host) for (const p of S.planes) if (p.kind === 'bot' && p.dead) { if (p.deadT > 9) { p.brain = new Brain(p, p.brain.skill); spawn(p); } }
   // drop remote planes that went quiet
@@ -899,11 +913,13 @@ function tick(dt) {
 ui.innerHTML = '<div class="loading">Rolling the jets out…</div>';
 Promise.all([Account.ready, loadJets()]).then(() => {
   world = buildWorld(scene, renderer, Q);
-  fx = new Particles(scene, Q.level === 'low' ? 3000 : 7000);
+  fx = new Particles(scene, Q.level === 'low' ? 4000 : 10000);
+  crash = new Crash(scene, fx, world, camera);
+  crash.onBoom = p => audio.boom(camera.position.distanceTo(p), 0.6);
   wpn = new Weapons(scene, fx, world.height);
   wpn.onHitPlane = (by, pl, dmg, kind) => applyDamage(by, pl, dmg, kind);
   wpn.onHitBase = (by, base, dmg) => damageBase(by, base, dmg);
-  wpn.onBomb = b => audio.boom(camera.position.distanceTo(b.p), 3);
+  wpn.onBomb = b => { audio.boom(camera.position.distanceTo(b.p), 3); crash.addShake(b.p, 1.2); };
   buildMinimap();
   S.mode = 'hangar';
   showHangar();
@@ -911,4 +927,4 @@ Promise.all([Account.ready, loadJets()]).then(() => {
   manageBots();
   requestAnimationFrame(frame);
 });
-window.__sky = { S, keys, takeOff, showHangar, impact: () => predictImpact(S.me.fl.pos, S.me.fl.vel, world.height), steer(pl, turn) { const d = pl.fl.vel.clone().normalize(); const r = new THREE.Vector3(-d.z, 0, d.x); return steerTo(pl.fl, d.addScaledVector(r, turn).normalize(), {}); }, ff(secs) { for (let i = 0; i < secs * 30; i++) tick(1 / 30); }, get world() { return world; }, get wpn() { return wpn; }, aimDir, applyDamage };
+window.__sky = { S, keys, takeOff, camera, get crash() { return crash; }, get fx() { return fx; }, showHangar, impact: () => predictImpact(S.me.fl.pos, S.me.fl.vel, world.height), steer(pl, turn) { const d = pl.fl.vel.clone().normalize(); const r = new THREE.Vector3(-d.z, 0, d.x); return steerTo(pl.fl, d.addScaledVector(r, turn).normalize(), {}); }, ff(secs) { for (let i = 0; i < secs * 30; i++) tick(1 / 30); }, get world() { return world; }, get wpn() { return wpn; }, aimDir, applyDamage };
