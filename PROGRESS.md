@@ -35,6 +35,11 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 ## Stubbed / not done
 - Google sign-in needs your own Firebase project (SETUP.md, ~5 minutes). Until then: local profiles, and the racing "world record" only covers profiles in that browser.
 
+## Google sign-in + cloud saves live
+- Firebase project `physics-hub-aadam` (Spark, free). Firestore `(default)` in eur3, rules from `firestore.rules` deployed with `firebase deploy --only firestore:rules`.
+- The first project (`physics-db160`) had a stuck Security Rules service (every ruleset upload returned 400, in the console too), so it was abandoned.
+- Authorised sign-in domains needed: `aadamyahyakamran-commits.github.io`, `desmoz.org` (add `www.desmoz.org` if that's used).
+
 ## Skyfront: crash physics + sharper jets
 - **Mid-air kills**: fireball, then a wing (with its aileron, pylons and missiles) and sometimes a tailplane or fin rip off as real pieces of the model. They tumble, burn and trail smoke, bounce on the ground or splash into the sea. The wreck loses its lift and spirals in towards the missing wing.
 - **Ground impact**: white-hot flash plus a light that lights up the terrain, rolling fireball with a rising mushroom of fire, a hot shockwave ring and a slower dust ring, a spray of sparks (new spark particles with gravity), 12+ burning chunks that bounce and skid with sparks, 3-5 delayed cook-off explosions, and a burning wreck with a smoke column for ~24 s.
