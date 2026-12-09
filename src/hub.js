@@ -6,7 +6,7 @@ const GAMES = [
   { id: 'gambit', slug: 'logic', name: 'GAMBIT', tag: 'Chess with move ratings', blurb: 'Climb a ladder of ten bots, get every move rated live, and earn the Brilliant.', chips: ['Bots', 'Friends', 'Analysis'], color: '#81b64c', stat: d => `Rating ${d.chess.rating} · ${d.chess.wins} wins` },
   { id: 'velocity', slug: 'motion', name: 'VELOCITY LINE', tag: '3D time trials', blurb: 'Loops, jumps and banked turns at 300 km/h. Chase your PB, the record, or your friends.', chips: ['3D', 'Records', 'Friends'], color: '#36dcff', stat: d => `${Object.keys(d.racer.pbs).length} tracks with a PB` },
   { id: 'starforge', slug: 'stellar', name: 'STARFORGE', tag: 'Idle star sim', blurb: 'Click a dying star back to life, build around it, then go supernova and start bigger.', chips: ['Idle', 'Prestige'], color: '#ffc531', stat: d => d.clicker ? `${fmt(d.clicker.supernovas || 0)} supernovas` : 'Not started' },
-  { id: 'skyfront', slug: 'aero', name: 'SKYFRONT', tag: 'Flight sim', blurb: 'Arcade jet combat in an F-16, MiG-29, Su-27 or Mirage. Survive endless waves of bandits, or fight real players online.', chips: ['3D', 'Waves', 'Online'], color: '#4ab0ff', stat: d => d.skyfront?.sorties ? `${d.skyfront.sorties} flights` : 'Not flown yet' },
+  { id: 'skyfront', slug: 'aero', name: 'SKYFRONT', tag: 'Flight sim', blurb: 'One shared sky for everyone: real players and bots dogfighting in F-16s, MiGs, Flankers and Mirages.', chips: ['3D', 'Online', 'Bots'], color: '#4ab0ff', stat: d => d.skyfront?.sorties ? `${d.skyfront.sorties} flights` : 'Not flown yet' },
 ];
 
 const css = `

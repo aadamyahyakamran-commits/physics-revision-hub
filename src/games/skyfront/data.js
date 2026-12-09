@@ -53,4 +53,6 @@ export const WORLD = { size: 36000, sea: 0, ceiling: 9000 };
 export const TEAM = { a: { name: 'Blue', color: '#4ab0ff' }, b: { name: 'Red', color: '#ff4d5a' } };
 export const MSL = { speed: 620, boostT: 0.7, life: 9, turn: 2.6, lockRange: 2600, lockCone: 0.42, lockTime: 1.0, prox: 14, dmg: 85 };
 export const GUN_RANGE = 1400;      // bullets fade after this distance
-export const ONLINE_MAX = 10;       // humans + bots in an online battle
+export const WORLD_SEATS = 12;      // bots fill the world up to this many jets
+export const WORLD_HUMANS = 24;     // most real players one world can hold (the host browser relays everyone)
+export const ROUND_KILLS = 40;      // first team to this many kills wins the round

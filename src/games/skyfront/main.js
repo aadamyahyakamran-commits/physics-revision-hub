@@ -1,5 +1,5 @@
-// SKYFRONT: arcade jet combat. Dogfight (endless waves), Training (target drones) and Online
-// (team battle in one shared world, bots fill the seats). Mouse aim or direct keyboard control,
+// SKYFRONT: arcade jet combat in ONE shared world. Everyone who opens the game, anywhere, joins the
+// same sky (one well-known PeerJS room); bots fill the empty seats. Two teams, rounds to 40 kills. Mouse aim or direct keyboard control,
 // inverted pitch by default (pull back / S = nose up).
 import * as THREE from 'three';
 import { mountHeader, esc, toast, coinToast, fmt } from '../../core/ui.js';
@@ -7,7 +7,7 @@ import { Account } from '../../core/account.js';
 import { Room } from '../../core/net.js';
 import { getQuality, getQualityName, setQuality, dropQuality, fpsWatch } from '../../core/quality.js';
 import { guardZoom, isTrackpad } from '../../core/input.js';
-import { AIRCRAFT, ORDER, TEAM, MSL, ONLINE_MAX } from './data.js';
+import { AIRCRAFT, ORDER, TEAM, MSL, WORLD_SEATS, WORLD_HUMANS, ROUND_KILLS } from './data.js';
 import { Flight, steerTo } from './flight.js';
 import { buildWorld } from './world.js';
 import { loadJets, makePlane, animatePlane, Particles } from './planes.js';
@@ -92,11 +92,11 @@ function spawn(pl, pos, heading, speed = null) {
 // ---------------------------------------------------------------- damage + kills
 function damage(by, pl, dmg, point, kind = 'gun') {
   if (pl.dead) return;
+  // bots hit real players a bit softer, so a crowd of them doesn't melt you
+  if (by?.kind === 'bot' && (pl.kind === 'me' || (pl.kind === 'remote' && !/\(bot\)$/.test(pl.name)))) dmg *= 0.55;
   // online: only the owner of a jet decides its damage; everyone else forwards the hit
   if (S.online && pl.kind === 'remote') { if (by === S.me || (S.host && by?.kind === 'bot')) S.room.send({ t: 'hit', to: pl.id, by: by?.id, dmg, k: kind }); if (by === S.me) onHitMarker(false); return; }
   if (S.online && !S.host && pl.kind === 'bot') return;
-  // bots go easy on the player early on: their damage scales with skill (wave 1 is ~40%)
-  if (pl === S.me && by?.pilot && !S.online) dmg *= 0.25 + 0.6 * by.pilot.skill;
   pl.hp -= dmg; pl.lastHit = by; pl.hitAt = S.t;
   if (pl === S.me) { S.dmgT = Math.min(1, S.dmgT + dmg / 40); S.shake = Math.max(S.shake, Math.min(1, dmg / 30)); audio.hurt(); }
   if (by === S.me) onHitMarker(pl.hp <= 0);
@@ -122,64 +122,52 @@ function onKill({ v, k, kind }) {
   feed(by ? `<b style="color:${TEAM[by.team].color}">${esc(by.name)}</b> <span class="wk">${kind === 'msl' ? '🚀' : kind === 'crash' ? '💥' : '✹'}</span> <b style="color:${TEAM[pl.team].color}">${esc(pl.name)}</b>` : `<b style="color:${TEAM[pl.team].color}">${esc(pl.name)}</b> crashed`);
   const G = S.game;
   if (by === S.me && pl !== S.me) {
-    G.kills++; G.streak++; G.score += 100 + Math.round(G.wave * 15);
-    const c = S.online ? 15 : 10; G.coins += c; Account.addCoins(c); coinToast(c, 'kill');
+    G.kills++; G.streak++; G.score += 100;
+    const c = 15; G.coins += c; Account.addCoins(c); coinToast(c, 'kill');
     const names = ['SPLASH ONE', 'DOUBLE KILL', 'TRIPLE KILL', 'MULTI KILL', 'UNSTOPPABLE'];
     banner(names[Math.min(names.length - 1, G.streak - 1)], '#ffd23a');
-    if (S.online) G.teamScore[S.me.team]++;
-  } else if (S.online && by && by.team !== pl.team && S.host) G.teamScore[by.team]++;
+  }
+  // the host keeps the official score (and sends it round); everyone else counts their own kills until it arrives
+  if (G && by && by.team !== pl.team && (S.host || by === S.me)) G.teamScore[by.team]++;
   if (pl === S.me) { S.deadT = 0; G.deaths++; G.streak = 0; S.mode = 'dead'; S.killer = by; }
 }
 
-// ---------------------------------------------------------------- game modes
+// ---------------------------------------------------------------- the world
+// There's one mode: everyone who opens Skyfront joins the same world. Real players are put on the
+// team with fewer humans; bots fill the seats nobody's using and step aside as people join.
 function clearPlanes() { for (const p of [...S.planes]) removePlane(p); missiles.clear(); S.me = null; S.lockTarget = null; }
-function startGame(type) {
-  clearPlanes(); S.preview = null; ui.querySelector('.results')?.remove();
-  S.game = { type, wave: 0, kills: 0, deaths: 0, streak: 0, score: 0, coins: 0, waveT: 0, teamScore: { a: 0, b: 0 }, best: 0, t: 0 };
+async function joinWorld() {
+  if (S.mode === 'joining') return;
+  clearPlanes(); S.preview = null;
+  S.mode = 'joining';
+  ui.innerHTML = `<div class="loading">Joining the world…</div>`;
+  S.game = { kills: 0, deaths: 0, streak: 0, bestStreak: 0, score: 0, coins: 0, teamScore: { a: 0, b: 0 }, t: 0 };
   localStorage.setItem('sky_pick', S.pick);
-  S.me = createPlane({ id: S.myId, name: Account.user?.name || 'Pilot', acId: S.pick, team: type === 'online' && Math.random() < 0.5 ? 'b' : 'a', kind: 'me' });
-  S.me.fl.assist = true;
-  if (type === 'online') respawnTeam(S.me); else spawn(S.me, new THREE.Vector3(0, 2400, 12500), 0);
+  audio.start();
+  await connect();
+  if (S.mode !== 'joining') return;            // left while connecting
+  if (!S.host) await new Promise(r => setTimeout(r, 1200));   // hear who's already flying first
+  const humans = { a: 0, b: 0 }, all = { a: 0, b: 0 };
+  for (const p of S.planes) { all[p.team]++; if (p.kind === 'remote' && !/\(bot\)$/.test(p.name)) humans[p.team]++; }
+  const team = humans.a !== humans.b ? (humans.a < humans.b ? 'a' : 'b') : all.a !== all.b ? (all.a < all.b ? 'a' : 'b') : (Math.random() < 0.5 ? 'a' : 'b');
+  S.me = createPlane({ id: S.myId, name: Account.user?.name || 'Pilot', acId: S.pick, team, kind: 'me' });
+  respawnTeam(S.me);
   S.mode = 'fly'; S.view = 0; S.deadT = 0;
   Account.update(d => { d.skyfront.sorties++; d.skyfront.plane = S.pick; });
   flyHud();
-  if (type === 'dogfight') nextWave();
-  if (type === 'training') { for (let i = 0; i < 4; i++) spawnDrone(i); banner('TRAINING', '#5ab8ff'); }
-  if (type === 'online') { connect(); banner('ONLINE BATTLE', '#5ab8ff'); }
-  lockMouse(); audio.start();
-}
-function enemySkill(w) { return Math.min(0.92, 0.18 + w * 0.085); }
-function nextWave() {
-  const G = S.game; G.wave++; G.waveT = 0; G.waveStart = G.t;
-  const n = Math.min(2 + G.wave, 8), sk = enemySkill(G.wave), me = S.me.fl;
-  const fwd = me.fwd(new THREE.Vector3()).setY(0).normalize(), right = new THREE.Vector3(-fwd.z, 0, fwd.x);
-  for (let i = 0; i < n; i++) {
-    const acId = ORDER[Math.floor(Math.random() * ORDER.length)];
-    const pl = createPlane({ id: 'e' + G.wave + '-' + i, name: BOT_NAMES[(G.wave * 3 + i) % BOT_NAMES.length], acId, team: 'b', kind: 'bot', skill: sk + (Math.random() - 0.5) * 0.1 });
-    const pos = me.pos.clone().addScaledVector(fwd, 4200 + Math.random() * 1500).addScaledVector(right, (i - (n - 1) / 2) * 380 + (Math.random() - 0.5) * 200);
-    pos.y = Math.max(me.pos.y + (Math.random() - 0.5) * 600, Math.max(0, world.height(pos.x, pos.z)) + 900);
-    spawn(pl, pos, Math.atan2(-fwd.x, fwd.z) + (Math.random() - 0.5) * 0.4);
-    pl.hp = pl.ac.hp * (0.7 + 0.3 * Math.min(1, (G.wave - 1) / 5));   // early waves go down a bit quicker
-  }
-  // wingmen join from wave 3
-  const want = G.wave >= 6 ? 2 : G.wave >= 3 ? 1 : 0;
-  const have = S.planes.filter(p => p.kind === 'bot' && p.team === 'a' && !p.dead).length;
-  for (let i = have; i < want; i++) {
-    const pl = createPlane({ id: 'w' + G.wave + '-' + i, name: ['Goose', 'Phoenix'][i] + ' (wingman)', acId: ORDER[i + 1], team: 'a', kind: 'bot', skill: 0.65 });
-    spawn(pl, me.pos.clone().addScaledVector(right, (i ? -1 : 1) * 160).addScaledVector(fwd, -140), me.heading());
-  }
-  banner(`WAVE ${G.wave}`, '#ff6a5a', `${n} bandits inbound`);
-  audio.blip(660, 0.15, 0.12); setTimeout(() => audio.blip(880, 0.2, 0.12), 160);
-}
-function spawnDrone(i) {
-  const pl = createPlane({ id: 'drone' + i + '-' + Math.random().toString(36).slice(2, 5), name: 'Drone ' + (i + 1), acId: ORDER[i % 4], team: 'b', kind: 'drone', skill: 0 });
-  const a = i / 4 * Math.PI * 2;
-  spawn(pl, new THREE.Vector3(Math.sin(a) * 2500, 2300 + i * 150, 9000 + Math.cos(a) * 2500), a + Math.PI / 2, 170);
-  pl.fl.throttle = 0.25;
+  banner(`YOU'RE ON ${TEAM[team].name.toUpperCase()}`, TEAM[team].color, S.online ? (S.host ? 'You opened the world · bots are flying with you' : 'Joined the world') : 'Offline · flying with bots');
+  if (S.host) fillBots();
+  lockMouse();
 }
 function endRun() {
   const G = S.game; if (!G || G.ended) return; G.ended = true;
-  Account.update(d => { const s = d.skyfront; s.kills += G.kills; s.deaths += G.deaths; s.bestStreak = Math.max(s.bestStreak || 0, G.bestStreak || 0); if (G.type === 'dogfight') s.bestWave = Math.max(s.bestWave || 0, G.wave); });
+  Account.update(d => { const s = d.skyfront; s.kills += G.kills; s.deaths += G.deaths; s.bestStreak = Math.max(s.bestStreak || 0, G.bestStreak || 0); });
+}
+function onRound({ w }) {
+  const G = S.game; if (!G) return;
+  G.teamScore = { a: 0, b: 0 };
+  banner(`${TEAM[w].name.toUpperCase()} WINS THE ROUND`, TEAM[w].color, 'Scores reset · keep flying');
+  if (S.me && S.me.team === w) { Account.update(d => { d.skyfront.wins++; }); Account.addCoins(50); coinToast(50, 'round win'); G.coins += 50; }
 }
 
 // ---------------------------------------------------------------- online
@@ -187,29 +175,42 @@ const QS = new URLSearchParams(location.search);
 const WORLD_CODE = (QS.get('world') || 'SKY2').toUpperCase();
 async function connect() {
   const room = new Room('skyfront2');
-  try { await room.join(WORLD_CODE, { name: S.me.name }); S.host = false; }
-  catch { try { await room.host(ONLINE_MAX, WORLD_CODE); S.host = true; } catch { S.online = false; S.host = true; toast('Couldn\'t reach the online world, playing with bots'); fillBots(); return; } }
-  if (S.mode === 'menu') { room.close(); return; }
+  let full = false;
+  try { await room.join(WORLD_CODE, { name: Account.user?.name || 'Pilot' }); S.host = false; }
+  catch (e) {
+    full = /full/i.test(e?.message || '');
+    try { if (full) throw e; await room.host(WORLD_HUMANS, WORLD_CODE); S.host = true; }
+    catch { S.online = false; S.host = true; toast(full ? 'The world is full right now, flying with bots offline' : 'Couldn\'t reach the world, flying with bots offline'); return; }
+  }
+  if (S.mode !== 'joining' && S.mode !== 'fly') { room.close(); return; }
   S.room = room; S.online = true; S.myId = S.host ? room.id : room.myId; if (S.me) S.me.id = S.myId;
   // pick the smaller team
   room.on('msg', onMsg);
   room.on('leave', id => { const p = S.planes.find(q => q.id === id); if (p) removePlane(p); });
-  room.on('hostleft', () => { S.online = false; S.room = null; for (const p of [...S.planes]) if (p.kind === 'remote') removePlane(p); setTimeout(() => S.game?.type === 'online' && connect(), 400 + Math.random() * 1500); });
-  if (S.host) fillBots();
-  toast(S.host ? 'Hosting the online world' : 'Joined the online world');
+  room.on('hostleft', () => {
+    // whoever opened the world left: someone else takes over (first to grab it), bots come back with them
+    S.online = false; S.room = null; for (const p of [...S.planes]) if (p.kind === 'remote') removePlane(p);
+    setTimeout(async () => { if (S.mode === 'menu' || !S.game) return; await connect(); if (S.host) { fillBots(); toast('You\'re now hosting the world'); } }, 400 + Math.random() * 1500);
+  });
 }
 function fillBots() {
   if (!S.host) return;
-  const humans = S.planes.filter(p => p.kind === 'me' || p.kind === 'remote').length;
+  const humans = S.planes.filter(p => p.kind === 'me' || (p.kind === 'remote' && !/\(bot\)$/.test(p.name))).length;
   const bots = S.planes.filter(p => p.kind === 'bot');
-  const want = Math.max(0, ONLINE_MAX - humans);
+  const want = Math.max(0, WORLD_SEATS - humans);
   while (bots.length < want) {
     const c = { a: 0, b: 0 }; for (const p of S.planes) c[p.team]++;
     const team = c.a <= c.b ? 'a' : 'b';
     const pl = createPlane({ id: 'bot-' + S.myId.slice(-4) + '-' + Math.random().toString(36).slice(2, 6), name: BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)] + ' (bot)', acId: ORDER[Math.floor(Math.random() * 4)], team, kind: 'bot', skill: 0.35 + Math.random() * 0.35 });
     respawnTeam(pl); bots.push(pl);
   }
-  while (bots.length > want) removePlane(bots.pop());
+  while (bots.length > want) {
+    // step a bot aside from whichever team is bigger, so the sides stay even
+    const c = { a: 0, b: 0 }; for (const p of S.planes) c[p.team]++;
+    const big = c.a > c.b ? 'a' : 'b';
+    const i = Math.max(0, bots.findIndex(b => b.team === big));
+    removePlane(bots.splice(i, 1)[0]);
+  }
 }
 function respawnTeam(pl) {
   const side = pl.team === 'a' ? 1 : -1;
@@ -231,12 +232,13 @@ function applyState(s) {
 function onMsg(m) {
   switch (m.t) {
     case 'st': applyState(m.s); break;
-    case 'bots': if (!S.host) for (const s of m.l) applyState(s); break;
+    case 'bots': if (!S.host) { for (const s of m.l) applyState(s); const ids = new Set(m.l.map(b => b.id)); for (const p of [...S.planes]) if (p.kind === 'remote' && /\(bot\)$/.test(p.name) && !ids.has(p.id)) removePlane(p); } break;
     case 'hit': { const pl = S.planes.find(p => p.id === m.to); if (pl && (pl.kind === 'me' || (pl.kind === 'bot' && S.host))) damage(S.planes.find(p => p.id === m.by) || null, pl, m.dmg, null, m.k); break; }
     case 'kill': onKill(m); break;
     case 'msl': { const pl = S.planes.find(p => p.id === m.id), tg = S.planes.find(p => p.id === m.to); if (pl) missiles.fire(pl, tg, false); break; }
     case 'flare': { const pl = S.planes.find(p => p.id === m.id); if (pl) missiles.flare(pl); break; }
     case 'score': if (!S.host && S.game) S.game.teamScore = m.s; break;
+    case 'round': onRound(m); break;
   }
 }
 
@@ -255,7 +257,7 @@ addEventListener('keydown', e => {
     if (e.code === 'KeyM') { audio.setMuted(!audio.muted); toast(audio.muted ? 'Sound off' : 'Sound on'); }
     if ((e.code === 'Escape' || e.code === 'KeyP') && S.mode === 'fly') pause();
   } else if (S.mode === 'paused' && (e.code === 'Escape' || e.code === 'KeyP')) resume();
-  else if (S.mode === 'menu' && e.code === 'Enter') startGame('dogfight');
+  else if (S.mode === 'menu' && e.code === 'Enter') joinWorld();
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; mouse.l = mouse.r = false; });
@@ -362,7 +364,7 @@ function simulate(dt) {
   if (me && !me.dead && S.mode === 'fly') { playerControls(dt); targeting(dt); }
   if (me && !me.dead && S.autopilot) { if (!S.ap) { S.ap = new Pilot(me, 0.95); S.ap.fearless = true; me.fl.speedK = 1; } S.ap.update(dt, { planes: S.planes, world, missiles, flare: dropFlares, canShoot: true }); Object.assign(me.ctrl, S.ap.out); if (S.ap.wantMissile && S.lockT >= 1) fireMissile(me); }
   const G0 = S.game;
-  const ctx = { planes: S.planes, world, missiles, flare: dropFlares, canShoot: !(G0?.type === 'dogfight' && G0.t - (G0.waveStart || 0) < 5), playerBias: 0.85 };
+  const ctx = { planes: S.planes, world, missiles, flare: dropFlares, canShoot: true, playerBias: 0.85 };
   // out of the fight for a few seconds = the hull patches itself up
   if (me && !me.dead && S.t - (me.hitAt || -99) > 8 && me.hp < me.ac.hp) me.hp = Math.min(me.ac.hp, me.hp + dt * 6);
   for (const pl of S.planes) {
@@ -409,17 +411,12 @@ function simulate(dt) {
   const G = S.game;
   if (G && S.mode !== 'menu') {
     G.t += dt;
-    G.bestStreak = Math.max(G.bestStreak || 0, G.streak);
-    if (G.type === 'dogfight' && S.mode === 'fly') {
-      const enemies = S.planes.filter(p => p.team === 'b' && !p.dead).length;
-      if (enemies === 0) {
-        G.waveT += dt;
-        if (G.waveT > 0.05 && !G.cleared) { G.cleared = true; const c = 20 + G.wave * 5; G.coins += c; G.score += 250 * G.wave; Account.addCoins(c); coinToast(c, 'wave clear'); banner(`WAVE ${G.wave} CLEAR`, '#6dffb0', 'Repaired and rearmed'); me.hp = Math.min(me.ac.hp, me.hp + me.ac.hp * 0.5); me.msl = me.ac.msl.n; me.vis.missiles.forEach(m => m.visible = true); me.flares = me.ac.flares; }
-        if (G.waveT > 5) { G.cleared = false; for (const p of [...S.planes]) if (p.dead && p.team === 'b') removePlane(p); nextWave(); }
-      }
+    G.bestStreak = Math.max(G.bestStreak, G.streak);
+    if (S.host) {
+      for (const p of S.planes) if (p.kind === 'bot' && p.dead && p.deadT > 5) respawnTeam(p);
+      const w = G.teamScore.a >= ROUND_KILLS ? 'a' : G.teamScore.b >= ROUND_KILLS ? 'b' : null;
+      if (w) { const m = { t: 'round', w }; if (S.online) S.room.send(m); onRound(m); }
     }
-    if (G.type === 'training') for (const p of [...S.planes]) if (p.kind === 'drone' && p.dead && p.deadT > 6) { const i = +p.name.slice(-1) - 1; removePlane(p); spawnDrone(i); }
-    if (G.type === 'online' && S.host) for (const p of S.planes) if (p.kind === 'bot' && p.dead && p.deadT > 5) respawnTeam(p);
   }
 }
 
@@ -534,9 +531,9 @@ function updateDom(dt) {
   const G = S.game;
   let f = false; for (const x of S.feed) { x.t -= dt; if (x.t <= 0) f = true; } if (f) { S.feed = S.feed.filter(x => x.t > 0); hudEls.feed.innerHTML = S.feed.map(x => `<div>${x.html}</div>`).join(''); }
   let main = '', sub = '';
-  if (G.type === 'dogfight') { const left = S.planes.filter(p => p.team === 'b' && !p.dead).length; main = `WAVE ${G.wave}`; sub = `${left} bandit${left === 1 ? '' : 's'} left · ${G.kills} kills · ${fmt(G.score)} pts`; }
-  else if (G.type === 'training') { main = 'TRAINING'; sub = `${G.kills} drones down · the targets don't shoot back`; }
-  else { main = `<span style="color:${TEAM.a.color}">${G.teamScore.a}</span> · <span style="color:${TEAM.b.color}">${G.teamScore.b}</span>`; sub = `${S.online ? (S.host ? 'hosting' : 'online') : 'connecting…'} · you're on ${TEAM[S.me.team].name} · ${G.kills} kills`; }
+  const n = S.planes.filter(p => p.kind === 'me' || (p.kind === 'remote' && !/\(bot\)$/.test(p.name))).length, nb = S.planes.length - n;
+  main = `<span style="color:${TEAM.a.color}">${G.teamScore.a}</span> <small>first to ${ROUND_KILLS}</small> <span style="color:${TEAM.b.color}">${G.teamScore.b}</span>`;
+  sub = S.mode === 'dead' ? `Respawning in ${Math.max(0, Math.ceil(4 - S.deadT))}…` : `${n} pilot${n === 1 ? '' : 's'} + ${nb} bot${nb === 1 ? '' : 's'} in the world${S.online ? '' : ' (offline)'} · you're ${TEAM[S.me.team].name} · ${G.kills} kills`;
   if (hudEls.main.innerHTML !== main) hudEls.main.innerHTML = main;
   if (hudEls.sub.textContent !== sub) hudEls.sub.textContent = sub;
 }
@@ -551,14 +548,10 @@ function showHangar() {
   ui.innerHTML = `
   <div class="hangar"><div class="hl">
     <h1>SKY<span>FRONT</span></h1>
-    <p class="sub">Arcade jet combat. Point, shoot, survive the next wave.</p>
+    <p class="sub">One sky for everyone. Every player who opens Skyfront flies in the same world, with bots filling the empty seats. Two teams, first to ${ROUND_KILLS} kills takes the round.</p>
     <div class="acs">${ORDER.map(id => `<button class="ac ${id === S.pick ? 'on' : ''}" data-ac="${id}"><b>${AIRCRAFT[id].short}</b><span>${AIRCRAFT[id].role}</span></button>`).join('')}</div>
     <div class="acinfo"></div>
-    <div class="modes">
-      <button class="mode go" data-m="dogfight"><b>DOGFIGHT</b><span>Endless waves of bandits${sd.bestWave ? ` · best wave ${sd.bestWave}` : ''}</span></button>
-      <button class="mode" data-m="training"><b>TRAINING</b><span>Target drones, no pressure</span></button>
-      <button class="mode" data-m="online"><b>ONLINE BATTLE</b><span>Team vs team with real players + bots</span></button>
-    </div>
+    <button class="mode go fly" id="fly"><b>FLY</b><span>Join the world · real players + bots</span></button>
     <div class="setts">
       <label><input type="checkbox" id="s-inv" ${SET.invert ? 'checked' : ''}> Inverted pitch keys (S = nose up)</label>
       <label><input type="checkbox" id="s-maim" ${SET.mouseAim ? 'checked' : ''}> Mouse aim</label>
@@ -567,7 +560,7 @@ function showHangar() {
       <label class="sl">Mouse speed <input type="range" id="s-sens" min="0.4" max="2.5" step="0.1" value="${SET.sens}"></label>
       <label class="sl">Graphics <select id="s-q">${['auto', 'low', 'medium', 'high'].map(q => `<option ${getQualityName() === q ? 'selected' : ''}>${q}</option>`).join('')}</select></label>
     </div>
-    <div class="stats"><div><b>${fmt(sd.kills)}</b><span>kills</span></div><div><b>${fmt(sd.sorties)}</b><span>flights</span></div><div><b>${sd.bestWave || 0}</b><span>best wave</span></div><div><b>${sd.bestStreak || 0}</b><span>best streak</span></div></div>
+    <div class="stats"><div><b>${fmt(sd.kills)}</b><span>kills</span></div><div><b>${fmt(sd.sorties)}</b><span>flights</span></div><div><b>${sd.wins || 0}</b><span>rounds won</span></div><div><b>${sd.bestStreak || 0}</b><span>best streak</span></div></div>
     <div class="keys show inline">${controlsHTML()}</div>
   </div></div>`;
   const info = () => {
@@ -578,7 +571,7 @@ function showHangar() {
   };
   info();
   ui.querySelectorAll('.ac').forEach(b => b.onclick = () => { S.pick = b.dataset.ac; localStorage.setItem('sky_pick', S.pick); ui.querySelectorAll('.ac').forEach(x => x.classList.toggle('on', x === b)); info(); setPreview(S.pick); });
-  ui.querySelectorAll('.mode').forEach(b => b.onclick = () => startGame(b.dataset.m));
+  ui.querySelector('#fly').onclick = joinWorld;
   const ck = (id, k) => ui.querySelector(id).onchange = e => { SET[k] = e.target.checked; saveSet(); if (k === 'invert') ui.querySelectorAll('.keys').forEach(x => x.innerHTML = controlsHTML()); };
   ck('#s-inv', 'invert'); ck('#s-maim', 'mouseAim'); ck('#s-assist', 'assist'); ck('#s-invm', 'invMouse');
   ui.querySelector('#s-sens').oninput = e => { SET.sens = +e.target.value; saveSet(); };
@@ -602,7 +595,7 @@ function pause() {
       <label class="sl">Mouse speed <input type="range" id="p-sens" min="0.4" max="2.5" step="0.1" value="${SET.sens}"></label>
     </div>
     <div class="keys show inline">${controlsHTML()}</div>
-    <button class="btn" id="p-quit">Back to hangar</button></div>`;
+    <button class="btn" id="p-quit">Leave the world</button></div>`;
   ui.appendChild(p);
   p.querySelector('#p-res').onclick = resume;
   p.querySelector('#p-quit').onclick = () => { endRun(); showHangar(); };
@@ -612,36 +605,15 @@ function pause() {
 }
 function resume() { ui.querySelector('.pause')?.remove(); S.mode = 'fly'; lockGrace = true; lockMouse(); setTimeout(() => lockGrace = false, 600); if (hudEls) ui.querySelectorAll('.keys').forEach(x => x.innerHTML = controlsHTML()); }
 function deathScreen() {
-  const G = S.game;
-  if (G.type === 'online' || G.type === 'training') {
-    // respawn after a short wait
-    if (S.deadT > 4) { S.mode = 'fly'; if (G.type === 'online') respawnTeam(S.me); else spawn(S.me, new THREE.Vector3(0, 2400, 12500), 0); banner('BACK IN THE FIGHT', '#5ab8ff'); }
-    return;
-  }
-  if (S.deadT > 3.2 && !ui.querySelector('.results')) {
-    endRun();
-    if (document.pointerLockElement) document.exitPointerLock();
-    const sd = Account.data.skyfront;
-    const r = document.createElement('div'); r.className = 'results';
-    r.innerHTML = `<div class="pbox"><h2>Shot down</h2>
-      <p class="sub">${S.killer && S.killer !== S.me ? `by <b>${esc(S.killer.name)}</b> in a ${AIRCRAFT[S.killer.acId].short}` : 'You hit the ground.'}</p>
-      <div class="stats"><div><b>${G.wave}</b><span>wave</span></div><div><b>${G.kills}</b><span>kills</span></div><div><b>${fmt(G.score)}</b><span>score</span></div><div><b>+${G.coins}</b><span>coins</span></div></div>
-      ${G.wave >= (sd.bestWave || 0) && G.wave > 1 ? '<p class="best">New best wave!</p>' : ''}
-      <div class="row"><button class="btn go" id="r-again">Fly again</button><button class="btn" id="r-hangar">Hangar</button></div></div>`;
-    ui.appendChild(r);
-    r.querySelector('#r-again').onclick = () => startGame('dogfight');
-    r.querySelector('#r-hangar').onclick = showHangar;
-  }
+  // back in after a few seconds, on your team's side of the map
+  if (S.deadT > 4) { S.mode = 'fly'; respawnTeam(S.me); banner('BACK IN THE FIGHT', TEAM[S.me.team].color); }
 }
 
 // ---------------------------------------------------------------- loop
 let last = performance.now();
 const watch = fpsWatch(Q, () => { dropQuality(); toast('Lowered graphics to keep it smooth'); });
-function frame(now) {
-  requestAnimationFrame(frame);
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
-  if (S.mode === 'loading') return;
-  watch();
+// world simulation + networking, separate from drawing so it can keep running in a background tab
+function step(dt) {
   if (S.mode !== 'paused') {
     acc += dt; let n = 0;
     while (acc >= STEP && n < 8) { simulate(STEP); acc -= STEP; n++; }
@@ -654,6 +626,20 @@ function frame(now) {
     // online: send our state ~15 times a second, the host sends its bots too
     if (S.online && S.me) { S.netT -= dt; if (S.netT <= 0) { S.netT = 1 / 15; S.room.send({ t: 'st', s: pack(S.me) }); if (S.host) { S.room.send({ t: 'bots', l: S.planes.filter(p => p.kind === 'bot').map(pack) }); if ((S.t * 15 | 0) % 15 === 0) S.room.send({ t: 'score', s: S.game.teamScore }); } } if (S.host && (S.t * 2 | 0) !== ((S.t - dt) * 2 | 0)) fillBots(); for (const p of [...S.planes]) if (p.kind === 'remote' && performance.now() - p.seen > 6000) removePlane(p); }
   }
+}
+// Background tabs stop requestAnimationFrame. A worker's timer keeps ticking, so if the browser
+// hosting the world is hidden, its bots keep flying and everyone else keeps getting updates.
+let lastBg = performance.now();
+try {
+  const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 33)'], { type: 'text/javascript' })));
+  w.onmessage = () => { const now = performance.now(); if (document.hidden && S.mode !== 'loading') { step(Math.min(0.1, (now - lastBg) / 1000)); last = now; } lastBg = now; };
+} catch {}
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (S.mode === 'loading') return;
+  watch();
+  step(dt);
   updateCamera(dt);
   renderer.render(scene, camera);
   // HUD
@@ -695,4 +681,4 @@ function frame(now) {
   addEventListener('beforeunload', () => { if (S.game && S.mode !== 'menu') endRun(); });
 })();
 
-window.__sky = { S, SET, keys, mouse, startGame, showHangar, camera, get crash() { return crash; }, get fx() { return fx; }, get guns() { return guns; }, get missiles() { return missiles; }, damage, aimDir, setAim: (y, p) => { S.aimYaw = y; S.aimPitch = p; } };
+window.__sky = { S, SET, keys, mouse, joinWorld, showHangar, camera, get crash() { return crash; }, get fx() { return fx; }, get guns() { return guns; }, get missiles() { return missiles; }, damage, aimDir, setAim: (y, p) => { S.aimYaw = y; S.aimPitch = p; } };
