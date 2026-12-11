@@ -186,7 +186,7 @@ body { overflow: hidden; background: #07080c; }
 .suit { left: 30px; bottom: 30px; width: 250px; }
 .suit .kv { display: flex; gap: 10px; align-items: baseline; font-size: 12px; line-height: 1.75; position: relative; }
 .suit .kv span { width: 42px; opacity: .65; } .suit .kv b { font-weight: 700; }
-.suit .ab { border: 0; background: none; width: auto; height: auto; border-radius: 0; display: flex; overflow: visible; font: inherit; place-items: unset; }
+.suit .ab { border: 0; background: none; width: auto; height: auto; border-radius: 0; display: flex; overflow: visible; font: inherit; place-items: unset; line-height: 1.75; font-size: 12px; }
 .suit .ab span { color: var(--c); opacity: 1; font-weight: 700; } .suit .ab .abn { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; opacity: .85; }
 .suit .ab em { position: static; font: 700 11px var(--mono); font-style: normal; color: var(--warn); } .suit .ab.ready em { color: var(--mint2); }
 .suit .ab .cd { position: absolute; left: 52px; right: 0; bottom: 1px; top: auto; height: 2px; background: var(--c); opacity: .7; }

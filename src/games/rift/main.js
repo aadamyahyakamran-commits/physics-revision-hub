@@ -8,7 +8,7 @@ import { AGENTS, WEAPONS, PRIMARIES, SECONDARIES, MELEES, SKINS, skinById, RARIT
 import { buildMap } from './maps.js';
 import { World } from './world.js';
 import { Match, makeBots } from './game.js';
-import { FX, snd, audioCtx } from './fx.js';
+import { FX, Casings, snd, audioCtx } from './fx.js';
 import { makeCharacter, setRigGun, animateRig, makeGun, makeViewmodel, tickSkins } from './models.js';
 import { skinTexture } from './textures.js';
 import * as R3 from './rig3d.js';
@@ -16,6 +16,8 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { createChat } from './chat.js';
 import { warmBaked, bakedProgress } from './bakedmap.js';
 import './style.css';
@@ -40,13 +42,50 @@ const vmScene = new THREE.Scene();
 const vmCam = new THREE.PerspectiveCamera(62, 1, 0.01, 10);
 vmScene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 2.2));
 const vmSun = new THREE.DirectionalLight(0xffffff, 1.4); vmSun.position.set(1, 2, 1); vmScene.add(vmSun);
-let composer = null, bloom = null, renderPass = null;
-if (Q.level !== 'low') {
+let composer = null, bloom = null, renderPass = null, gradePass = null;
+// viewmodel drawn inside the post chain so bloom and the grade hit the gun and hands too
+class VMPass extends Pass {
+  constructor() { super(); this.needsSwap = false; }
+  render(r, writeBuffer, readBuffer) {
+    if (!G.vm?.visible) return;
+    r.setRenderTarget(this.renderToScreen ? null : readBuffer);
+    const ac = r.autoClear; r.autoClear = false; r.clearDepth(); vmCam.fov = 62; vmCam.updateProjectionMatrix();
+    r.render(vmScene, vmCam); r.autoClear = ac;
+  }
+}
+// film-style grade in display space: contrast, cool shadows / warm highlights, vignette, grain, edge fringing
+const GradeShader = {
+  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uCA: { value: 1 }, uGrain: { value: 1 }, uHurt: { value: 0 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float uTime, uCA, uGrain, uHurt; varying vec2 vUv;
+    float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)) + uTime * 61.7) * 43758.5453); }
+    void main(){
+      vec2 d = vUv - 0.5; float r2 = dot(d, d);
+      vec3 c;
+      if (uCA > 0.0) { vec2 o = d * 0.006 * uCA * r2 * 4.0; c = vec3(texture2D(tDiffuse, vUv + o).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - o).b); }
+      else c = texture2D(tDiffuse, vUv).rgb;
+      float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      c = mix(vec3(l), c, 0.86);                                   // a little desaturated
+      c = mix(c, c * c * (3.0 - 2.0 * c), 0.32);                    // s-curve contrast
+      c *= mix(vec3(0.9, 1.0, 1.06), vec3(1.05, 1.0, 0.93), smoothstep(0.15, 0.75, l)); // teal shadows, warm highlights
+      c = max(c - 0.012, 0.0) * 1.012;                              // deeper blacks
+      c *= 1.0 - smoothstep(0.12, 0.62, r2 * 1.6) * 0.42;           // vignette
+      c = mix(c, vec3(0.55, 0.02, 0.02), uHurt * smoothstep(0.05, 0.4, r2) * 0.6);
+      c += (h(vUv * 913.0) - 0.5) * 0.035 * uGrain;                 // grain
+      gl_FragColor = vec4(c, 1.0);
+    }`,
+};
+function buildComposer() {
   composer = new EffectComposer(renderer);
   renderPass = new RenderPass(scene, camera); composer.addPass(renderPass);
-  bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), Q.level === 'high' ? 0.55 : 0.4, 0.5, 0.82); composer.addPass(bloom);
+  composer.addPass(new VMPass());
+  bloom = null;
+  if (Q.level !== 'low') { bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.35, 0.4, 0.85); composer.addPass(bloom); }
   composer.addPass(new OutputPass());
+  gradePass = new ShaderPass(GradeShader); gradePass.uniforms.uCA.value = Q.level === 'low' ? 0 : 1; gradePass.uniforms.uGrain.value = 1;
+  composer.addPass(gradePass);
 }
+buildComposer();
 function resize() { const w = stage.clientWidth, h = stage.clientHeight; renderer.setSize(w, h); composer?.setSize(w, h); camera.aspect = vmCam.aspect = w / h; camera.updateProjectionMatrix(); vmCam.updateProjectionMatrix(); }
 addEventListener('resize', resize); resize();
 
@@ -116,6 +155,7 @@ addEventListener('keydown', e => {
     if (e.code === 'KeyQ') G.match.useAbility(me, 'q');
     if (e.code === 'KeyE') G.match.useAbility(me, 'e');
     if (e.code === 'KeyV') G.match.thirdPerson = !G.match.thirdPerson;
+    if (e.code === 'KeyH' || e.code === 'KeyG') { if (!G.match.useMed(me)) snd.empty(); }
   }
   if (e.code === 'Tab' && G.match) e.preventDefault();
 });
@@ -170,16 +210,27 @@ function startMatch(cfg, roster, myId, isAuthority) {
   const indoor = !!G.map.def.indoor; vmSun.intensity = indoor ? 0.7 : 1.4;
   vmScene.clear(); vmScene.add(new THREE.HemisphereLight(0xffffff, 0x445566, indoor ? 0.55 : 2.2), vmSun);
   renderer.toneMappingExposure = indoor ? 0.75 : 1.05;
-  if (bloom) { bloom.strength = indoor ? 0.14 : (Q.level === 'high' ? 0.55 : 0.4); bloom.threshold = indoor ? 1.1 : 0.82; bloom.radius = indoor ? 0.15 : 0.5; }
+  if (bloom) { bloom.strength = indoor ? 0.32 : (Q.level === 'high' ? 0.55 : 0.4); bloom.threshold = indoor ? 0.86 : 0.82; bloom.radius = indoor ? 0.35 : 0.5; }
   if (R3.ready && R3.hasFPArms()) { G.fpRig = R3.makeFPRig(me.agent, cfg.mode === 'ffa' ? 'a' : me.team); G.vm = G.fpRig.root; vmScene.add(G.fpRig.arms); }
   else if (R3.ready) { G.fpRig = R3.makeFPArms(me.agent, cfg.mode === 'ffa' ? 'a' : me.team); G.vm = G.fpRig.root; }
   else { G.fpRig = null; G.vm = makeViewmodel(me.agent); }
   vmScene.add(G.vm);
+  G.casings = new Casings(vmScene);
   vmScene.environment = scene.environment;
   refreshVM();
   m.onSwitch = a => { if (a.local) refreshVM(); };
   m.vmMuzzle = () => { scene.updateMatrixWorld(); const p = G.vmGun.userData.muzzle.getWorldPosition(new THREE.Vector3()); return vmToWorld(p); };
-  m.onLocalShot = w => { snd.shot(w.id, 1); G.kick = Math.min(1, G.kick + (w.id === 'sniper' ? 1 : 0.35)); G.fx.flash(G.vmGun.userData.muzzle); };
+  m.onLocalShot = w => {
+    snd.shot(w.id, 1); G.kick = Math.min(1, G.kick + (w.id === 'sniper' ? 1 : 0.35)); G.fx.flash(G.vmGun.userData.muzzle);
+    G.fx.muzzleLight(m.vmMuzzle(), w.id === 'sniper' || w.id === 'shotgun' ? 1.6 : 1);
+    // brass out of the ejection port, light on the hands
+    vmScene.updateMatrixWorld();
+    const mz = G.vmGun.userData.muzzle, gq = G.vmGun.getWorldQuaternion(new THREE.Quaternion());
+    const port = mz.localToWorld(new THREE.Vector3(0.015, 0.02, Math.abs(mz.position.z) * 0.62));
+    G.casings.eject(port, new THREE.Vector3(1, 0.2, 0.15).applyQuaternion(gq), new THREE.Vector3(0, 1, 0).applyQuaternion(gq));
+    G.casings.muzzle(mz.getWorldPosition(new THREE.Vector3()));
+    G.shake = Math.min(1, (G.shake || 0) + (w.id === 'sniper' || w.id === 'shotgun' ? 0.5 : 0.12));
+  };
   m.onLocalSwing = (w, hit) => { G.kick = Math.min(1, G.kick + 0.2); };
   m.onLocalHit = (to, dmg, head) => { head ? snd.head() : snd.hit(); flashHit(head); };
   m.onLocalHurt = (from, dmg) => { snd.hurt(); const h = G.hud?.querySelector('.hurt'); if (h) { h.classList.add('on'); setTimeout(() => h.classList.remove('on'), 80); } };
@@ -283,7 +334,7 @@ function buildHUD() {
     <div class="marks"></div>
     <div class="killban"><b></b><span></span></div>
     <div class="tpanel hull"><span class="tag">HULL</span><div class="hrow"><span>SUIT INTEGRITY</span><em class="hstate">NOMINAL</em></div><div class="segs">${'<i></i>'.repeat(20)}</div><div class="hnum"><b class="hpnum">100</b><span>/ 100</span><em class="shv"></em></div><div class="bar sh"><i style="width:0"></i></div></div>
-    <div class="tpanel suit"><span class="tag">SUIT</span><div class="kv"><span>SPD</span><b class="vspd">0.0 m/s</b></div><div class="kv"><span>ALT</span><b class="valt">0.0 m</b></div><div class="kv"><span>MODE</span><b class="vmode">STILL</b></div>
+    <div class="tpanel suit"><span class="tag">SUIT</span><div class="kv"><span>SPD</span><b class="vspd">0.0 m/s</b></div><div class="kv"><span>ALT</span><b class="valt">0.0 m</b></div><div class="kv"><span>MODE</span><b class="vmode">STILL</b></div><div class="kv med"><span>MED</span><b class="vmed">1/3 [H]</b></div>
       ${['q', 'e'].map(k => `<div class="kv ab" data-k="${k}" style="--c:${col}"><span>${k.toUpperCase()}</span><b class="abn">${esc(ag[k].name.toUpperCase())}</b><em></em><div class="cd"></div></div>`).join('')}</div>
     <div class="tpanel wpn"><span class="tag">ARMS</span><div class="slots"><span class="s1">1 PRIMARY</span><span class="s2">2 SIDEARM</span><span class="s3">3 MELEE</span></div><div class="wname"></div><div class="ammo"><b>0</b><span>/0</span></div><div class="wstate">READY</div></div>
     <div class="perf"></div>
@@ -341,6 +392,7 @@ function updateHUD(dt) {
     el.querySelector('em').textContent = me.cd[k] > 0 ? Math.ceil(me.cd[k]) + 's' : 'READY';
     el.classList.toggle('ready', me.cd[k] <= 0);
   }
+  { const vm = h.querySelector('.vmed'); if (vm) { vm.textContent = `${me.med || 0}/3 [H]`; vm.parentElement.classList.toggle('ready', (me.med || 0) > 0 && me.hp < 100); } }
   { const mv = me.mover, sp = mv.hspeed();
     h.querySelector('.vspd').textContent = sp.toFixed(1) + ' m/s';
     h.querySelector('.valt').textContent = Math.max(0, mv.p[1]).toFixed(1) + ' m';
@@ -372,7 +424,7 @@ function updateHUD(dt) {
       h.querySelector('.otext').textContent = tdmMode ? 'Eliminate hostiles' : (mine >= best && mine > 0 ? 'Hold the lead' : 'Top the board');
       h.querySelector('.oval').textContent = `${String(mine).padStart(2, '0')}/${m.limit}`;
       h.querySelector('.obar i').style.width = Math.min(100, mine / m.limit * 100) + '%';
-      h.querySelector('.perf').textContent = `FPS ${Math.round(perfFps)}  ·  ${m.actors.length} SIGNALS  ·  ${G.room ? 'LINK P2P' : 'LINK LOCAL'}`; }
+      h.querySelector('.perf').textContent = `FPS ${Math.round(perfFps)}  ·  ${m.actors.length} SIGNALS  ·  ${G.room ? (G.room.transport === 'relay' ? 'LINK RELAY' : 'LINK P2P') : 'LINK LOCAL'}`; }
     h.querySelector('.feed').innerHTML = m.feed.filter(f => m.time - f.t < 7).map(f => `<div class="${f.mine ? 'mine' : ''}"><span class="${m.cfg.mode === 'ffa' ? 'F' : f.kt === 'a' ? 'A' : 'B'}">${esc(f.k)}</span><span>${f.head ? '<span class="hs">◎</span>' : ''}${esc(WEAPONS[f.w]?.name || f.w)}</span><span class="${m.cfg.mode === 'ffa' ? 'F' : f.vt === 'a' ? 'A' : 'B'}">${esc(f.v)}</span></div>`).join('');
     h.querySelector('.deadwrap').innerHTML = me.dead ? `<div class="dead"><div><b>ELIMINATED</b>Respawning in ${Math.max(0, me.respawnT).toFixed(1)}s</div></div>` : '';
   }
@@ -436,7 +488,7 @@ function showEnd() {
 // ---------------- local per-frame update
 const STEP = 1 / 120;
 let acc = 0, last = performance.now(), netT = 0;
-const watch = fpsWatch(Q, () => { dropQuality(); Q = getQuality(); renderer.setPixelRatio(Math.min(devicePixelRatio * Q.pixelRatio, Q.maxPR)); toast('Graphics switched to Low for smoother play'); });
+const watch = fpsWatch(Q, () => { dropQuality(); Q = getQuality(); renderer.setPixelRatio(Math.min(devicePixelRatio * Q.pixelRatio, Q.maxPR)); if (bloom) { composer.removePass(bloom); bloom = null; } gradePass.uniforms.uCA.value = 0; toast('Graphics switched to Low for smoother play'); });
 function gameFrame(dt) {
   const m = G.match, me = m.me;
   const s = settings();
@@ -464,6 +516,7 @@ function gameFrame(dt) {
   for (const a of m.actors) if (!a.local) a.mover.events.length = 0;
   m.animate(dt);
   G.fx.update(dt);
+  G.casings?.update(dt);
   tickSkins(m.time);
   for (const r of G.map.def.padMeshes) r.position.y += Math.sin(m.time * 4) * 0.004;
   // camera
@@ -489,6 +542,7 @@ function gameFrame(dt) {
   } else camera.position.set(eye[0], eye[1] - G.dip + (mv.grounded ? Math.sin(G.bob * 2) * 0.025 : 0), eye[2]);
   if (me.dead) { camera.position.y += Math.min(2, (3 - me.respawnT) * 1.5); }
   camera.rotation.set(G.look.pitch + me.recoil - G.lean, G.look.yaw, G.roll, 'YXZ');
+  if (G.shake > 0.002) { const k = G.shake * G.shake * 0.012; camera.rotation.x += (Math.random() - 0.5) * k; camera.rotation.y += (Math.random() - 0.5) * k; G.shake *= Math.exp(-dt * 14); }
   const fovBase = s.fov * 0.78;
   const wantFov = fovBase / zoom + Math.min(10, Math.max(0, sp - 11.5) * 0.7);
   camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 12); camera.updateProjectionMatrix();
@@ -559,8 +613,9 @@ function frame(now) {
     gameFrame(dt);
     renderer.autoClear = true;
     if (NO_RENDER) return;
-    if (composer) composer.render(); else renderer.render(scene, camera);
-    if (G.vm?.visible) { renderer.autoClear = false; renderer.clearDepth(); vmCam.fov = 62; renderer.render(vmScene, vmCam); renderer.autoClear = true; }
+    gradePass.uniforms.uTime.value = now / 1000 % 100;
+    gradePass.uniforms.uHurt.value = Math.max(0, 1 - (G.match.me?.hp ?? 100) / 100) * 0.8;
+    composer.render();
   } else {
     // menu scene
     const t = now / 1000;
@@ -598,7 +653,7 @@ function showMenu(tab = menu.tab) {
       <span class="lbl" style="margin-top:10px">Bot difficulty</span><div class="seg" data-g="diff">${Object.entries(DIFFS).map(([k, v]) => `<button data-v="${k}" class="${menu.diff === k ? 'on' : ''}">${v.name}</button>`).join('')}</div>
       <span class="lbl" style="margin-top:10px">${menu.mode === 'tdm' ? 'Team size' : 'Players'}</span><div class="seg" data-g="size">${(menu.mode === 'tdm' ? [2, 3, 4, 5] : [4, 6, 8]).map(n => `<button data-v="${n}" class="${menu.size === n ? 'on' : ''}">${menu.mode === 'tdm' ? n + 'v' + n : n}</button>`).join('')}</div>
     </div><button class="btn go" id="go">DEPLOY <span style="font:600 12px var(--body);opacity:.7;font-style:normal;margin-left:6px">Enter</span></button>
-    <div style="color:var(--dim);font-size:12.5px">WASD move · Space jump (hold to bunny-hop, tap again to double jump) · Ctrl/C slide · run into walls mid-air to wall-run · Click or X fire · Right-click aim · Q/E abilities · 1/2/3 or swipe weapons · F quick melee · R reload · Tab scores · V third person</div>`;
+    <div style="color:var(--dim);font-size:12.5px">WASD move · Space jump (hold to bunny-hop, tap again to double jump) · Ctrl/C slide · run into walls mid-air to wall-run · Click or X fire · Right-click aim · Q/E abilities · 1/2/3 or swipe weapons · F quick melee · H medkit (earn more with kills) · R reload · Tab scores · V third person</div>`;
   if (tab === 'friends') body = `<div class="card2"><span class="lbl">Host a room</span><p style="margin:0 0 10px;color:var(--dim);font-size:13.5px">Friends join with a code. Empty slots fill with bots.</p><button class="btn go" id="host" style="width:100%">Create room</button>
       <span class="lbl" style="margin-top:14px">Join a room</span><form id="jf" style="display:flex;gap:8px"><input class="input" id="code" maxlength="5" placeholder="CODE" style="flex:1;text-transform:uppercase;letter-spacing:3px;font-weight:700"><button class="btn">Join</button></form></div>`;
   if (tab === 'agents') body = `<div class="agents">${AGENTS.map(a => `<button class="ag ${a.id === d.agent ? 'on' : ''}" data-ag="${a.id}" style="--c:#${a.color.toString(16).padStart(6, '0')}"><b>${a.name}</b><span>${a.role}</span></button>`).join('')}</div>
@@ -812,4 +867,4 @@ Promise.all([Account.ready, R3.loadAssets()]).then(() => {
   setTimeout(() => warmBaked('facility', Q.level === 'low'), 400);
 });
 requestAnimationFrame(frame);
-window.__rift = { G, keys, mouse, quickPlay, menu, openCrate, showMenu, renderer, R3, get bloom() { return bloom; } };
+window.__rift = { G, keys, mouse, quickPlay, menu, openCrate, showMenu, hostRoom, joinRoom, renderer, R3, get bloom() { return bloom; } };

@@ -54,6 +54,7 @@ export class Actor {
     this.ammo = { [this.primary]: WEAPONS[this.primary].mag, [this.secondary]: WEAPONS[this.secondary].mag };
     this.swingT = 0; this.burstLeft = 0;
     this.reloadT = 0; this.healT = 0; this.grapple = null; this.cd.q = Math.min(this.cd.q, 2); this.cd.e = Math.min(this.cd.e, 2);
+    this.med = Math.max(this.med || 0, 1); // field medkits: at least one per life, max 3
     if (this.slot !== 1) { this.slot = 1; this.refreshGun(); }
     this.rig.root.rotation.x = 0; if (this.rig.model) this.rig.model.rotation.set(0, 0, 0);
   }
@@ -271,7 +272,7 @@ export class Match {
     const k = this.actors.find(a => a.id === killerId);
     v.dead = true; v.hp = 0; v.deaths++; v.streak = 0; v.respawnT = 3; v.reloadT = 0; v.grapple = null; v.mover.wall = null;
     if (k && k !== v) {
-      k.kills++; k.streak++; if (head) k.headshots++;
+      k.kills++; k.streak++; if (head) k.headshots++; k.med = Math.min(3, (k.med || 0) + 1);
       if (this.cfg.mode === 'tdm') this.score[k.team]++;
     } else if (this.cfg.mode === 'tdm') this.score[v.team === 'a' ? 'b' : 'a']++;
     this.feed.unshift({ k: k?.name || '', kt: k?.team, v: v.name, vt: v.team, head, w: weapon, t: this.time, mine: k?.local || v.local });
@@ -288,6 +289,15 @@ export class Match {
   end() { if (this.over) return; this.over = true; this.onEnd?.(); }
 
   // ---------- abilities
+  // medkit: 50 health over ~2 s, earned back with kills
+  useMed(a) {
+    if (a.dead || this.over || !(a.med > 0) || a.hp >= 100 || a.healT > 0) return false;
+    a.med--; a.healT = 2.15;
+    this.fx.sphere(a.mover.eye(), 1.1, 0x5dffb0, 0.45, 0.35);
+    if (a.local) snd.pad();
+    this.net?.send({ t: 'abil', id: 'heal', from: a.id });
+    return true;
+  }
   useAbility(a, key) {
     if (a.dead || a.cd[key] > 0 || this.over) return false;
     const ab = a.agent[key];

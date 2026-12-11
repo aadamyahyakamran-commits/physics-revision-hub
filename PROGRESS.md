@@ -35,6 +35,21 @@ Run it: `npm install` then `npm run dev` → http://localhost:5180
 ## Stubbed / not done
 - Google sign-in needs your own Firebase project (SETUP.md, ~5 minutes). Until then: local profiles, and the racing "world record" only covers profiles in that browser.
 
+## Multiplayer room server + chess backup engine + device check (Dec 2026)
+- Rooms now go through a small WebSocket relay (rooms-worker/, a Cloudflare Worker with one Durable Object per room) instead of straight browser-to-browser WebRTC. Before, there was no fallback server, so locked-down networks (managed Chromebooks, school Wi-Fi) got "room not found" every time.
+- Same Room API for all games (rift, gambit, velocity, skyfront2). The relay forwards host messages to clients and client messages to the host plus other clients, like before. PeerJS is only used if the relay can't be reached at all (now with two STUN servers).
+- Deploy the relay: `cd rooms-worker && wrangler deploy` (needs `wrangler login`), then add the route `dezmos.org/rooms/*` to the prh-rooms worker. `?relay=ws://127.0.0.1:8787/rooms` on any page points at a local `wrangler dev`.
+- Chess: if Stockfish can't start (WebAssembly turned off by policy, or the .wasm blocked or timing out after 15 s), a built-in JavaScript engine takes over (src/games/gambit/jsengine.worker.js: own 0x88 move generator checked with perft, alpha-beta + quiescence, depth 3-4 in 0.4 s). Ratings and bots keep working, just weaker.
+- /check.html: device diagnostics (WebAssembly, workers, chess engine, PeerJS, WebRTC, STUN, Firebase, room server, WebGL) with a copy-paste summary.
+- Verified: local relay with two and three browsers: join, room full, wrong code, sendTo, leave, host leaving, fixed-code clash (Skyfront world). Rift friend lobby end to end over the relay: lobby, start, both see 10 actors, client movement shows up on the host. Chess with Chrome run as `--js-flags=--jitless` (no WebAssembly): lite engine boots in 34 ms and rates moves; normal Chrome still uses Stockfish.
+
+## Rift: SANGUINE-style weapon feel and grade
+- Shooting effects rebuilt: velocity-stretched spark streaks (one draw call), travelling tracer streaks, instanced bullet-hole decals with cracks, dust puffs, a star-shaped muzzle flash, a real muzzle light that lights the walls around you and the gun itself, brass casings flying out of the ejection port, small camera shake (bigger on sniper and shotgun). Fixes the big pale squares and black blobs you got when shooting near a wall.
+- Film grade on every quality level including Low: contrast curve, teal shadows / warm highlights, vignette, grain, edge fringing (not on Low), red edges when hurt. The viewmodel is now drawn inside the post chain so it gets bloom and the grade too. Stronger bloom indoors so light panels glow.
+- Medkits: start each life with 1, +1 per kill (max 3), H (or G) heals 50 over about 2 s. Shown as MED x/3 [H] in the suit panel.
+- HUD shows LINK RELAY / LINK P2P / LINK LOCAL.
+- Verified: screenshots of all three maps before and after while firing; medkit healed 40 to 90 in a live friend match.
+
 ## Skyfront rebuilt from scratch (arcade jet combat)
 Run: `npm run dev`, open http://localhost:5180/topics/aero.html (live: /topics/aero.html).
 - **New flight model** (flight.js): arcade "point and it goes there". No spins or stalls you can't recover from, wings auto-level when you let go, banking turns the jet like a coordinated turn, climbing slows you and diving speeds you up, too slow and the nose gently drops.
@@ -169,7 +184,7 @@ Run: `npm run dev`, open http://localhost:5180/topics/aero.html (live: /topics/a
 - Skyfront: no touch controls yet (keyboard / mouse / trackpad only). The world is hosted by one player's browser (peer-to-peer, no server), so it holds 24 real players at most; when it's full, extra players fly offline with bots. If the host's connection is bad everyone feels it. Hits are decided by the shooter, so lag can make hits look like near misses.
 - Skyfront crashes: which wing breaks off is random on each client, and debris/fires aren't networked, so two players can see slightly different wreckage. jets.glb grew from 0.7 MB to 3.7 MB with the smoother bodies.
 - School filters: no guarantee. Securly's PageScan is an LLM that reads the rendered page text, images and structure, and its verdict is shared across every school using it. A page full of game cards and screenshots can still land in Games. If the domain was already categorised before this change, it stays that way until someone requests a recategorisation; the reliable fix then is a new domain.
-- Facility lighting is baked, so muzzle flashes and abilities don't cast new light on the walls, and players don't cast shadows on the floor (the floor reflection grounds them instead). Only the atrium floor has the live mirror reflection; the rest use two reflection probes.
+- Facility lighting is baked; only your own muzzle flash adds live light (other players' and abilities don't), and players don't cast shadows on the floor (the floor reflection grounds them instead). Only the atrium floor has the live mirror reflection; the rest use two reflection probes.
 - Bots use the track pit on Metro more than the side passages because it's the shortest route between the spawns.
 - Arms are posed procedurally (IK + scripted reload timeline), not motion-captured: fingers don't re-grip, the dropped magazine just disappears instead of falling with physics, and there's no bolt/charging-handle pull.
 - Melee hit detection is a cone check from the attacker's side (no lag compensation), same trust model as guns.
@@ -187,7 +202,9 @@ Run: `npm run dev`, open http://localhost:5180/topics/aero.html (live: /topics/a
 Friend matches are peer-to-peer through the host's browser, hits are decided by the shooter's browser (no anti-cheat, no lag compensation), up to 10 players. If the host leaves, the match ends.
 - Racer ghosts are stored per browser, not in the cloud. Friend cars don't collide.
 - Frame rate was tested in a software renderer, not on a real Chromebook. Low preset is the one to use there.
-- Multiplayer uses the free PeerJS broker; strict school/work networks can block peer-to-peer.
+- Multiplayer relay on Cloudflare's free plan: about 100k requests a day, which is roughly 7 hours of a 4-player Rift match per day before it hits the cap. If the relay is down, games fall back to peer-to-peer, which strict networks block.
+- The chess backup engine is far weaker than Stockfish (about club level), so on devices that need it ratings are rougher.
+- I couldn't test on the real managed Chromebook or its network. The VirtualBox Chromebook image runs on the home network without the school's policies, so /check.html on the real device is the way to see what's blocked.
 
 ## Broken
 - Nothing known.

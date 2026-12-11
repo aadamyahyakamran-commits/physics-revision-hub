@@ -72,57 +72,129 @@ export const snd = {
 };
 
 // ---------- visual effects
+function canvasTex(size, draw) {
+  const c = document.createElement('canvas'); c.width = c.height = size; draw(c.getContext('2d'), size);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+// bullet hole: dark core, chipped grey ring, a few cracks, soft edge
+const holeTex = () => canvasTex(64, (g, S) => {
+  const c = S / 2;
+  let gr = g.createRadialGradient(c, c, 0, c, c, c); gr.addColorStop(0, 'rgba(70,68,64,0.55)'); gr.addColorStop(0.55, 'rgba(60,58,55,0.35)'); gr.addColorStop(1, 'rgba(60,58,55,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, S, S);
+  g.strokeStyle = 'rgba(20,20,20,0.55)'; g.lineWidth = 1.2;
+  for (let i = 0; i < 7; i++) { const a = Math.random() * 6.28, r0 = 6, r1 = 12 + Math.random() * 16; g.beginPath(); g.moveTo(c + Math.cos(a) * r0, c + Math.sin(a) * r0); g.lineTo(c + Math.cos(a + 0.2) * r1 * 0.6, c + Math.sin(a + 0.2) * r1 * 0.6); g.lineTo(c + Math.cos(a) * r1, c + Math.sin(a) * r1); g.stroke(); }
+  gr = g.createRadialGradient(c, c, 0, c, c, 8); gr.addColorStop(0, 'rgba(5,5,5,1)'); gr.addColorStop(0.7, 'rgba(12,12,12,0.95)'); gr.addColorStop(1, 'rgba(12,12,12,0)');
+  g.fillStyle = gr; g.beginPath(); g.arc(c, c, 8, 0, 6.29); g.fill();
+});
+const softTex = () => canvasTex(64, (g, S) => { const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.4, 'rgba(255,255,255,0.45)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, S, S); });
+// four-point muzzle star with a hot core
+const flashTex = () => canvasTex(128, (g, S) => {
+  const c = S / 2;
+  g.globalCompositeOperation = 'lighter';
+  let gr = g.createRadialGradient(c, c, 0, c, c, c); gr.addColorStop(0, 'rgba(255,240,200,1)'); gr.addColorStop(0.18, 'rgba(255,190,90,0.9)'); gr.addColorStop(0.5, 'rgba(255,110,30,0.25)'); gr.addColorStop(1, 'rgba(255,80,0,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, S, S);
+  g.translate(c, c);
+  for (let i = 0; i < 6; i++) {
+    g.rotate(Math.PI / 3 + (Math.random() - 0.5) * 0.4);
+    const len = c * (0.55 + Math.random() * 0.45);
+    gr = g.createLinearGradient(0, 0, len, 0); gr.addColorStop(0, 'rgba(255,230,170,0.95)'); gr.addColorStop(1, 'rgba(255,120,30,0)');
+    g.fillStyle = gr; g.beginPath(); g.moveTo(0, -5); g.lineTo(len, 0); g.lineTo(0, 5); g.fill();
+  }
+});
+
 export class FX {
   constructor(scene) {
     this.scene = scene;
     this.items = [];
+    // sparks are short velocity-stretched streaks (one draw call for all of them)
+    this.MAXP = 500;
+    this.pPos = new Float32Array(this.MAXP * 3); this.pVel = new Float32Array(this.MAXP * 3); this.pLife = new Float32Array(this.MAXP); this.pMax = new Float32Array(this.MAXP); this.pBase = new Float32Array(this.MAXP * 3);
+    this.sPos = new Float32Array(this.MAXP * 6); this.sCol = new Float32Array(this.MAXP * 6);
     this.sparkGeo = new THREE.BufferGeometry();
-    this.MAXP = 600;
-    this.pPos = new Float32Array(this.MAXP * 3); this.pVel = new Float32Array(this.MAXP * 3); this.pLife = new Float32Array(this.MAXP); this.pCol = new Float32Array(this.MAXP * 3);
-    this.sparkGeo.setAttribute('position', new THREE.BufferAttribute(this.pPos, 3));
-    this.sparkGeo.setAttribute('color', new THREE.BufferAttribute(this.pCol, 3));
-    this.sparks = new THREE.Points(this.sparkGeo, new THREE.PointsMaterial({ size: 0.09, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    this.sparkGeo.setAttribute('position', new THREE.BufferAttribute(this.sPos, 3));
+    this.sparkGeo.setAttribute('color', new THREE.BufferAttribute(this.sCol, 3));
+    this.sparks = new THREE.LineSegments(this.sparkGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
     this.sparks.frustumCulled = false;
     scene.add(this.sparks);
     this.pi = 0;
-    this.tracerMat = new THREE.LineBasicMaterial({ color: 0xfff2b0, transparent: true, opacity: 0.9 });
-    this.decalGeo = new THREE.CircleGeometry(0.07, 8);
-    this.decalMat = new THREE.MeshBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.7, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
-    this.decals = [];
-    const fc = document.createElement('canvas'); fc.width = fc.height = 64; const g = fc.getContext('2d');
-    const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, '#fff'); gr.addColorStop(0.3, '#ffd36b'); gr.addColorStop(1, '#ff7a0000'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
-    this.flashTex = new THREE.CanvasTexture(fc);
+    // tracers: travelling streaks, also one draw call
+    this.MAXT = 48;
+    this.tA = new Float32Array(this.MAXT * 3); this.tB = new Float32Array(this.MAXT * 3); this.tT = new Float32Array(this.MAXT).fill(1e9); this.tLen = new Float32Array(this.MAXT);
+    this.trPos = new Float32Array(this.MAXT * 6); this.trCol = new Float32Array(this.MAXT * 6); this.tc = new Float32Array(this.MAXT * 3);
+    this.trGeo = new THREE.BufferGeometry();
+    this.trGeo.setAttribute('position', new THREE.BufferAttribute(this.trPos, 3));
+    this.trGeo.setAttribute('color', new THREE.BufferAttribute(this.trCol, 3));
+    this.tracers = new THREE.LineSegments(this.trGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+    this.tracers.frustumCulled = false; scene.add(this.tracers); this.ti = 0;
+    // bullet holes: instanced, one draw call
+    this.MAXD = 140;
+    this.decals = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: holeTex(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }), this.MAXD);
+    this.decals.count = 0; this.decals.frustumCulled = false; this.di = 0; scene.add(this.decals);
+    // dust puffs from impacts
+    this.soft = softTex();
+    this.puffs = [];
+    for (let i = 0; i < 28; i++) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.soft, color: 0x8c8a86, transparent: true, depthWrite: false, opacity: 0 })); sp.visible = false; scene.add(sp); this.puffs.push({ s: sp, t: 1, life: 1, v: new THREE.Vector3() }); }
+    this.pf = 0;
+    this.flashTex = flashTex();
+    // one shared light for the local player's muzzle flash: lights the walls around you
+    this.mlight = new THREE.PointLight(0xffa850, 0, 9, 2);
+    scene.add(this.mlight); this.mT = 1;
+    this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._v = new THREE.Vector3(); this._n = new THREE.Vector3(); this._z = new THREE.Vector3(0, 0, 1);
   }
-  spark(p, n = 10, color = [1, 0.85, 0.4], speed = 5) {
+  spark(p, n = 10, color = [1, 0.75, 0.35], speed = 5, life = 0.35) {
     for (let k = 0; k < n; k++) {
       const i = this.pi = (this.pi + 1) % this.MAXP;
       this.pPos.set(p, i * 3);
-      this.pVel[i * 3] = (Math.random() - .5) * speed; this.pVel[i * 3 + 1] = Math.random() * speed * 0.8; this.pVel[i * 3 + 2] = (Math.random() - .5) * speed;
-      this.pLife[i] = 0.3 + Math.random() * 0.4;
-      this.pCol.set(color, i * 3);
+      this.pVel[i * 3] = (Math.random() - .5) * speed; this.pVel[i * 3 + 1] = (Math.random() * 0.9 - 0.15) * speed; this.pVel[i * 3 + 2] = (Math.random() - .5) * speed;
+      this.pLife[i] = this.pMax[i] = life * (0.4 + Math.random() * 0.8);
+      this.pBase.set(color, i * 3);
     }
   }
-  tracer(a, b, color = 0xfff2b0) {
-    const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...a), new THREE.Vector3(...b)]);
-    const l = new THREE.Line(g, color === 0xfff2b0 ? this.tracerMat : new THREE.LineBasicMaterial({ color, transparent: true }));
-    this.scene.add(l);
-    this.items.push({ obj: l, t: 0, life: 0.06, dispose: true });
+  // sparks thrown mostly along the surface normal
+  sparkDir(p, n, count, color, speed) {
+    for (let k = 0; k < count; k++) {
+      const i = this.pi = (this.pi + 1) % this.MAXP;
+      this.pPos.set(p, i * 3);
+      const s = speed * (0.4 + Math.random());
+      this.pVel[i * 3] = (n[0] * 0.8 + (Math.random() - .5) * 1.3) * s; this.pVel[i * 3 + 1] = (n[1] * 0.8 + (Math.random() - .2) * 1.3) * s; this.pVel[i * 3 + 2] = (n[2] * 0.8 + (Math.random() - .5) * 1.3) * s;
+      this.pLife[i] = this.pMax[i] = 0.12 + Math.random() * 0.22;
+      this.pBase.set(color, i * 3);
+    }
+  }
+  tracer(a, b, color = 0xffe2a0) {
+    const i = this.ti = (this.ti + 1) % this.MAXT;
+    this.tA.set(a, i * 3); this.tB.set(b, i * 3); this.tT[i] = 0;
+    this.tLen[i] = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    const c = new THREE.Color(color); this.tc[i * 3] = c.r * 1.6; this.tc[i * 3 + 1] = c.g * 1.4; this.tc[i * 3 + 2] = c.b;
+  }
+  puff(p, n, size = 0.35, color = 0x8c8a86) {
+    const it = this.puffs[this.pf = (this.pf + 1) % this.puffs.length];
+    it.s.position.set(p[0] + n[0] * 0.05, p[1] + n[1] * 0.05, p[2] + n[2] * 0.05);
+    it.v.set(n[0] * 0.6 + (Math.random() - .5) * 0.3, n[1] * 0.6 + 0.25, n[2] * 0.6 + (Math.random() - .5) * 0.3);
+    it.t = 0; it.life = 0.55 + Math.random() * 0.35; it.size = size; it.s.visible = true; it.s.material.color.set(color); it.s.material.rotation = Math.random() * 6;
   }
   impact(p, n) {
-    this.spark(p, 8);
-    const d = new THREE.Mesh(this.decalGeo, this.decalMat);
-    d.position.set(p[0] + n[0] * 0.01, p[1] + n[1] * 0.01, p[2] + n[2] * 0.01);
-    d.lookAt(d.position.x + n[0], d.position.y + n[1], d.position.z + n[2]);
-    this.scene.add(d); this.decals.push(d);
-    if (this.decals.length > 80) this.scene.remove(this.decals.shift());
+    this.sparkDir(p, n, 7, [1, 0.72, 0.32], 6);
+    this.puff(p, n, 0.3 + Math.random() * 0.15);
+    // decal oriented to the surface
+    const i = this.di = (this.di + 1) % this.MAXD;
+    this._n.set(n[0], n[1], n[2]).normalize();
+    this._q.setFromUnitVectors(this._z, this._n);
+    const rq = new THREE.Quaternion().setFromAxisAngle(this._z, Math.random() * 6.28); this._q.multiply(rq);
+    const sc = 0.07 + Math.random() * 0.03;
+    this._m.compose(this._v.set(p[0] + n[0] * 0.004, p[1] + n[1] * 0.004, p[2] + n[2] * 0.004), this._q, new THREE.Vector3(sc, sc, sc));
+    this.decals.setMatrixAt(i, this._m);
+    this.decals.count = Math.max(this.decals.count, i + 1);
+    this.decals.instanceMatrix.needsUpdate = true;
   }
-  blood(p) { this.spark(p, 12, [1, 0.25, 0.3], 4); }
-  flash(obj3d) {
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.flashTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-    s.scale.setScalar(0.45 + Math.random() * 0.2); s.material.rotation = Math.random() * 6;
+  blood(p) { this.spark(p, 10, [0.9, 0.12, 0.12], 3.5, 0.4); this.puff(p, [0, 0.3, 0], 0.4, 0x7a1414); }
+  flash(obj3d, light = false) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.flashTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false }));
+    s.scale.setScalar(0.32 + Math.random() * 0.16); s.material.rotation = Math.random() * 6;
     obj3d.add(s);
-    this.items.push({ obj: s, t: 0, life: 0.045, parent: obj3d });
+    this.items.push({ obj: s, t: 0, life: 0.04, parent: obj3d });
   }
+  muzzleLight(pos, strength = 1) { this.mlight.position.set(pos.x, pos.y, pos.z); this.mT = 0; this.mStr = strength; }
   sphere(p, r, color, life, opacity = 0.8) {
     const m = new THREE.Mesh(new THREE.SphereGeometry(r, 18, 12), new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false }));
     m.position.set(...p); this.scene.add(m);
@@ -162,15 +234,47 @@ export class FX {
     m.rotation.x = Math.PI / 2; m.position.set(...p); this.scene.add(m);
     this.items.push({ obj: m, t: 0, life: 0.5, dispose: true, ring: r });
   }
-  update(dt) {
+  update(dt, cam) {
+    const P = this.pPos, V = this.pVel, SP = this.sPos, SC = this.sCol;
     for (let i = 0; i < this.MAXP; i++) {
-      if (this.pLife[i] <= 0) continue;
+      const o = i * 6;
+      if (this.pLife[i] <= 0) { if (SP[o + 1] !== -999) { SP[o + 1] = SP[o + 4] = -999; } continue; }
       this.pLife[i] -= dt;
-      this.pVel[i * 3 + 1] -= 12 * dt;
-      this.pPos[i * 3] += this.pVel[i * 3] * dt; this.pPos[i * 3 + 1] += this.pVel[i * 3 + 1] * dt; this.pPos[i * 3 + 2] += this.pVel[i * 3 + 2] * dt;
-      if (this.pLife[i] <= 0) this.pPos[i * 3 + 1] = -999;
+      V[i * 3 + 1] -= 14 * dt; V[i * 3] *= 1 - dt * 1.5; V[i * 3 + 2] *= 1 - dt * 1.5;
+      P[i * 3] += V[i * 3] * dt; P[i * 3 + 1] += V[i * 3 + 1] * dt; P[i * 3 + 2] += V[i * 3 + 2] * dt;
+      const k = Math.max(0, this.pLife[i] / this.pMax[i]);
+      // head is hot white-yellow, tail fades to the base colour
+      SP[o] = P[i * 3]; SP[o + 1] = P[i * 3 + 1]; SP[o + 2] = P[i * 3 + 2];
+      SP[o + 3] = P[i * 3] - V[i * 3] * 0.018; SP[o + 4] = P[i * 3 + 1] - V[i * 3 + 1] * 0.018; SP[o + 5] = P[i * 3 + 2] - V[i * 3 + 2] * 0.018;
+      const hb = 1.4 * k + 0.2;
+      SC[o] = this.pBase[i * 3] * 2.2 * hb; SC[o + 1] = this.pBase[i * 3 + 1] * 2.2 * hb; SC[o + 2] = this.pBase[i * 3 + 2] * 2 * hb;
+      SC[o + 3] = this.pBase[i * 3] * 0.3 * k; SC[o + 4] = this.pBase[i * 3 + 1] * 0.2 * k; SC[o + 5] = this.pBase[i * 3 + 2] * 0.15 * k;
+      if (this.pLife[i] <= 0) SP[o + 1] = SP[o + 4] = -999;
     }
     this.sparkGeo.attributes.position.needsUpdate = true; this.sparkGeo.attributes.color.needsUpdate = true;
+    // tracers travel at ~420 m/s as a 4 m streak
+    const TP = this.trPos, TC = this.trCol;
+    for (let i = 0; i < this.MAXT; i++) {
+      const o = i * 6;
+      if (this.tT[i] > 1e8) { TP[o + 1] = TP[o + 4] = -999; continue; }
+      this.tT[i] += dt;
+      const L = this.tLen[i] || 1, head = Math.min(L, this.tT[i] * 420), tail = Math.max(0, head - 4.5);
+      if (tail >= L - 0.01) { this.tT[i] = 1e9; TP[o + 1] = TP[o + 4] = -999; continue; }
+      const a = i * 3, f1 = head / L, f0 = tail / L;
+      for (let j = 0; j < 3; j++) { TP[o + j] = this.tA[a + j] + (this.tB[a + j] - this.tA[a + j]) * f1; TP[o + 3 + j] = this.tA[a + j] + (this.tB[a + j] - this.tA[a + j]) * f0; }
+      TC[o] = this.tc[a]; TC[o + 1] = this.tc[a + 1]; TC[o + 2] = this.tc[a + 2];
+      TC[o + 3] = this.tc[a] * 0.05; TC[o + 4] = this.tc[a + 1] * 0.04; TC[o + 5] = this.tc[a + 2] * 0.03;
+    }
+    this.trGeo.attributes.position.needsUpdate = true; this.trGeo.attributes.color.needsUpdate = true;
+    for (const it of this.puffs) {
+      if (!it.s.visible) continue;
+      it.t += dt; const k = it.t / it.life;
+      if (k >= 1) { it.s.visible = false; continue; }
+      it.s.position.addScaledVector(it.v, dt); it.v.multiplyScalar(1 - dt * 2.5);
+      it.s.scale.setScalar(it.size * (0.35 + k * 1.3));
+      it.s.material.opacity = (k < 0.1 ? k / 0.1 : 1 - (k - 0.1) / 0.9) * 0.55;
+    }
+    if (this.mT < 1) { this.mT += dt; this.mlight.intensity = this.mT < 0.05 ? 26 * (this.mStr || 1) * (1 - this.mT / 0.05) : 0; } else this.mlight.intensity = 0;
     for (let i = this.items.length - 1; i >= 0; i--) {
       const it = this.items[i];
       it.t += dt;
@@ -186,5 +290,35 @@ export class FX {
         this.items.splice(i, 1);
       }
     }
+  }
+}
+
+// Brass casings thrown from the viewmodel's ejection port (lives in the viewmodel scene).
+export class Casings {
+  constructor(scene) {
+    this.N = 14;
+    this.mesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.0055, 0.0055, 0.026, 8), new THREE.MeshStandardMaterial({ color: 0xc8963a, metalness: 0.9, roughness: 0.3, emissive: 0x2a1a05 }), this.N);
+    this.mesh.frustumCulled = false; this.mesh.count = this.N;
+    this.items = Array.from({ length: this.N }, () => ({ p: new THREE.Vector3(0, -99, 0), v: new THREE.Vector3(), r: new THREE.Euler(), w: new THREE.Vector3(), t: 9 }));
+    this.i = 0; this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._s = new THREE.Vector3(1, 1, 1);
+    scene.add(this.mesh);
+    this.flash = new THREE.PointLight(0xffb060, 0, 1.6, 2); scene.add(this.flash); this.ft = 1;
+  }
+  eject(port, right, up) {
+    const it = this.items[this.i = (this.i + 1) % this.N];
+    it.p.copy(port); it.t = 0;
+    it.v.copy(right).multiplyScalar(1.1 + Math.random() * 0.5).addScaledVector(up, 0.9 + Math.random() * 0.5);
+    it.r.set(Math.random() * 6, Math.random() * 6, Math.random() * 6); it.w.set((Math.random() - .5) * 40, (Math.random() - .5) * 40, (Math.random() - .5) * 40);
+  }
+  muzzle(pos) { this.flash.position.copy(pos); this.ft = 0; }
+  update(dt) {
+    for (let k = 0; k < this.N; k++) {
+      const it = this.items[k];
+      if (it.t < 1.2) { it.t += dt; it.v.y -= 6 * dt; it.p.addScaledVector(it.v, dt); it.r.x += it.w.x * dt; it.r.y += it.w.y * dt; it.r.z += it.w.z * dt; }
+      else it.p.y = -99;
+      this._q.setFromEuler(it.r); this._m.compose(it.p, this._q, this._s); this.mesh.setMatrixAt(k, this._m);
+    }
+    this.mesh.instanceMatrix.needsUpdate = true;
+    if (this.ft < 1) { this.ft += dt; this.flash.intensity = this.ft < 0.05 ? 3 * (1 - this.ft / 0.05) : 0; } else this.flash.intensity = 0;
   }
 }
