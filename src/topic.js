@@ -11,7 +11,8 @@ const LOAD = {
   logic: () => import('./games/gambit/main.js'),
 };
 const notes = document.getElementById('notes');
-const game = (location.pathname.match(/([a-z]+)\.html$/) || [])[1] || 'aero';
+// works with /topics/motion.html and with hosts that drop the .html (dezmos.org serves /topics/motion)
+const game = (location.pathname.match(/\/([a-z]+)(?:\.html)?\/?$/) || [])[1];
 const key = 'prh_open_' + game;
 
 document.head.insertAdjacentHTML('beforeend', `<style>
@@ -30,5 +31,6 @@ function launch() {
   LOAD[game]().then(() => document.getElementById('ld')?.remove());
 }
 let open = false; try { open = sessionStorage.getItem(key) === '1'; } catch {}
-if (open || !notes) launch();
-else { mountHeader({ crumb: notes.querySelector('h1').textContent, home: '../index.html' }); document.getElementById('open').onclick = launch; }
+if (!LOAD[game]) { /* unknown page: just show the notes */ }
+else if (open || !notes) launch();
+if (LOAD[game] && !(open || !notes)) { mountHeader({ crumb: notes.querySelector('h1').textContent, home: '../index.html' }); document.getElementById('open').onclick = launch; }
