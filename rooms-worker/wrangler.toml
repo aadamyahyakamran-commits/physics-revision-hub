@@ -4,6 +4,7 @@ name = "prh-rooms"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
 workers_dev = true
+routes = [{ pattern = "dezmos.org/rooms/*", zone_name = "dezmos.org" }]
 
 [[durable_objects.bindings]]
 name = "ROOMS"
