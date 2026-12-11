@@ -56,7 +56,7 @@ async function test(name, fn, ms = 8000) {
   }));
   await test('Firebase (Google sign-in)', async () => { const r = await fetch('https://identitytoolkit.googleapis.com/v1/projects?key=AIzaSyBOTnm-PLtTVt283sVRGImXuu58vnu462g'); return 'reachable (HTTP ' + r.status + ')'; });
   await test('Firestore (cloud saves)', async () => { const r = await fetch('https://firestore.googleapis.com/v1/projects/physics-hub-aadam/databases/(default)/documents/records/test/times?key=AIzaSyBOTnm-PLtTVt283sVRGImXuu58vnu462g'); return 'reachable (HTTP ' + r.status + ')'; });
-  await test('Room server (HTTPS)', async () => { const r = await fetch('https://dezmos.org/rooms/ping', { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status); return 'reachable'; });
+  await test('Room server (HTTPS)', async () => { const r = await fetch('https://dezmos.org/rooms/ping', { cache: 'no-store' }); const t = (await r.text()).trim(); if (t !== 'ok') throw new Error(r.ok ? 'not set up yet (got a web page instead)' : 'HTTP ' + r.status); return 'reachable'; });
   await test('Room server (WebSocket)', () => new Promise((res, rej) => {
     const ws = new WebSocket('wss://dezmos.org/rooms/check/' + Math.random().toString(36).slice(2, 9) + '?role=host&id=check');
     ws.onmessage = e => { res('connected: ' + String(e.data).slice(0, 40)); ws.close(); };

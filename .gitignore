@@ -4,3 +4,6 @@ dist
 .scratch
 _to_delete
 *.blend1
+
+# wrangler local state
+.wrangler/
