@@ -5,6 +5,7 @@ export default defineConfig({
   base: './',
   server: { port: 5180, host: true },
   preview: { port: 5180, host: true },
+  worker: { format: 'es', rollupOptions: { output: { entryFileNames: 'assets/[hash].js', chunkFileNames: 'assets/[hash].js' } } },
   build: {
     target: 'es2020',
     chunkSizeWarningLimit: 1500,

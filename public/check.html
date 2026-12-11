@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow">
+<title>Browser check</title>
+<style>body{background:#0b0c11;color:#dfe6f3;font:15px/1.5 system-ui,sans-serif;max-width:900px;margin:24px auto;padding:0 16px}h1{font-size:22px}table{border-collapse:collapse;width:100%}td{border-bottom:1px solid #ffffff1a;padding:7px 6px;vertical-align:top}td:first-child{width:250px;color:#9aa6bd}.ok{color:#6dffb0}.bad{color:#ff6a6a}.wait{color:#ffd23a}pre{white-space:pre-wrap;font-size:12px;color:#9aa6bd}</style></head>
+<body><h1>Browser check</h1><p>Runs a few tests and shows what works on this device. Takes about 15 seconds.</p>
+<table id="t"></table><pre id="raw"></pre>
+<script>
+const rows = {};
+function row(k, state, txt) { let r = rows[k]; if (!r) { r = rows[k] = document.createElement('tr'); r.innerHTML = '<td></td><td></td>'; document.getElementById('t').appendChild(r); r.children[0].textContent = k; } r.children[1].className = state; r.children[1].textContent = txt; }
+const T = (ms) => new Promise(r => setTimeout(r, ms));
+const withTimeout = (p, ms, label = 'timed out') => Promise.race([p, T(ms).then(() => { throw new Error(label); })]);
+const results = {};
+async function test(name, fn, ms = 8000) {
+  row(name, 'wait', 'testing…');
+  try { const v = await withTimeout(fn(), ms); row(name, 'ok', String(v)); results[name] = 'OK ' + v; }
+  catch (e) { row(name, 'bad', 'FAIL: ' + (e && e.message || e)); results[name] = 'FAIL ' + (e && e.message || e); }
+}
+(async () => {
+  row('Browser', 'ok', navigator.userAgent); results.ua = navigator.userAgent;
+  row('Device', 'ok', `${navigator.hardwareConcurrency || '?'} cores, ${navigator.deviceMemory || '?'} GB, ${screen.width}x${screen.height} @${devicePixelRatio}`);
+  await test('WebAssembly', async () => {
+    if (typeof WebAssembly !== 'object') throw new Error('WebAssembly is not available (JIT probably blocked by policy)');
+    const bytes = new Uint8Array([0,97,115,109,1,0,0,0,1,7,1,96,2,127,127,1,127,3,2,1,0,7,7,1,3,97,100,100,0,0,10,9,1,7,0,32,0,32,1,106,11]);
+    const { instance } = await WebAssembly.instantiate(bytes); const r = instance.exports.add(2, 3); if (r !== 5) throw new Error('bad result ' + r); return 'works (2+3=5)';
+  });
+  await test('Web Worker', () => new Promise((res, rej) => { const w = new Worker(URL.createObjectURL(new Blob(['postMessage(42)'], { type: 'text/javascript' }))); w.onmessage = e => res('works (' + e.data + ')'); w.onerror = e => rej(new Error(e.message || 'worker error')); }));
+  await test('Chess engine file', async () => { const r = await fetch('/engine/stockfish-19-lite-single.wasm', { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status); const b = await r.arrayBuffer(); return `downloaded ${(b.byteLength / 1e6).toFixed(1)} MB, type ${r.headers.get('content-type')}`; }, 20000);
+  await test('Chess engine starts', () => new Promise((res, rej) => {
+    const w = new Worker('/engine/stockfish-19-lite-single.js'); const t0 = performance.now(); let best = null;
+    w.onerror = e => rej(new Error('worker error: ' + (e.message || 'unknown')));
+    w.onmessage = e => { const l = String(e.data); if (l.startsWith('uciok')) { w.postMessage('position startpos'); w.postMessage('go depth 10'); } if (l.startsWith('bestmove')) { res(`ready, ${l} in ${Math.round(performance.now() - t0)} ms`); w.terminate(); } };
+    w.postMessage('uci');
+  }), 25000);
+  await test('PeerJS server (HTTPS)', async () => { const r = await fetch('https://0.peerjs.com/peerjs/id?ts=' + Date.now(), { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status); return 'reachable, got id ' + (await r.text()).slice(0, 12); });
+  await test('PeerJS server (WebSocket)', () => new Promise((res, rej) => {
+    const id = 'chk' + Math.random().toString(36).slice(2, 10);
+    const ws = new WebSocket(`wss://0.peerjs.com/peerjs?key=peerjs&id=${id}&token=${Math.random().toString(36).slice(2)}&version=1.5.4`);
+    ws.onmessage = e => { res('connected, server said ' + String(e.data).slice(0, 40)); ws.close(); };
+    ws.onerror = () => rej(new Error('websocket blocked or failed')); ws.onclose = ev => rej(new Error('closed, code ' + ev.code));
+  }));
+  await test('WebRTC available', async () => { if (typeof RTCPeerConnection !== 'function') throw new Error('RTCPeerConnection missing'); return 'yes'; });
+  await test('WebRTC connection (same device)', () => new Promise((res, rej) => {
+    const a = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }), b = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+    const types = new Set();
+    a.onicecandidate = e => { if (e.candidate) { types.add(e.candidate.type); b.addIceCandidate(e.candidate).catch(() => {}); } };
+    b.onicecandidate = e => { if (e.candidate) a.addIceCandidate(e.candidate).catch(() => {}); };
+    b.ondatachannel = e => { e.channel.onmessage = m => res(`data channel works, candidates: ${[...types].join(', ') || 'none'}`); };
+    const ch = a.createDataChannel('x'); ch.onopen = () => ch.send('hi');
+    a.createOffer().then(o => a.setLocalDescription(o)).then(() => b.setRemoteDescription(a.localDescription)).then(() => b.createAnswer()).then(o => b.setLocalDescription(o)).then(() => a.setRemoteDescription(b.localDescription)).catch(rej);
+    setTimeout(() => rej(new Error(`no connection, candidates seen: ${[...types].join(', ') || 'none'}`)), 7500);
+  }));
+  await test('Public address (STUN)', () => new Promise((res, rej) => {
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }); pc.createDataChannel('x'); const seen = [];
+    pc.onicecandidate = e => { if (e.candidate) { seen.push(e.candidate.type); if (e.candidate.type === 'srflx') res('STUN works (can find its public address)'); } else rej(new Error('no public address found, candidates: ' + (seen.join(', ') || 'none'))); };
+    pc.createOffer().then(o => pc.setLocalDescription(o));
+  }));
+  await test('Firebase (Google sign-in)', async () => { const r = await fetch('https://identitytoolkit.googleapis.com/v1/projects?key=AIzaSyBOTnm-PLtTVt283sVRGImXuu58vnu462g'); return 'reachable (HTTP ' + r.status + ')'; });
+  await test('Firestore (cloud saves)', async () => { const r = await fetch('https://firestore.googleapis.com/v1/projects/physics-hub-aadam/databases/(default)/documents/records/test/times?key=AIzaSyBOTnm-PLtTVt283sVRGImXuu58vnu462g'); return 'reachable (HTTP ' + r.status + ')'; });
+  await test('Room server (HTTPS)', async () => { const r = await fetch('https://dezmos.org/rooms/ping', { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status); return 'reachable'; });
+  await test('Room server (WebSocket)', () => new Promise((res, rej) => {
+    const ws = new WebSocket('wss://dezmos.org/rooms/check/' + Math.random().toString(36).slice(2, 9) + '?role=host&id=check');
+    ws.onmessage = e => { res('connected: ' + String(e.data).slice(0, 40)); ws.close(); };
+    ws.onerror = () => rej(new Error('blocked or failed')); ws.onclose = ev => rej(new Error('closed, code ' + ev.code));
+  }));
+  await test('WebGL', async () => {
+    const c = document.createElement('canvas'), gl = c.getContext('webgl2') || c.getContext('webgl'); if (!gl) throw new Error('no WebGL');
+    const d = gl.getExtension('WEBGL_debug_renderer_info'); return `${gl instanceof WebGL2RenderingContext ? 'WebGL2' : 'WebGL1'}, ${d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : 'renderer hidden'}`;
+  });
+  document.getElementById('raw').textContent = 'Copy-paste summary:\n' + Object.entries(results).map(([k, v]) => `${k}: ${v}`).join('\n');
+  row('Done', 'ok', 'all tests finished');
+})();
+</script></body></html>

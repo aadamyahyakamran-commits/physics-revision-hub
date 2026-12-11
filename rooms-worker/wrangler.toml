@@ -1,0 +1,14 @@
+# Room relay for multiplayer: one Durable Object per room, everything over a normal
+# HTTPS WebSocket, so it works on networks where peer-to-peer WebRTC can't connect.
+name = "prh-rooms"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]

@@ -1,13 +1,40 @@
 // Thin UCI wrapper around Stockfish running in a Web Worker. Jobs run one at a time.
 const ENGINE_URL = new URL('../engine/stockfish-19-lite-single.js', location.href).href;
 
+// Falls back to a small JavaScript engine (jsengine.worker.js) when Stockfish can't start,
+// e.g. WebAssembly switched off by policy or the .wasm download blocked.
+const wasmOk = () => { try { return typeof WebAssembly === 'object' && !!new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])); } catch { return false; } };
+
 export class Engine {
   constructor() {
-    this.worker = new Worker(ENGINE_URL);
     this.listeners = [];
-    this.worker.onmessage = e => { const line = typeof e.data === 'string' ? e.data : ''; for (const l of [...this.listeners]) l(line); };
     this.queue = Promise.resolve();
-    this.ready = this.cmdUntil('uci', l => l === 'uciok').then(() => this.isReady());
+    this.kind = null;
+    this.ready = this.boot();
+  }
+  wire(w) { this.worker = w; w.onmessage = e => { const line = typeof e.data === 'string' ? e.data : ''; for (const l of [...this.listeners]) l(line); }; }
+  async boot() {
+    if (wasmOk()) {
+      try {
+        const w = new Worker(ENGINE_URL);
+        this.wire(w);
+        let timer;
+        const fail = new Promise((_, rej) => { w.addEventListener('error', () => rej(new Error('worker error'))); timer = setTimeout(() => rej(new Error('timeout')), 15000); });
+        fail.catch(() => {});
+        await Promise.race([this.cmdUntil('uci', l => l === 'uciok').then(() => this.isReady()), fail]);
+        clearTimeout(timer);
+        this.kind = 'stockfish';
+        return;
+      } catch (e) {
+        console.warn('Stockfish unavailable, using the lite engine:', e?.message);
+        try { this.worker?.terminate(); } catch {}
+        this.listeners = [];
+      }
+    }
+    this.wire(new Worker(new URL('./jsengine.worker.js', import.meta.url), { type: 'module' }));
+    await this.cmdUntil('uci', l => l === 'uciok');
+    await this.isReady();
+    this.kind = 'lite';
   }
   post(c) { this.worker.postMessage(c); }
   cmdUntil(cmd, done, onLine) {
