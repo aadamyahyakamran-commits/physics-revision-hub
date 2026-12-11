@@ -65,8 +65,8 @@ Run: `npm run dev`, open http://localhost:5180/topics/aero.html (live: /topics/a
 - Verified on the PC GPU with tools in _to_delete/skycap.py: close-ups of each jet, a mid-air kill over land (breakup, spiral, impact), a low-level kill, and a sea crash.
 
 ## Home page looks like a study page
-- The home page is now just the revision notes plus a plain text list of "Interactive topics" (Aerodynamics, Motion, Stellar, Fields, Logic) linking to the five pages. No screenshots, game names, Play buttons, coins, chess rating or level on it, and the coin counter in the header is hidden there.
-- Logo + favicon changed from a play button to an atom. Unused card screenshots (public/thumbs) deleted. Footer links a plain licences.txt (keeps the Stockfish GPL notice).
+- The home page is the revision notes, then "Interactive topics" cards (screenshot, topic name, "Interactive model" tag, one neutral line, "Open" on hover) for Aerodynamics, Motion, Stellar, Fields and Logic. No game names, Play buttons, coins, chess rating or level, and the coin counter in the header is hidden there.
+- Logo + favicon changed from a play button to an atom. Footer links a plain licences.txt (keeps the Stockfish GPL notice).
 
 ## Topic pages open on revision notes
 - Every topic page (topics/aero, motion, stellar, fields, logic) now opens on real revision notes for that topic (aerodynamics, SUVAT + momentum + circular motion, stellar life cycle, projectiles + fields + reaction time, problem-solving + exam review) with an "Open interactive" button. The game code isn't downloaded until it's clicked (src/topic.js dynamic-imports it); after one click the page goes straight in for the rest of the browser session. Same page for every visitor.
