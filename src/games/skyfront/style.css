@@ -70,3 +70,16 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 6px; border-radius: 5
 .pbox .row { display: flex; gap: 10px; } .pbox .row .btn { flex: 1; }
 .best { color: #ffd23a; font: 700 16px var(--head); margin: 0; }
 @media (max-width: 720px) { .acs { grid-template-columns: repeat(2, 1fr); } .setts { grid-template-columns: 1fr; } .hangar { background: #070b13e6; } }
+
+/* jet upgrade: no-WebGL notice, popups, speed lines */
+.nogl { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px; background: #0a0d14; color: #dfe6f3; font-family: var(--body); z-index: 20; }
+.nogl h2 { font: 700 24px var(--head); margin: 0 0 10px; color: #fff; }
+.nogl p { max-width: 560px; line-height: 1.6; } .nogl a { color: #4ab0ff; }
+.pop { position: absolute; left: 50%; top: 42%; transform: translate(-50%, 0); font: italic 700 30px var(--head); letter-spacing: 2px; text-shadow: 0 2px 14px #000c; animation: popup 1.2s ease-out forwards; pointer-events: none; }
+@keyframes popup { 0% { transform: translate(-50%, 10px) scale(0.6); opacity: 0; } 15% { transform: translate(-50%, 0) scale(1.15); opacity: 1; } 70% { opacity: 1; } 100% { transform: translate(-50%, -50px) scale(1); opacity: 0; } }
+.speedl { position: absolute; inset: 0; pointer-events: none; z-index: 2; opacity: 0;
+  background: repeating-conic-gradient(from 0deg at 50% 50%, #ffffff00 0deg, #ffffff00 3deg, #ffffff55 3.3deg, #ffffff00 3.6deg, #ffffff00 7.5deg);
+  -webkit-mask: radial-gradient(ellipse at center, transparent 38%, #000 80%); mask: radial-gradient(ellipse at center, transparent 38%, #000 80%);
+  animation: spd 0.25s linear infinite; }
+.speedl.od { background: repeating-conic-gradient(from 0deg at 50% 50%, #c77dff00 0deg, #c77dff00 3deg, #c77dff88 3.3deg, #c77dff00 3.6deg, #c77dff00 7.5deg); opacity: 0.35 !important; }
+@keyframes spd { 50% { transform: rotate(1.8deg) scale(1.02); } }
