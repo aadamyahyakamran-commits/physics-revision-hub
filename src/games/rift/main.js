@@ -170,7 +170,15 @@ canvas.addEventListener('mousedown', e => {
 });
 addEventListener('mouseup', e => { if (e.button === 0) mouse.l = false; if (e.button === 2 && !adsToggle()) mouse.r = false; });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
-addEventListener('mousemove', e => { if (locked) { mouse.dx += e.movementX; mouse.dy += e.movementY; } });
+// Chrome sometimes reports one huge movement right after pointer lock (or when the cursor warps), which used to
+// snap the view to the ceiling at match start. Drop the first few ms after locking and any single absurd jump.
+let lockAt = 0;
+addEventListener('mousemove', e => {
+  if (!locked) return;
+  if (performance.now() - lockAt < 120) return;
+  if (Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 300) return;
+  mouse.dx += e.movementX; mouse.dy += e.movementY;
+});
 function lockPointer() {
   audioCtx();
   const fail = () => { if (G.match && !G.match.over && document.pointerLockElement !== canvas) showPause(); };
@@ -179,6 +187,7 @@ function lockPointer() {
 }
 document.addEventListener('pointerlockchange', () => {
   locked = document.pointerLockElement === canvas;
+  if (locked) { lockAt = performance.now(); mouse.dx = 0; mouse.dy = 0; }
   if (G.match && !G.match.over) { if (!locked) { if (!chat.isOpen) showPause(); } else hidePause(); }
 });
 
@@ -232,18 +241,18 @@ function startMatch(cfg, roster, myId, isAuthority) {
     G.shake = Math.min(1, (G.shake || 0) + (w.id === 'sniper' || w.id === 'shotgun' ? 0.5 : 0.12));
   };
   m.onLocalSwing = (w, hit) => { G.kick = Math.min(1, G.kick + 0.2); };
-  m.onLocalHit = (to, dmg, head) => { head ? snd.head() : snd.hit(); flashHit(head); };
-  m.onLocalHurt = (from, dmg) => { snd.hurt(); const h = G.hud?.querySelector('.hurt'); if (h) { h.classList.add('on'); setTimeout(() => h.classList.remove('on'), 80); } };
+  m.onLocalHit = (to, dmg, head) => { head ? snd.head() : snd.hit(); flashHit(head); dmgNumber(to, dmg, head); };
+  m.onLocalHurt = (from, dmg) => { if (from && from !== m.me) hurtFrom(from); snd.hurt(); const h = G.hud?.querySelector('.hurt'); if (h) { h.classList.add('on'); setTimeout(() => h.classList.remove('on'), 80); } };
   m.onKill = (k, v, head) => {
     if (k?.local && v !== k) {
-      snd.kill();
+      snd.kill(); flashKill();
       const c = 8 + (head ? 4 : 0);
       G.earned += c;
       Account.update(d => { d.shooter.kills++; });
       const streakTxt = ['', '', 'DOUBLE KILL', 'TRIPLE KILL', 'QUAD KILL', 'RAMPAGE', 'UNSTOPPABLE'][Math.min(6, k.streak)] || 'GODLIKE';
       killBanner(`ELIMINATED ${v.name}`, `${head ? 'Headshot · ' : ''}${streakTxt || `+${c} coins`}`);
     }
-    if (v.local) { Account.update(d => { d.shooter.deaths++; }); }
+    if (v.local) { Account.update(d => { d.shooter.deaths++; }); G.killcam = k && k !== v ? { id: k.id, name: k.name, hp: k.dead ? 0 : Math.max(1, Math.round(k.hp)), head } : null; G.kcLook = null; }
     if (m.isAuthority && k && k !== v) {
       if (k.isBot) chat.botSay(k, head ? 'head' : 'kill', 0.18);
       else if (v.isBot) chat.botSay(v, 'died', 0.22);
@@ -323,7 +332,7 @@ function buildHUD() {
     <div class="scope" style="display:none"></div>
     <div class="corners"><i></i><i></i><i></i><i></i></div>
     <div class="xh" style="--xc:${settings().xc}"><i class="h1"></i><i class="h2"></i><i class="v1"></i><i class="v2"></i><i class="dot"></i></div>
-    <div class="hm"></div>
+    <div class="hm"></div><div class="dmgs"></div><div class="dirs"></div>
     <div class="speed"></div>
     <div class="tpanel tl"><div class="rec"><i></i>REC <span class="rect">00:00:00</span></div><div class="opr">OPR ${esc((Account.user?.name || 'GUEST').toUpperCase())} · ${esc(ag.name.toUpperCase())}</div></div>
     <div class="tpanel comms"><span class="tag">COMMS</span><div class="nocomms">NO TRANSMISSIONS</div></div>
@@ -366,6 +375,50 @@ function bootSequence() {
   setTimeout(() => b.remove(), 120 + lines.length * 190 + 1100);
 }
 function flashHit(head) { const hm = G.hud?.querySelector('.hm'); if (!hm) return; hm.classList.toggle('head', head); hm.classList.add('on'); clearTimeout(flashHit.t); flashHit.t = setTimeout(() => hm.classList.remove('on'), 90); }
+// floating damage numbers above whoever you hit; rapid hits on the same target stack into one number
+const _v = new THREE.Vector3();
+function dmgNumber(to, dmg, head) {
+  const box = G.hud?.querySelector('.dmgs'); if (!box) return;
+  G.dmgNums = G.dmgNums || [];
+  let n = G.dmgNums.find(x => x.id === to.id && x.age < 0.7);
+  if (!n) { n = { id: to.id, total: 0, age: 0, el: document.createElement('b'), jx: (Math.random() - 0.5) * 30 }; box.appendChild(n.el); G.dmgNums.push(n); }
+  n.total += dmg; n.age = 0; n.head = n.head || head;
+  n.el.textContent = Math.round(n.total); n.el.className = head ? 'head' : '';
+  n.el.style.animation = 'none'; void n.el.offsetWidth; n.el.style.animation = '';
+}
+// red arcs round the crosshair pointing at whoever is shooting you
+function hurtFrom(from) {
+  const box = G.hud?.querySelector('.dirs'); if (!box) return;
+  G.hurtDirs = G.hurtDirs || [];
+  let d = G.hurtDirs.find(x => x.id === from.id);
+  if (!d) { d = { id: from.id, el: document.createElement('i') }; box.appendChild(d.el); G.hurtDirs.push(d); }
+  d.p = [...from.mover.p]; d.t = 1.2;
+}
+function tickCombatFX(dt) {
+  const me = G.match.me, w = innerWidth, h = innerHeight;
+  for (const n of G.dmgNums || []) {
+    n.age += dt;
+    const a = G.match.actors.find(x => x.id === n.id);
+    if (a) { n.p = [a.mover.p[0], a.mover.p[1] + 2.05, a.mover.p[2]]; }
+    if (n.p) {
+      _v.set(n.p[0], n.p[1], n.p[2]).project(camera);
+      const on = _v.z < 1;
+      n.el.style.transform = `translate(${(_v.x * 0.5 + 0.5) * w + n.jx}px, ${(-_v.y * 0.5 + 0.5) * h - n.age * 60}px) translate(-50%, -50%)`;
+      n.el.style.opacity = on ? Math.max(0, Math.min(1, 1.6 - n.age * 1.6)) : 0;
+    }
+  }
+  if (G.dmgNums) G.dmgNums = G.dmgNums.filter(n => { if (n.age > 1.1) { n.el.remove(); return false; } return true; });
+  const yaw = G.look.yaw, p = me.mover.p;
+  for (const d of G.hurtDirs || []) {
+    d.t -= dt;
+    const dx = d.p[0] - p[0], dz = d.p[2] - p[2];
+    const x = dx * Math.cos(yaw) - dz * Math.sin(yaw), z = -dx * Math.sin(yaw) - dz * Math.cos(yaw);
+    d.el.style.transform = `rotate(${Math.atan2(x, z)}rad)`;
+    d.el.style.opacity = Math.max(0, Math.min(1, d.t));
+  }
+  if (G.hurtDirs) G.hurtDirs = G.hurtDirs.filter(d => { if (d.t <= 0) { d.el.remove(); return false; } return true; });
+}
+function flashKill() { const hm = G.hud?.querySelector('.hm'); if (!hm) return; hm.classList.remove('kill'); void hm.offsetWidth; hm.classList.add('kill'); clearTimeout(flashKill.t); flashKill.t = setTimeout(() => hm.classList.remove('kill'), 450); }
 function killBanner(a, b) { const k = G.hud?.querySelector('.killban'); if (!k) return; k.querySelector('b').textContent = a; k.querySelector('span').textContent = b; k.classList.remove('on'); void k.offsetWidth; k.classList.add('on'); }
 const fmtClock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 let hudT = 0;
@@ -426,7 +479,7 @@ function updateHUD(dt) {
       h.querySelector('.obar i').style.width = Math.min(100, mine / m.limit * 100) + '%';
       h.querySelector('.perf').textContent = `FPS ${Math.round(perfFps)}  ·  ${m.actors.length} SIGNALS  ·  ${G.room ? (G.room.transport === 'relay' ? 'LINK RELAY' : 'LINK P2P') : 'LINK LOCAL'}`; }
     h.querySelector('.feed').innerHTML = m.feed.filter(f => m.time - f.t < 7).map(f => `<div class="${f.mine ? 'mine' : ''}"><span class="${m.cfg.mode === 'ffa' ? 'F' : f.kt === 'a' ? 'A' : 'B'}">${esc(f.k)}</span><span>${f.head ? '<span class="hs">◎</span>' : ''}${esc(WEAPONS[f.w]?.name || f.w)}</span><span class="${m.cfg.mode === 'ffa' ? 'F' : f.vt === 'a' ? 'A' : 'B'}">${esc(f.v)}</span></div>`).join('');
-    h.querySelector('.deadwrap').innerHTML = me.dead ? `<div class="dead"><div><b>ELIMINATED</b>Respawning in ${Math.max(0, me.respawnT).toFixed(1)}s</div></div>` : '';
+    h.querySelector('.deadwrap').innerHTML = me.dead ? `<div class="dead"><div><b>ELIMINATED</b>${G.killcam ? `<span class="kc">${G.killcam.head ? 'Headshot by' : 'Killed by'} <i>${esc(G.killcam.name)}</i> ${G.killcam.hp ? ` · ${G.killcam.hp} HP left` : ''}</span>` : ''}Respawning in ${Math.max(0, me.respawnT).toFixed(1)}s</div></div>` : '';
   }
   h.querySelector('.sbwrap').innerHTML = keys.Tab ? scoreboardHTML() : '';
   // recon markers
@@ -540,8 +593,23 @@ function gameFrame(dt) {
     const back = [Math.sin(G.look.yaw) * 3.5, 1.2, Math.cos(G.look.yaw) * 3.5];
     camera.position.set(eye[0] + back[0], eye[1] + 0.3 + back[1] - G.look.pitch * 2, eye[2] + back[2]);
   } else camera.position.set(eye[0], eye[1] - G.dip + (mv.grounded ? Math.sin(G.bob * 2) * 0.025 : 0), eye[2]);
-  if (me.dead) { camera.position.y += Math.min(2, (3 - me.respawnT) * 1.5); }
-  camera.rotation.set(G.look.pitch + me.recoil - G.lean, G.look.yaw, G.roll, 'YXZ');
+  let camPitch = G.look.pitch + me.recoil - G.lean, camYaw = G.look.yaw;
+  if (me.dead) {
+    // death cam: sink a little, then turn to face whoever got you (old cam rose 2m and clipped through ceilings)
+    camera.position.y -= Math.min(0.7, (3 - me.respawnT) * 1.4);
+    const k = G.killcam && m.actors.find(a => a.id === G.killcam.id);
+    if (!G.kcLook) G.kcLook = { yaw: G.look.yaw, pitch: G.look.pitch };
+    if (k && !k.dead) {
+      const kp = k.mover.p, dx = kp[0] - camera.position.x, dz = kp[2] - camera.position.z, dy = kp[1] + 1.3 - camera.position.y;
+      const ty = Math.atan2(-dx, -dz), tp = Math.atan2(dy, Math.hypot(dx, dz));
+      let d = ty - G.kcLook.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+      const t = Math.min(1, dt * 4);
+      G.kcLook.yaw += d * t; G.kcLook.pitch += (tp - G.kcLook.pitch) * t;
+    }
+    camYaw = G.kcLook.yaw; camPitch = G.kcLook.pitch;
+  } else if (G.kcLook) { G.kcLook = null; G.killcam = null; }
+  camera.rotation.set(camPitch, camYaw, G.roll, 'YXZ');
+  camera.updateMatrixWorld(); tickCombatFX(dt);
   if (G.shake > 0.002) { const k = G.shake * G.shake * 0.012; camera.rotation.x += (Math.random() - 0.5) * k; camera.rotation.y += (Math.random() - 0.5) * k; G.shake *= Math.exp(-dt * 14); }
   const fovBase = s.fov * 0.78;
   const wantFov = fovBase / zoom + Math.min(10, Math.max(0, sp - 11.5) * 0.7);
