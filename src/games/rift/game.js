@@ -22,7 +22,7 @@ export class Actor {
     this.mover = new Mover(m.world);
     this.hp = 100; this.shield = 0; this.dead = false; this.respawnT = 0; this.protect = 0;
     this.slot = 1; this.ammo = { [this.primary]: WEAPONS[this.primary].mag, [this.secondary]: WEAPONS[this.secondary].mag };
-    this.reloadT = 0; this.fireCd = 0; this.wantFire = false; this.firedHeld = false; this.shots = 0; this.recoil = 0;
+    this.reloadT = 0; this.fireCd = 0; this.wantFire = false; this.firedHeld = false; this.shots = 0; this.recoil = 0; this.recoilX = 0;
     this.cd = { q: 0, e: 0 }; this.healT = 0; this.grapple = null; this.revealUntil = 0;
     this.kills = 0; this.deaths = 0; this.streak = 0; this.headshots = 0; this.damage = 0;
     this.scoped = false;
@@ -126,10 +126,13 @@ export class Match {
     if (mv.crouch && mv.grounded) spread *= 0.7;
     if (w.id === 'sniper') spread = a.scoped ? moving * 0.02 + (!mv.grounded ? 0.08 : 0) : 0.06 + moving * 0.05;
     const eye = mv.eye();
-    const yaw = mv.yaw + (Math.random() - .5) * 2 * spread, pitch = mv.pitch + a.recoil + (Math.random() - .5) * 2 * spread;
+    const yaw = mv.yaw + (a.recoilX || 0) + (Math.random() - .5) * 2 * spread, pitch = mv.pitch + a.recoil + (Math.random() - .5) * 2 * spread;
     const dir = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
     const res = this.trace(a, eye, dir, w.range);
     a.recoil += w.recoil * (0.6 + Math.random() * 0.5);
+    // sideways kick: drifts one way for a few shots then swings back, so sprays have a learnable wobble
+    const side = Math.floor(a.shots / 6) % 2 ? -1 : 1;
+    a.recoilX = (a.recoilX || 0) + w.recoil * side * (0.15 + Math.random() * 0.35);
     if (a.local) this.onLocalShot?.(w);
     const end = res.point;
     this.shotFx(a, end, res);
@@ -404,7 +407,9 @@ export class Match {
     this.pathBudget = 1;
     for (const a of this.actors) {
       a.fireCd -= dt; a.protect -= dt; a.cd.q = Math.max(0, a.cd.q - dt); a.cd.e = Math.max(0, a.cd.e - dt);
-      a.recoil *= Math.exp(-dt * 7);
+      a.recoil *= Math.exp(-dt * 7); a.recoilX = (a.recoilX || 0) * Math.exp(-dt * 7);
+      // spray bloom used to only reset on reload, so after 10 shots your first-shot accuracy was gone until you reloaded
+      if (a.shots && a.fireCd < -0.3) a.shots = 0;
       if (a.swingT > 0) a.swingT -= dt; if (a.quickT > 0) a.quickT -= dt;
       if (a.pendingHit) { a.pendingHit.t -= dt; if (a.pendingHit.t <= 0) { const ph = a.pendingHit; a.pendingHit = null; const d = Math.hypot(ph.e.mover.p[0] - a.mover.p[0], ph.e.mover.p[2] - a.mover.p[2]); if (d < ph.w.reach + 0.6 && !a.dead) this.meleeHit(a, ph.e, ph.w); } }
       if (a.burstLeft > 0 && a.fireCd <= 0 && this.owns(a)) { if (a.weapon().burst) this.fire(a); else a.burstLeft = 0; }

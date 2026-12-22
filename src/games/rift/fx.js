@@ -53,9 +53,10 @@ export const snd = {
     if (w === 'hammer') { burst({ dur: 0.25, freq: 260, vol: 0.6 }); tone(70, 0.25, { vol: 0.45, slide: 0.5 }); }
     else { burst({ dur: 0.1, freq: 1800, vol: 0.35 }); tone(420, 0.09, { type: 'square', vol: 0.05, slide: 0.6 }); }
   },
-  hit() { tone(1500, 0.06, { type: 'square', vol: 0.06 }); },
-  head() { tone(2300, 0.08, { type: 'square', vol: 0.08 }); tone(3100, 0.1, { type: 'triangle', vol: 0.06, at: 0.03 }); },
-  kill() { tone(880, 0.12, { type: 'triangle', vol: 0.15 }); tone(1320, 0.2, { type: 'triangle', vol: 0.15, at: 0.08 }); },
+  // hit/head/kill confirms: a short thump under the tick so hits feel solid, a bright ding for headshots
+  hit() { tone(1500, 0.06, { type: 'square', vol: 0.06 }); burst({ dur: 0.07, freq: 380, vol: 0.28 }); },
+  head() { tone(2300, 0.08, { type: 'square', vol: 0.08 }); tone(3100, 0.14, { type: 'triangle', vol: 0.09, at: 0.03 }); tone(4650, 0.22, { type: 'sine', vol: 0.05, at: 0.03 }); burst({ dur: 0.08, freq: 520, vol: 0.3 }); },
+  kill() { tone(880, 0.12, { type: 'triangle', vol: 0.15 }); tone(1320, 0.2, { type: 'triangle', vol: 0.15, at: 0.08 }); tone(55, 0.3, { vol: 0.35, slide: 0.6 }); burst({ dur: 0.18, freq: 300, vol: 0.3 }); },
   hurt() { tone(220, 0.15, { type: 'sawtooth', vol: 0.08, slide: 0.6 }); },
   step(vol = 0.08) { burst({ dur: 0.05, freq: 500, vol }); },
   jump() { burst({ dur: 0.08, freq: 900, vol: 0.08 }); },

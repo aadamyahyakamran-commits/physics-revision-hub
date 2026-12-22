@@ -606,13 +606,14 @@ function gameFrame(dt) {
     const back = [Math.sin(G.look.yaw) * 3.5, 1.2, Math.cos(G.look.yaw) * 3.5];
     camera.position.set(eye[0] + back[0], eye[1] + 0.3 + back[1] - G.look.pitch * 2, eye[2] + back[2]);
   } else camera.position.set(eye[0], eye[1] - G.dip + (mv.grounded ? Math.sin(G.bob * 2) * 0.025 : 0), eye[2]);
-  let camPitch = G.look.pitch + me.recoil - G.lean, camYaw = G.look.yaw;
+  let camPitch = G.look.pitch + me.recoil - G.lean, camYaw = G.look.yaw + (me.recoilX || 0);
   if (me.dead) {
     // death cam: sink a little, then turn to face whoever got you (old cam rose 2m and clipped through ceilings)
     camera.position.y -= Math.min(0.7, (3 - me.respawnT) * 1.4);
     const k = G.killcam && m.actors.find(a => a.id === G.killcam.id);
     if (!G.kcLook) G.kcLook = { yaw: G.look.yaw, pitch: G.look.pitch };
-    if (k && !k.dead) {
+    // only swing round when you could actually see them, so the death cam never stares through a wall
+    if (k && !k.dead && m.world.los([camera.position.x, camera.position.y, camera.position.z], [k.mover.p[0], k.mover.p[1] + 1.3, k.mover.p[2]])) {
       const kp = k.mover.p, dx = kp[0] - camera.position.x, dz = kp[2] - camera.position.z, dy = kp[1] + 1.3 - camera.position.y;
       const ty = Math.atan2(-dx, -dz), tp = Math.atan2(dy, Math.hypot(dx, dz));
       let d = ty - G.kcLook.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));

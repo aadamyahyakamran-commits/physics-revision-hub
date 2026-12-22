@@ -75,6 +75,13 @@ export class BotBrain {
       if (inp.fwd) { const f = inp.fwd > 0 ? 1 : -1; const pr = [mv.p[0] - sy * f * 1.4, mv.p[1] + 0.3, mv.p[2] - cy * f * 1.4]; if (!this.m.world.ray(pr, [0, -1, 0], 3.5)) inp.fwd = 0; }
       if (w.id === 'sniper') inp.fwd = hd < 18 ? -1 : 0;
       else if (w.pellets || w.id === 'smg' || w.id === 'hornet') inp.fwd = hd > 7 ? 1 : hd < 3 ? -0.5 : 0;   // close-range guns push in
+      // hurt bots back off and wiggle harder instead of standing in the open trading to the death
+      if (a.hp < 35 && hd > 4 && !w.pellets) {
+        inp.fwd = -1; inp.crouch = false;
+        const back = [mv.p[0] + sy * 1.4, mv.p[1] + 0.3, mv.p[2] + cy * 1.4];
+        if (!this.m.world.ray(back, [0, -1, 0], 3.5)) inp.fwd = 0;
+        if (this.strafeT > 0.5) this.strafeT = 0.5;
+      }
       // knife fights: anyone within arm's reach gets a quick melee
       this.meleeT = (this.meleeT || 0) - dt;
       if (hd < 2.3 && this.reactT <= 0 && this.meleeT <= 0 && offYaw < 0.5) { this.meleeT = rand(0.6, 1.4); if (Math.random() < 0.55 + this.d.burst * 0.3) this.m.quickMelee(a); }
@@ -114,6 +121,12 @@ export class BotBrain {
         this.pathCd = 0.6; this.m.pathBudget--;
         if (this.stuckT > 1.2) { inp.jump = true; this.stuckT = 0; }
         let goalP = dest;
+        // sometimes come at the last sighting from the side instead of walking straight down the same lane
+        if (dest && Math.random() < 0.25 + this.d.burst * 0.3) {
+          const dx = dest[0] - mv.p[0], dz = dest[2] - mv.p[2], L = Math.hypot(dx, dz) || 1, sgn = Math.random() < 0.5 ? -1 : 1;
+          const side = [dest[0] - dz / L * 7 * sgn, dest[1], dest[2] + dx / L * 7 * sgn];
+          if (this.m.world.path(mv.p, side)) goalP = side;
+        }
         if (!goalP) {
           // drift towards likely enemy areas
           const enemies = this.m.actors.filter(e => !e.dead && this.m.isEnemy(a, e));
