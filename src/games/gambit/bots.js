@@ -2,8 +2,8 @@
 export const BOTS = [
   { id: 'pip',     name: 'Pip',        rating: 250,  piece: 'wP', bg: '#7fc8a9', blurb: 'Just learned how the horse moves.', random: 0.55, skill: 0, depth: 1 },
   { id: 'dot',     name: 'Dot',        rating: 450,  piece: 'wN', bg: '#f2b5d4', blurb: 'Loves attacking. Forgets defending.', random: 0.35, skill: 0, depth: 2 },
-  { id: 'rook',    name: 'Rookie Ray', rating: 650,  piece: 'wR', bg: '#9ec1ff', blurb: 'Castles every game, no matter what.', random: 0.2, skill: 1, depth: 3 },
   { id: 'mia',     name: 'Mirror Mia', rating: 550,  piece: 'wB', bg: '#ffd6e8', blurb: 'Copies your moves whenever she can. Use it.', mirror: 0.85, random: 0.15, skill: 1, depth: 3 },
+  { id: 'rook',    name: 'Rookie Ray', rating: 650,  piece: 'wR', bg: '#9ec1ff', blurb: 'Castles every game, no matter what.', random: 0.2, skill: 1, depth: 3 },
   { id: 'sable',   name: 'Sable',      rating: 850,  piece: 'bB', bg: '#c7b8ff', blurb: 'Sneaky diagonals. Watch the long bishop.', random: 0.1, skill: 3, depth: 4 },
   { id: 'knox',    name: 'Knox',       rating: 1050, piece: 'bN', bg: '#ffcf8a', blurb: 'Forks first, asks questions later.', random: 0.04, skill: 5, depth: 5 },
   { id: 'carl',    name: 'Chaos Carl', rating: 1150, piece: 'bP', bg: '#ffb86b', blurb: 'Throws pieces at your king. Sometimes it works.', aggro: 0.35, skill: 9, depth: 8 },

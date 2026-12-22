@@ -25,7 +25,7 @@ const FX_KINDS = new Set(['brilliant', 'great', 'best', 'blunder']);
 const THEMES = [['green', 'Green'], ['wood', 'Wood'], ['ocean', 'Ocean'], ['purple', 'Grape'], ['ice', 'Ice'], ['coral', 'Coral']];
 let theme = localStorage.getItem('gambit_theme') || 'green';
 function applyTheme() { THEMES.forEach(([t]) => app.classList.toggle('th-' + t, t === theme)); }
-function nextTheme() { const i = THEMES.findIndex(([t]) => t === theme); theme = THEMES[(i + 1) % THEMES.length][0]; localStorage.setItem('gambit_theme', theme); applyTheme(); renderSide(); }
+function nextTheme() { const i = THEMES.findIndex(([t]) => t === theme); theme = THEMES[(i + 1) % THEMES.length][0]; localStorage.setItem('gambit_theme', theme); applyTheme(); document.querySelectorAll('#thb').forEach(b => b.textContent = '🎨 ' + themeName()); }
 const themeName = () => THEMES.find(([t]) => t === theme)?.[1] || 'Green';
 
 // ---------------- state
@@ -287,7 +287,7 @@ function renderBars() {
   let oppHTML;
   if (S.mode === 'friend' && S.opp) oppHTML = `<span class="uav" style="background:var(--cyan)">${S.opp.photo ? `<img src="${esc(S.opp.photo)}" referrerpolicy="no-referrer">` : esc((S.opp.name || '?')[0])}</span><div class="who"><b>${esc(S.opp.name)}</b><span>${esc(S.opp.rating ?? '')}</span></div>`;
   else if (S.mode === 'friend') oppHTML = `<span class="uav" style="background:#333;color:#aaa">?</span><div class="who"><b>Waiting for friend…</b><span>Share the room code</span></div>`;
-  else if (S.mode === 'puzzle') oppHTML = `<span class="uav" style="background:#2a2f3f;color:#ffd166">♞</span><div class="who"><b>${S.pz?.p ? THEME[S.pz.p.theme] || 'Puzzle' : 'Puzzle'}</b><span>${S.pz?.p ? 'rated ' + S.pz.p.rating : ''}</span></div>`;
+  else if (S.mode === 'puzzle') oppHTML = `<span class="uav" style="background:#2a2f3f;color:#ffd166">♞</span><div class="who"><b>${S.pz?.p ? (S.pz.p.review ? 'Fix it' : THEME[S.pz.p.theme] || 'Puzzle') : 'Puzzle'}</b><span>${S.pz?.p ? (S.pz.p.review ? 'your game, replayed' : 'rated ' + S.pz.p.rating) : ''}</span></div>`;
   else oppHTML = `${botAvatar(S.bot)}<div class="who"><b>${esc(S.bot.name)}</b><span>${S.bot.rating}</span></div>`;
   const mat = material(S.nodes[S.view].fen);
   const caps = (color) => { // pieces this colour captured
@@ -1006,7 +1006,7 @@ function pzSolution() {
 function renderPuzzlePanel() {
   const pz = S.pz, z = pzData(), r = pz.rush;
   sideEl.innerHTML = `
-    <div class="hd"><h2>${r ? 'Puzzle Rush' : pz.p.review ? 'Fix your mistake' : 'Puzzles'}</h2><p>${r ? `3 minutes · 3 strikes` : `Puzzle rating ${z.rating}${z.streak > 1 ? ` · <span class="streak">🔥 ${z.streak}</span>` : ''}`}</p></div>
+    <div class="hd"><h2>${r ? 'Puzzle Rush' : pz.p.review ? 'Fix your mistake' : 'Puzzles'}</h2><p>${r ? `3 minutes · 3 strikes` : pz.p.review ? 'Try the move you missed' : `Puzzle rating ${z.rating}${z.streak > 1 ? ` · <span class="streak">🔥 ${z.streak}</span>` : ''}`}</p></div>
     <div class="bd">
       ${r ? `<div class="rush"><div><b id="rushT">3:00</b><span>time</span></div><div><b>${r.score}</b><span>solved</span></div><div><b class="x">${'✕'.repeat(r.strikes)}<i>${'✕'.repeat(3 - r.strikes)}</i></b><span>strikes</span></div></div>` : ''}
       <div class="lastinfo pzmsg ${pz.done && !pz.failed ? 'ok' : pz.failed && !pz.done ? 'bad' : ''}"><div><b>${esc(pz.msg || '')}</b><span>${r ? '' : pz.p.review ? 'From your game · not rated' : `${THEME[pz.p.theme] || 'Tactic'} · rated ${pz.p.rating}${pz.done && pz.delta != null ? ` · ${pz.delta >= 0 ? '+' : ''}${pz.delta}` : ''}`}</span></div></div>

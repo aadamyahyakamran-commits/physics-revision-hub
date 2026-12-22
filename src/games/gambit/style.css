@@ -158,4 +158,11 @@ body { background: #12131a; }
   .pbar .caps img { width: 16px; height: 16px; margin-right: -6px; }
   .side .ft { flex-wrap: wrap; }
   .mom { flex-wrap: wrap; }
+  .gm { overflow-x: clip; }
+  .evalbar span { font-size: 7.5px; letter-spacing: -.3px; }
+  .colors button { white-space: nowrap; font-size: 13px; }
+  .bubble { left: 46px; top: calc(100% + 6px); transform: none; max-width: calc(100% - 60px); animation-name: bubInM; }
+  .bubble.out { animation-name: bubOutM; }
 }
+@keyframes bubInM { from { transform: scale(.4); opacity: 0; } }
+@keyframes bubOutM { to { transform: scale(.8); opacity: 0; } }
