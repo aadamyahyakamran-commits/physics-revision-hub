@@ -5,46 +5,88 @@ export class World {
     this.static = boxes;
     this.dynamic = []; // barrier walls etc: {min,max,until,team}
     this.smokes = [];  // {p:[x,y,z], r, until}
-    // spatial grid for faster queries
-    this.cell = 8;
-    this.grid = new Map();
-    boxes.forEach((b, i) => this.forCells(b.min, b.max, k => { if (!this.grid.has(k)) this.grid.set(k, []); this.grid.get(k).push(b); }));
-  }
-  forCells(min, max, fn) {
-    const c = this.cell;
-    for (let x = Math.floor(min[0] / c); x <= Math.floor(max[0] / c); x++)
-      for (let z = Math.floor(min[2] / c); z <= Math.floor(max[2] / c); z++) fn(x + ',' + z);
-  }
-  near(min, max) {
-    const set = new Set();
-    this.forCells(min, max, k => { const l = this.grid.get(k); if (l) for (const b of l) set.add(b); });
-    for (const d of this.dynamic) set.add(d);
-    return set;
-  }
-  overlaps(min, max) {
-    for (const b of this.near(min, max)) {
-      if (min[0] < b.max[0] && max[0] > b.min[0] && min[1] < b.max[1] && max[1] > b.min[1] && min[2] < b.max[2] && max[2] > b.min[2]) return b;
+    // Flat arrays + an integer grid: no strings, Sets or closures per query. This runs thousands of
+    // times a second and has to stay cheap on devices where Chrome's JIT is switched off.
+    const n = boxes.length, bb = this.bb = new Float64Array(n * 6);
+    let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+    boxes.forEach((b, i) => { bb.set(b.min, i * 6); bb.set(b.max, i * 6 + 3); x0 = Math.min(x0, b.min[0]); z0 = Math.min(z0, b.min[2]); x1 = Math.max(x1, b.max[0]); z1 = Math.max(z1, b.max[2]); });
+    const c = this.cell = 3;
+    this.gx = Math.floor(x0 / c); this.gz = Math.floor(z0 / c);
+    this.gw = Math.floor(x1 / c) - this.gx + 1; this.gh = Math.floor(z1 / c) - this.gz + 1;
+    const lists = Array.from({ length: this.gw * this.gh }, () => []);
+    for (let i = 0; i < n; i++) {
+      const o = i * 6;
+      for (let x = Math.floor(bb[o] / c) - this.gx; x <= Math.floor(bb[o + 3] / c) - this.gx; x++)
+        for (let z = Math.floor(bb[o + 2] / c) - this.gz; z <= Math.floor(bb[o + 5] / c) - this.gz; z++) lists[z * this.gw + x].push(i);
     }
+    this.start = new Int32Array(lists.length + 1); this.items = new Int32Array(lists.reduce((k, l) => k + l.length, 0));
+    let k = 0; lists.forEach((l, i) => { this.start[i] = k; for (const v of l) this.items[k++] = v; }); this.start[lists.length] = k;
+    this.glass = new Uint8Array(n); boxes.forEach((b, i) => { if (b.mat === 'glass') this.glass[i] = 1; });
+    this.stamp = new Uint32Array(n); this.q = 0;
+  }
+  overlaps(min, max) { return this.overlap6(min[0], min[1], min[2], max[0], max[1], max[2]); }
+  overlap6(x0, y0, z0, x1, y1, z1) {
+    const c = this.cell, bb = this.bb, gw = this.gw, start = this.start, items = this.items;
+    let cx0 = Math.floor(x0 / c) - this.gx, cx1 = Math.floor(x1 / c) - this.gx, cz0 = Math.floor(z0 / c) - this.gz, cz1 = Math.floor(z1 / c) - this.gz;
+    if (cx0 < 0) cx0 = 0; if (cz0 < 0) cz0 = 0; if (cx1 >= gw) cx1 = gw - 1; if (cz1 >= this.gh) cz1 = this.gh - 1;
+    for (let cz = cz0; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) {
+      const g = cz * gw + cx;
+      for (let k = start[g], e = start[g + 1]; k < e; k++) {
+        const o = items[k] * 6;
+        if (y0 < bb[o + 4] && y1 > bb[o + 1] && x0 < bb[o + 3] && x1 > bb[o] && z0 < bb[o + 5] && z1 > bb[o + 2]) return this.static[items[k]];
+      }
+    }
+    for (const b of this.dynamic) if (x0 < b.max[0] && x1 > b.min[0] && y0 < b.max[1] && y1 > b.min[1] && z0 < b.max[2] && z1 > b.min[2]) return b;
     return null;
   }
-  // ray vs boxes (slab test). returns {t, n:[...], box} or null
+  // ray vs boxes: walks the grid cells along the ray and stops at the first cell that holds the hit.
+  // returns {t, n:[...], box} or null
   ray(o, d, maxT = 500, ignoreGlass = false) {
+    const c = this.cell, bb = this.bb, gw = this.gw, gh = this.gh, stamp = this.stamp, start = this.start, items = this.items;
+    const q = ++this.q, ox = o[0], oy = o[1], oz = o[2], dx = d[0], dy = d[1], dz = d[2];
+    const ix = Math.abs(dx) < 1e-9 ? 0 : 1 / dx, iy = Math.abs(dy) < 1e-9 ? 0 : 1 / dy, iz = Math.abs(dz) < 1e-9 ? 0 : 1 / dz;
+    let bt = maxT, bi = -1, bax = -1;
+    // clip the ray to the grid
+    const X0 = this.gx * c, X1 = (this.gx + gw) * c, Z0 = this.gz * c, Z1 = (this.gz + gh) * c;
+    let t0 = 0, t1 = maxT;
+    if (ix) { const a = (X0 - ox) * ix, b = (X1 - ox) * ix; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b)); } else if (ox < X0 || ox > X1) t1 = -1;
+    if (iz) { const a = (Z0 - oz) * iz, b = (Z1 - oz) * iz; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b)); } else if (oz < Z0 || oz > Z1) t1 = -1;
+    if (t0 <= t1) {
+      const e = t0 + 1e-6;
+      let cx = Math.floor((ox + dx * e) / c) - this.gx, cz = Math.floor((oz + dz * e) / c) - this.gz;
+      cx = cx < 0 ? 0 : cx >= gw ? gw - 1 : cx; cz = cz < 0 ? 0 : cz >= gh ? gh - 1 : cz;
+      const sx = dx > 0 ? 1 : -1, sz = dz > 0 ? 1 : -1;
+      let nx = ix ? ((cx + this.gx + (sx > 0 ? 1 : 0)) * c - ox) * ix : 1e18, nz = iz ? ((cz + this.gz + (sz > 0 ? 1 : 0)) * c - oz) * iz : 1e18;
+      const ddx = ix ? Math.abs(c * ix) : 1e18, ddz = iz ? Math.abs(c * iz) : 1e18;
+      for (;;) {
+        const g = cz * gw + cx;
+        for (let k = start[g], en = start[g + 1]; k < en; k++) {
+          const i = items[k]; if (stamp[i] === q) continue; stamp[i] = q;
+          if (ignoreGlass && this.glass[i]) continue;
+          const b = i * 6; let a0 = 0, a1 = bt, ax = -1, u, v;
+          if (ix) { u = (bb[b] - ox) * ix; v = (bb[b + 3] - ox) * ix; if (u > v) { const w = u; u = v; v = w; } if (u > a0) { a0 = u; ax = 0; } if (v < a1) a1 = v; if (a0 > a1) continue; } else if (ox < bb[b] || ox > bb[b + 3]) continue;
+          if (iz) { u = (bb[b + 2] - oz) * iz; v = (bb[b + 5] - oz) * iz; if (u > v) { const w = u; u = v; v = w; } if (u > a0) { a0 = u; ax = 2; } if (v < a1) a1 = v; if (a0 > a1) continue; } else if (oz < bb[b + 2] || oz > bb[b + 5]) continue;
+          if (iy) { u = (bb[b + 1] - oy) * iy; v = (bb[b + 4] - oy) * iy; if (u > v) { const w = u; u = v; v = w; } if (u > a0) { a0 = u; ax = 1; } if (v < a1) a1 = v; if (a0 > a1) continue; } else if (oy < bb[b + 1] || oy > bb[b + 4]) continue;
+          if (ax >= 0 && a0 < bt) { bt = a0; bi = i; bax = ax; }
+        }
+        const tn = nx < nz ? nx : nz;
+        if (tn > t1 || bt <= tn) break;
+        if (nx < nz) { cx += sx; nx += ddx; if (cx < 0 || cx >= gw) break; } else { cz += sz; nz += ddz; if (cz < 0 || cz >= gh) break; }
+      }
+    }
     let best = null;
-    const end = [o[0] + d[0] * maxT, o[1] + d[1] * maxT, o[2] + d[2] * maxT];
-    const cand = maxT < 200 ? this.near([Math.min(o[0], end[0]), 0, Math.min(o[2], end[2])], [Math.max(o[0], end[0]), 0, Math.max(o[2], end[2])]) : [...this.static, ...this.dynamic];
-    for (const b of cand) {
-      if (ignoreGlass && b.mat === 'glass') continue;
-      let tmin = 0, tmax = maxT, nAxis = -1, nSign = 0;
-      let hit = true;
+    if (bi >= 0) { const n = [0, 0, 0]; n[bax] = (bax === 0 ? dx : bax === 1 ? dy : dz) > 0 ? -1 : 1; best = { t: bt, n, box: this.static[bi] }; }
+    for (const b of this.dynamic) {
+      let tmin = 0, tmax = best ? best.t : maxT, nAxis = -1, nSign = 0, hit = true;
       for (let a = 0; a < 3; a++) {
         if (Math.abs(d[a]) < 1e-9) { if (o[a] < b.min[a] || o[a] > b.max[a]) { hit = false; break; } continue; }
-        let t1 = (b.min[a] - o[a]) / d[a], t2 = (b.max[a] - o[a]) / d[a], s = -1;
-        if (t1 > t2) { const tt = t1; t1 = t2; t2 = tt; s = 1; }
-        if (t1 > tmin) { tmin = t1; nAxis = a; nSign = s; }
-        if (t2 < tmax) tmax = t2;
+        let u = (b.min[a] - o[a]) / d[a], v = (b.max[a] - o[a]) / d[a], sg = -1;
+        if (u > v) { const w = u; u = v; v = w; sg = 1; }
+        if (u > tmin) { tmin = u; nAxis = a; nSign = sg; }
+        if (v < tmax) tmax = v;
         if (tmin > tmax) { hit = false; break; }
       }
-      if (hit && nAxis >= 0 && (!best || tmin < best.t)) { const n = [0, 0, 0]; n[nAxis] = nSign; best = { t: tmin, n, box: b }; }
+      if (hit && nAxis >= 0) { const n = [0, 0, 0]; n[nAxis] = nSign; best = { t: tmin, n, box: b }; }
     }
     return best;
   }
@@ -64,11 +106,9 @@ export class World {
     return false;
   }
   los(a, b) {
-    const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-    const L = Math.hypot(...d);
-    const hit = this.ray(a, d.map(v => v / L), L - 0.1);
-    if (hit) return false;
-    return !this.smokeBlocks(a, b);
+    const x = b[0] - a[0], y = b[1] - a[1], z = b[2] - a[2], L = Math.sqrt(x * x + y * y + z * z) || 1e-6;
+    if (this.ray(a, [x / L, y / L, z / L], L - 0.1)) return false;
+    return !this.smokes.length || !this.smokeBlocks(a, b);
   }
 
   // ---------- navigation graph
@@ -150,15 +190,15 @@ export class World {
     const g = this._g ||= new Float32Array(N), came = this._came ||= new Int32Array(N), stamp = this._stamp ||= new Uint32Array(N);
     const run = (this._run = (this._run || 0) + 1);
     const bp = nodes[b].p;
-    const h = i => { const p = nodes[i].p; return Math.hypot(p[0] - bp[0], p[1] - bp[1], p[2] - bp[2]); };
-    // binary heap of [f, i]
-    const heap = [];
-    const push = (f, i) => { heap.push([f, i]); let k = heap.length - 1; while (k > 0) { const pk = (k - 1) >> 1; if (heap[pk][0] <= heap[k][0]) break; [heap[pk], heap[k]] = [heap[k], heap[pk]]; k = pk; } };
-    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let k = 0; for (;;) { const l = 2 * k + 1, r = l + 1; let m = k; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === k) break; [heap[m], heap[k]] = [heap[k], heap[m]]; k = m; } } return top; };
+    const h = i => { const p = nodes[i].p; const x = p[0] - bp[0], y = p[1] - bp[1], z = p[2] - bp[2]; return Math.sqrt(x * x + y * y + z * z); };
+    // binary heap in two flat arrays
+    const HF = this._hf ||= new Float32Array(16384), HI = this._hi ||= new Int32Array(16384); let hn = 0;
+    const push = (f, i) => { if (hn >= 16383) return; let k = hn++; while (k > 0) { const q = (k - 1) >> 1; if (HF[q] <= f) break; HF[k] = HF[q]; HI[k] = HI[q]; k = q; } HF[k] = f; HI[k] = i; };
     stamp[a] = run; g[a] = 0; came[a] = -1; push(h(a), a);
     let iter = 0;
-    while (heap.length && iter++ < 3000) {
-      const [f, cur] = pop();
+    while (hn && iter++ < 3000) {
+      const f = HF[0], cur = HI[0], lf = HF[--hn], li = HI[hn];
+      if (hn) { let k = 0; for (;;) { let l = 2 * k + 1; if (l >= hn) break; if (l + 1 < hn && HF[l + 1] < HF[l]) l++; if (HF[l] >= lf) break; HF[k] = HF[l]; HI[k] = HI[l]; k = l; } HF[k] = lf; HI[k] = li; }
       if (f - h(cur) > g[cur] + 1e-3) continue;
       if (cur === b) {
         const out = []; let c = b;

@@ -5,10 +5,20 @@ import { facilityLayout } from './facility.js';
 import { reactorLayout } from './reactor.js';
 import { metroLayout } from './metro.js';
 import { buildBaked } from './bakedmap.js';
+import { decorate } from './decor.js';
 
 export const MAP_DEFS = { facility: facilityLayout, reactor: reactorLayout, metro: metroLayout };
 
+// maps stay built once loaded, so a rematch (or the menu backdrop) starts instantly
+const built = new Map();
 export function buildMap(id, scene, quality, renderer) {
+  const have = built.get(id);
+  if (have) {
+    const look = have.def.look || {}; scene.background = new THREE.Color(look.bg ?? 0x07080a); scene.fog = have.fog; scene.add(have.group); have.group.visible = true;
+    if (have.baked.ready) { scene.environment = have.baked.probes[0]; scene.environmentIntensity = 0.9; } else have.baked.scene = scene;
+    have.def.pads = have.def.pads.filter(p => !p.until);
+    return have;
+  }
   const def = (MAP_DEFS[id] || facilityLayout)();
   const group = new THREE.Group();
   const baked = buildBaked(def.baked, def, scene, renderer, group, quality);
@@ -18,5 +28,8 @@ export function buildMap(id, scene, quality, renderer) {
   group.add(new THREE.HemisphereLight(look.sky ?? 0xdfe8ff, look.ground ?? 0x2a2622, 0.25));
   def.padMeshes = [];
   scene.add(group);
-  return { def, group, boxes: def.boxes, baked, dispose() { scene.remove(group); scene.environment = null; } };
+  decorate(def, group, baked, quality);
+  const out = { def, group, boxes: def.boxes, baked, fog: scene.fog, dispose() { group.removeFromParent(); } };
+  built.set(id, out);
+  return out;
 }

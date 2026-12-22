@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as skClone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { skinMat } from './models.js';
 import { WEAPONS } from './data.js';
+import { mergeParts, mergedMaterial } from './merge.js';
 
 const TEAM = { a: 0x36a8ff, b: 0xff4d5e };
 const base = new URL('../models/', location.href).href;
@@ -70,16 +71,50 @@ function agentMaterials(agent, team) {
   return out;
 }
 
-export function makeAgentRig(agent, team) {
-  const root = skClone(agentGLTF.scene);
+// one merged skinned geometry per agent + team colour, shared by every copy of that soldier
+const agentGeo = new Map(), agentMat = {};
+const surfOf = m => ({ color: m.color, rough: m.roughness ?? 0.6, metal: m.metalness ?? 0, glow: 0 });
+function mergedAgent(agent, team) {
+  const key = agent.id + team;
+  if (agentGeo.has(key)) return agentGeo.get(key);
+  const src = skClone(agentGLTF.scene); src.updateMatrixWorld(true);
   const mats = agentMaterials(agent, team);
-  root.traverse(o => {
-    if (o.isMesh) {
-      o.material = mats[o.material.name] || o.material;
-      o.castShadow = true; o.frustumCulled = false;
-      if (o.name.startsWith('acc_')) o.visible = o.name.startsWith('acc_' + agent.id + '_');
-    }
+  let body = null; src.traverse(o => { if (o.isSkinnedMesh) body = o; });
+  const { bones, boneInverses } = body.skeleton, invBind = body.bindMatrix.clone().invert(), M = new THREE.Matrix4();
+  const parts = [];
+  src.traverse(o => {
+    if (!o.isMesh || (o.name.startsWith('acc_') && !o.name.startsWith('acc_' + agent.id + '_'))) return;
+    const m = mats[o.material.name] || o.material, sf = surfOf(m);
+    if (m.name === 'Glow' || m.name === 'Hot') sf.glow = 2.4;
+    if (m.name === 'Suit') sf.color = new THREE.Color(m.color).lerp(new THREE.Color(0x3a4150), 0.35);
+    if (o === body) { parts.push({ geometry: o.geometry, surf: () => sf }); return; }
+    let bn = o.parent; while (bn && !bn.isBone) bn = bn.parent;
+    const i = Math.max(0, bones.indexOf(bn));
+    // vertex in bind space such that bone * inverseBind * v lands where the loose part sits at rest
+    M.copy(bones[i].matrixWorld).multiply(boneInverses[i]).invert().multiply(o.matrixWorld).premultiply(invBind);
+    parts.push({ geometry: o.geometry, matrix: M.clone(), surf: () => sf, bone: i });
   });
+  const g = mergeParts(parts, { skinned: true });
+  agentGeo.set(key, g);
+  return g;
+}
+export function makeAgentRig(agent, team, { loose = false } = {}) {
+  const root = skClone(agentGLTF.scene);
+  if (loose) {
+    const mats = agentMaterials(agent, team);
+    root.traverse(o => {
+      if (!o.isMesh) return;
+      o.material = mats[o.material.name] || o.material; o.castShadow = true; o.frustumCulled = false;
+      if (o.name.startsWith('acc_')) o.visible = o.name.startsWith('acc_' + agent.id + '_');
+    });
+  } else {
+    const drop = [];
+    root.traverse(o => {
+      if (o.isSkinnedMesh) { o.geometry = mergedAgent(agent, team); o.material = agentMat[team] ||= mergedMaterial(TEAM[team] || 0xffffff, 0.55); o.castShadow = true; o.frustumCulled = false; }
+      else if (o.isMesh) drop.push(o);
+    });
+    for (const o of drop) if (!o.children.some(c => c.isBone)) o.removeFromParent();
+  }
   const b = n => root.getObjectByName(n.replace('.', ''));
   const bones = {};
   for (const n of ['hips', 'spine', 'chest', 'neck', 'head', 'thigh.L', 'thigh.R', 'shin.L', 'shin.R', 'foot.L', 'foot.R', 'upperarm.L', 'upperarm.R', 'forearm.L', 'forearm.R', 'hand.L', 'hand.R']) bones[n] = b(n);
@@ -108,6 +143,27 @@ function redDot(sight, big) {
   sight.add(dot, ring);
 }
 
+const FPSURF = { GunBody: [0.36, 0.55, 1], GunMetal: [0.28, 0.92, 1], GunGrip: [0.72, 0, 0.8] };
+const fpGeo = new Map(); let fpMat = null;
+function compactFP(g, type, skinned) {
+  g.updateMatrixWorld(true);
+  const inv = g.matrixWorld.clone().invert(), mag = g.getObjectByName('mag_' + type), key = type + (skinned ? '|s' : '');
+  const inMag = o => { for (; o && o !== g; o = o.parent) if (o === mag) return true; return false; };
+  const body = [], mg = [], drop = [];
+  g.traverse(o => {
+    if (!o.isMesh) return; const m = o.material, nm = m.name;
+    if (nm === 'GunGlass' || (nm === 'GunBody' && skinned)) return;
+    const f = FPSURF[nm], sf = { color: m.color.clone().multiplyScalar(f ? f[2] : 1), rough: f ? f[0] : m.roughness, metal: f ? Math.max(f[1], nm === 'GunBody' ? m.metalness : 0) : m.metalness, glow: nm === 'GunAccent' ? 1.6 : 0 };
+    const im = inMag(o), M = im ? mag.matrixWorld.clone().invert().multiply(o.matrixWorld) : inv.clone().multiply(o.matrixWorld);
+    (im ? mg : body).push({ geometry: o.geometry, matrix: M, surf: () => sf }); drop.push(o);
+  });
+  if (!fpGeo.has(key)) fpGeo.set(key, { body: mergeParts(body), mag: mg.length ? mergeParts(mg) : null });
+  const c = fpGeo.get(key); if (!fpMat) { fpMat = mergedMaterial(0); fpMat.envMapIntensity = 1.2; }
+  for (const o of drop) { if (o === mag || o.children.length) { o.geometry = EMPTY; } else o.removeFromParent(); }
+  const a = new THREE.Mesh(c.body, fpMat); a.frustumCulled = false; g.add(a);
+  if (c.mag) { const b = new THREE.Mesh(c.mag, fpMat); b.frustumCulled = false; mag.add(b); }
+}
+const EMPTY = new THREE.BufferGeometry(); EMPTY.setAttribute('position', new THREE.Float32BufferAttribute([], 3));
 export function makeGunModel(type, look, fp = false) {
   const src = gunsGLTF.scene.getObjectByName('gun_' + type) || gunsGLTF.scene.getObjectByName('gun_rifle');
   const g = src.clone(true);
@@ -125,6 +181,7 @@ export function makeGunModel(type, look, fp = false) {
     });
     o.material = Array.isArray(o.material) ? nm : nm[0];
   });
+  if (fp) compactFP(g, type, !!skin);
   const muzzle = g.getObjectByName('muzzle_' + type) || new THREE.Object3D();
   g.userData.muzzle = muzzle;
   const mag = g.getObjectByName('mag_' + type);
@@ -138,9 +195,39 @@ export function makeGunModel(type, look, fp = false) {
   return g;
 }
 
+// third-person guns: everything except a skinned body panel merged into one mesh
+const gunGeo = new Map(); let gunMat = null;
+export function makeWorldGun(type, look) {
+  const key = type + (look ? '|s' : '');
+  if (!gunGeo.has(key)) {
+    const src = gunsGLTF.scene.getObjectByName('gun_' + type) || gunsGLTF.scene.getObjectByName('gun_rifle');
+    const g = src.clone(true); g.position.set(0, 0, 0); g.rotation.set(0, 0, 0); g.updateMatrixWorld(true);
+    const parts = [], skinParts = [];
+    g.traverse(o => {
+      if (!o.isMesh) return;
+      const m = o.material;
+      if (look && m.name === 'GunBody') { const gg = o.geometry.clone().applyMatrix4(o.matrixWorld); skinParts.push(gg); return; }
+      const sf = surfOf(m);
+      if (m.name === 'GunAccent') sf.glow = 1.6;
+      if (m.name === 'GunGlass') { sf.rough = 0.08; sf.metal = 0.4; }
+      parts.push({ geometry: o.geometry, matrix: o.matrixWorld.clone(), surf: () => sf });
+    });
+    const at = n => { const o = g.getObjectByName(n); return o ? o.getWorldPosition(new THREE.Vector3()) : null; };
+    gunGeo.set(key, { geo: mergeParts(parts), skinParts, muzzle: at('muzzle_' + type), port: at('port_' + type) || at('mag_' + type) });
+  }
+  const c = gunGeo.get(key), out = new THREE.Group();
+  gunMat ||= mergedMaterial(0x000000);
+  const add = (g, m) => { const o = new THREE.Mesh(g, m); o.castShadow = true; o.frustumCulled = false; out.add(o); };
+  add(c.geo, gunMat);
+  if (look) for (const g of c.skinParts) add(g, skinMat(look));
+  const muzzle = new THREE.Object3D(); if (c.muzzle) muzzle.position.copy(c.muzzle); out.add(muzzle); out.userData.muzzle = muzzle;
+  if (c.port) { const pt = new THREE.Object3D(); pt.position.copy(c.port); out.userData.port = pt; }
+  return out;
+}
+
 export function setGun(rig, type, look, fp = false) {
   if (rig.gun) rig.gunHold.remove(rig.gun);
-  rig.gun = makeGunModel(type, look, fp);
+  rig.gun = fp ? makeGunModel(type, look, fp) : makeWorldGun(type, look);
   rig.gunHold.add(rig.gun);
   rig.gunType = type;
 }
@@ -190,7 +277,7 @@ export function animateAgent(rig, s, dt) {
 
 // First-person arms: same model, only arms + gun drawn
 export function makeFPArms(agent, team) {
-  const rig = makeAgentRig(agent, team);
+  const rig = makeAgentRig(agent, team, { loose: true });
   rig.model.traverse(o => {
     if (!o.isMesh) return;
     o.castShadow = false;
@@ -227,14 +314,14 @@ const HANDS = {
 };
 const b2t = p => new THREE.Vector3(p[0], p[2], -p[1]);
 // where the weapon's grip sits in camera space at the hip, and how melee weapons are carried
-export const HIP = new THREE.Vector3(0.16, -0.2, -0.46), HIP_P = new THREE.Vector3(0.11, -0.13, -0.42), HIP_M = new THREE.Vector3(0.19, -0.22, -0.4);
+export const HIP = new THREE.Vector3(0.185, -0.225, -0.52), HIP_P = new THREE.Vector3(0.12, -0.15, -0.46), HIP_M = new THREE.Vector3(0.19, -0.22, -0.4);
 export const MELEE_POSE = { knife: [0.5, 0.25, -0.3], katana: [0.95, 0.12, -0.45], hammer: [1.05, 0.2, -0.65] };
 export const ELBOW_R = new THREE.Vector3(0.36, -0.55, 0.05), ELBOW_L = new THREE.Vector3(-0.45, -0.62, -0.25), ELBOW_LP = new THREE.Vector3(-0.25, -0.62, -0.05);
 export const FPT = { HIP, HIP_P, HIP_M, ELBOW_R, ELBOW_L, ELBOW_LP, MELEE_POSE };
 
 export function hasFPArms() { return !!armsGLTF; }
 export function makeFPRig(agent, team) {
-  const plate = new THREE.Color(agent.color).lerp(new THREE.Color(0x2a2d33), 0.84);
+  const plate = new THREE.Color(agent.color).lerp(new THREE.Color(0x2a2d33), 0.9);
   const mats = {};
   armsGLTF.scene.traverse(o => {
     if (!o.isMesh) return;
@@ -243,15 +330,20 @@ export function makeFPRig(agent, team) {
       const c = m.clone();
       if (c.name === 'GlovePlate') { c.color.copy(plate); c.metalness = 0.6; c.roughness = 0.34; }
       if (c.name === 'ArmGlow') { const t = new THREE.Color(TEAM[team] || 0x7ff6ff); c.color.copy(t); c.emissive = t; c.emissiveIntensity = 0.6; c.toneMapped = false; }
-      if (c.name === 'Sleeve') { c.color.set(agent.accent).lerp(new THREE.Color(0x16181d), 0.78); c.roughness = 0.92; }
+      if (c.name === 'Sleeve') { c.color.set(agent.accent).lerp(new THREE.Color(0x16181d), 0.9); c.roughness = 0.92; }
       if (c.name === 'Glove') { c.roughness = 0.62; }
       if (c.name === 'ArmMetal') { c.metalness = 0.9; c.roughness = 0.3; }
       mats[c.name] = c;
     }
   });
+  const handMat = mergedMaterial(0); handMat.envMapIntensity = 1.1;
   const part = (name, mirror) => {
     const o = armsGLTF.scene.getObjectByName(name).clone(true);
-    o.traverse(m => { if (m.isMesh) { m.material = Array.isArray(m.material) ? m.material.map(x => mats[x.name] || x) : (mats[m.material.name] || m.material); m.castShadow = false; m.frustumCulled = false; } });
+    o.position.set(0, 0, 0); o.rotation.set(0, 0, 0); o.scale.set(1, 1, 1); o.updateMatrixWorld(true);
+    const parts = [], drop = [], inv = o.matrixWorld.clone().invert();
+    o.traverse(m => { if (!m.isMesh) return; const c = mats[m.material.name] || m.material; parts.push({ geometry: m.geometry, matrix: inv.clone().multiply(m.matrixWorld), surf: () => ({ color: c.color, rough: c.roughness, metal: c.metalness, glow: c.name === 'ArmGlow' ? 0.9 : 0 }) }); drop.push(m); });
+    for (const m of drop) { if (m === o || m.children.length) m.geometry = EMPTY; else m.removeFromParent(); }
+    const mm = new THREE.Mesh(mergeParts(parts), handMat); mm.frustumCulled = false; o.add(mm);
     o.position.set(0, 0, 0); o.rotation.set(0, 0, 0);
     if (mirror) o.scale.x = -1;
     return o;
@@ -381,14 +473,13 @@ const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _pq = new THRE
 const _ex = new THREE.Euler();
 function rotateBoneWorld(bone, from, to) {
   _q1.setFromUnitVectors(from, to);
-  bone.getWorldQuaternion(_q2);
-  _q1.multiply(_q2);
-  bone.parent.getWorldQuaternion(_pq).invert();
-  bone.quaternion.copy(_pq.multiply(_q1));
+  // no scaling in the rig, so rotations can be read straight off the (fresh) world matrices
+  _q1.multiply(_q2.setFromRotationMatrix(bone.matrixWorld));
+  bone.quaternion.copy(_pq.setFromRotationMatrix(bone.parent.matrixWorld).invert().multiply(_q1));
   bone.updateMatrixWorld(true);
 }
 function ik2(up, fore, hand, target, pole) {
-  up.getWorldPosition(_S); fore.getWorldPosition(_E); hand.getWorldPosition(_W);
+  _S.setFromMatrixPosition(up.matrixWorld); _E.setFromMatrixPosition(fore.matrixWorld); _W.setFromMatrixPosition(hand.matrixWorld);
   const a = _S.distanceTo(_E), b = _E.distanceTo(_W);
   const d = Math.min(a + b - 1e-3, Math.max(Math.abs(a - b) + 1e-3, _S.distanceTo(target)));
   _dir.copy(target).sub(_S).normalize();
@@ -396,7 +487,7 @@ function ik2(up, fore, hand, target, pole) {
   _pl.copy(pole).addScaledVector(_dir, -pole.dot(_dir)).normalize();
   _ed.copy(_S).addScaledVector(_dir, x).addScaledVector(_pl, h);
   rotateBoneWorld(up, _d1.copy(_E).sub(_S).normalize(), _d2.copy(_ed).sub(_S).normalize());
-  fore.getWorldPosition(_E); hand.getWorldPosition(_W);
+  _E.setFromMatrixPosition(fore.matrixWorld); _W.setFromMatrixPosition(hand.matrixWorld);
   _T.copy(_S).addScaledVector(_dir, d);
   rotateBoneWorld(fore, _d1.copy(_W).sub(_E).normalize(), _d2.copy(_T).sub(_E).normalize());
 }
@@ -407,7 +498,7 @@ function armsIK(rig, s) {
   for (const n of ['upperarm.L', 'upperarm.R', 'forearm.L', 'forearm.R', 'hand.L', 'hand.R']) bones[n].quaternion.copy(rest[n].q);
   rig.root.updateMatrixWorld(true);
   const type = rig.gunType, H = HANDS[type] || HANDS.rifle, melee = !!H.r.melee, pistol = WEAPONS[type]?.slot === 2;
-  rig.model.getWorldQuaternion(_rq);
+  _rq.setFromRotationMatrix(rig.model.matrixWorld);
   // aim frame: body yaw + view pitch (+ melee swing arcs, + a reload tilt)
   let px = s.pitch, py = 0, pz = 0, fwd = pistol ? 0.62 : 0.5, side = pistol ? -0.1 : -0.04, drop = pistol ? -0.05 : -0.12;
   if (melee) {
@@ -420,15 +511,14 @@ function armsIK(rig, s) {
   if (s.reload > 0) { const t = ss(s.reload / 0.14) * (1 - ss((s.reload - 0.84) / 0.16)); px += t * 0.35; pz += t * 0.5; }
   _aim.copy(_rq).multiply(_q1.setFromEuler(_ex.set(px, py, pz, 'YXZ')));
   // right hand: in front of the right shoulder along the aim direction
-  bones['upperarm.R'].getWorldPosition(_S); bones['forearm.R'].getWorldPosition(_E); bones['hand.R'].getWorldPosition(_W);
+  _S.setFromMatrixPosition(bones['upperarm.R'].matrixWorld); _E.setFromMatrixPosition(bones['forearm.R'].matrixWorld); _W.setFromMatrixPosition(bones['hand.R'].matrixWorld);
   const reach = _S.distanceTo(_E) + _E.distanceTo(_W);
   _T.set(side, drop, -fwd * reach).applyQuaternion(_aim).add(_S);
   ik2(bones['upperarm.R'], bones['forearm.R'], bones['hand.R'], _T, _P.set(0.6, -1, 0.3).applyQuaternion(_rq));
   // orient the hand so the gun holder lines up with the aim
   const hand = bones['hand.R'];
   _q2.copy(_aim).multiply(_pq.copy(rig.gunHold.quaternion).invert());
-  hand.parent.getWorldQuaternion(_pq).invert();
-  hand.quaternion.copy(_pq.multiply(_q2)); hand.updateMatrixWorld(true);
+  hand.quaternion.copy(_pq.setFromRotationMatrix(hand.parent.matrixWorld).invert().multiply(_q2)); hand.updateMatrixWorld(true);
   // left hand: the weapon's support point (handguard, foregrip, pistol cup, second hand on the handle)
   const L = H.l;
   if (!L) return;

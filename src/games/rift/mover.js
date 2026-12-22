@@ -17,9 +17,8 @@ export class Mover {
   }
   height() { return this.crouch || this.slide > 0 ? MV.HC : MV.H; }
   eye() { return [this.p[0], this.p[1] + (this.crouch || this.slide > 0 ? 0.92 : 1.62), this.p[2]]; }
-  hspeed() { return Math.hypot(this.v[0], this.v[2]); }
-  aabb(p = this.p, h = this.height()) { return [[p[0] - MV.R, p[1], p[2] - MV.R], [p[0] + MV.R, p[1] + h, p[2] + MV.R]]; }
-  blocked(p, h) { const [a, b] = this.aabb(p, h); return this.world.overlaps(a, b); }
+  hspeed() { const v = this.v; return Math.sqrt(v[0] * v[0] + v[2] * v[2]); }
+  blocked(p, h) { return this.world.overlap6(p[0] - MV.R, p[1], p[2] - MV.R, p[0] + MV.R, p[1] + h, p[2] + MV.R); }
 
   step(dt, inp) {
     const v = this.v;

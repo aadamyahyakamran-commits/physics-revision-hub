@@ -142,7 +142,7 @@ const EMIT = { emit_white: [1, 0.97, 0.92, 7], emit_cool: [0.85, 0.95, 1, 2.6], 
 
 export function buildBaked(name, def, scene, renderer, group, quality) {
   const low = quality.level === 'low';
-  const state = { probes: [], ready: false, floorMats: [] };
+  const state = { probes: [], ready: false, floorMats: [], scene };
   preloadBaked(name).then(({ gltf, lm, meta }) => {
     lm.flipY = false; lm.colorSpace = THREE.SRGBColorSpace; lm.channel = 1;
     lm.generateMipmaps = true; lm.minFilter = THREE.LinearMipmapLinearFilter; lm.magFilter = THREE.LinearFilter;
@@ -201,19 +201,37 @@ export function buildBaked(name, def, scene, renderer, group, quality) {
       };
       m.customProgramCacheKey = () => 'baked-lm-' + sat + (refl ? '-refl' : '');
     }
-    const root = gltf.scene.clone(true);
+    // glowing parts become one mesh, plain-coloured parts another; only textured surfaces stay separate
+    const root = gltf.scene.clone(true), loose = [], emit = [], solid = [];
+    root.updateMatrixWorld(true);
     root.traverse(o => {
       if (!o.isMesh) return;
       const mn = o.material?.name || '';
-      if (EMIT[mn]) {
-        const [r, g, b, k] = EMIT[mn];
-        o.material = new THREE.MeshBasicMaterial({ color: new THREE.Color(r * k, g * k, b * k) });
-        return;
-      }
+      if (EMIT[mn]) { const [r, g, b, k] = EMIT[mn]; emit.push([o, { color: new THREE.Color(r * k, g * k, b * k), rough: 1, metal: 0 }]); return; }
       const m = mats[mn] || mats.wall;
-      o.material = m;
+      if (!m.map && !m.emissiveMap && !m.userData.refl && m.envMapIntensity === 1) { solid.push([o, { color: m.color, rough: m.roughness, metal: m.metalness }]); return; }
+      o.material = m; loose.push(o);
       if (!o.geometry.attributes.uv1) console.warn('baked mesh without uv1', mn);
     });
+    const join = (list, material, lit) => {
+      if (!list.length) return; let nv = 0, ni = 0; for (const [o] of list) { nv += o.geometry.attributes.position.count; ni += o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count; }
+      const P = new Float32Array(nv * 3), N = new Float32Array(nv * 3), C = new Float32Array(nv * 3), S = new Float32Array(nv * 3), U = new Float32Array(nv * 2), I = new Uint32Array(ni); let v0 = 0, i0 = 0; const v = new THREE.Vector3(), nm = new THREE.Matrix3();
+      for (const [o, sf] of list) {
+        const g = o.geometry, p = g.attributes.position, n = g.attributes.normal, u = g.attributes.uv1; nm.getNormalMatrix(o.matrixWorld);
+        for (let i = 0; i < p.count; i++) { const k = (v0 + i) * 3; v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); P[k] = v.x; P[k + 1] = v.y; P[k + 2] = v.z; if (n) { v.fromBufferAttribute(n, i).applyMatrix3(nm).normalize(); N[k] = v.x; N[k + 1] = v.y; N[k + 2] = v.z; } C[k] = sf.color.r; C[k + 1] = sf.color.g; C[k + 2] = sf.color.b; S[k] = sf.rough; S[k + 1] = sf.metal; if (u) { U[(v0 + i) * 2] = u.getX(i); U[(v0 + i) * 2 + 1] = u.getY(i); } }
+        const ix = g.index, c = ix ? ix.count : p.count; for (let i = 0; i < c; i++) I[i0 + i] = v0 + (ix ? ix.getX(i) : i); v0 += p.count; i0 += c; o.removeFromParent();
+      }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(N, 3)); g.setAttribute('color', new THREE.BufferAttribute(C, 3)); if (lit) { g.setAttribute('aSurf', new THREE.BufferAttribute(S, 3)); g.setAttribute('uv1', new THREE.BufferAttribute(U, 2)); } g.setIndex(new THREE.BufferAttribute(I, 1)); root.add(new THREE.Mesh(g, material));
+    };
+    join(emit, new THREE.MeshBasicMaterial({ vertexColors: true }), false);
+    const sm = new THREE.MeshStandardMaterial({ vertexColors: true }); sm.lightMap = lm; sm.lightMapIntensity = Math.PI * meta.scale; sm.name = 'solid';
+    sm.onBeforeCompile = sh => {
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aSurf; varying vec3 vSurf;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSurf = aSurf;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vSurf;').replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vSurf.x;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vSurf.y;').replace('#include <lights_fragment_maps>', chunk);
+    };
+    sm.customProgramCacheKey = () => 'baked-solid'; mats.solid = sm;
+    join(solid, sm, true);
+    root.traverse(o => { o.matrixAutoUpdate = false; o.updateMatrix(); });
     group.add(root);
     state.mats = mats;
     // reflection probes, once textures have loaded
@@ -224,11 +242,11 @@ export function buildBaked(name, def, scene, renderer, group, quality) {
       const probe = pos => {
         const rt = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType });
         const cam = new THREE.CubeCamera(0.1, 300, rt);
-        cam.position.set(...pos); scene.add(cam);
-        const vis = []; scene.traverse(o => { if (o.userData.noProbe && o.visible) { vis.push(o); o.visible = false; } });
-        cam.update(renderer, scene);
+        cam.position.set(...pos); state.scene.add(cam);
+        const vis = []; state.scene.traverse(o => { if (o.userData.noProbe && o.visible) { vis.push(o); o.visible = false; } });
+        const tm = renderer.toneMapping; renderer.toneMapping = THREE.NoToneMapping; cam.update(renderer, state.scene); renderer.toneMapping = tm;
         vis.forEach(o => o.visible = true);
-        scene.remove(cam);
+        state.scene.remove(cam);
         const env = pm.fromCubemap(rt.texture).texture; rt.dispose();
         return env;
       };
@@ -236,7 +254,7 @@ export function buildBaked(name, def, scene, renderer, group, quality) {
       const hall = probe(pr.main), wing = probe(pr.side);
       pm.dispose();
       for (const [k, m] of Object.entries(mats)) { m.envMap = pr.sideMats.includes(k) ? wing : hall; if (!m.userData.refl) m.envMapIntensity = m.userData.env ?? 1; m.needsUpdate = true; }
-      scene.environment = hall; scene.environmentIntensity = 0.9;
+      state.scene.environment = hall; state.scene.environmentIntensity = 0.9;
       state.probes = [hall, wing]; state.ready = true;
       state.onReady?.();
     };

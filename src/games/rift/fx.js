@@ -1,74 +1,77 @@
 import * as THREE from 'three';
 
 // ---------- synth sounds
-let ac = null, master = null;
-export function audioCtx() {
-  if (!ac) { try { ac = new AudioContext(); master = ac.createGain(); master.gain.value = 0.55; master.connect(ac.destination); } catch { return null; } }
-  if (ac.state === 'suspended') ac.resume();
-  return ac;
+import { ctx as audioCtx0, play, render, blip } from '../../core/audio.js';
+export const audioCtx = audioCtx0;
+
+// Gunshots: transient crack + driven noise body + sub thump + mechanical click, rendered once per weapon.
+const GUN = {
+  rifle:   { d: 0.42, crack: 5200, body: [2600, 420], bv: 0.75, sub: 125, sv: 0.6, tail: 0.32 },
+  smg:     { d: 0.3, crack: 6200, body: [3600, 700], bv: 0.6, sub: 165, sv: 0.38, tail: 0.18 },
+  burst:   { d: 0.36, crack: 5800, body: [3100, 520], bv: 0.7, sub: 140, sv: 0.5, tail: 0.24 },
+  shotgun: { d: 0.75, crack: 3800, body: [1900, 180], bv: 1.0, sub: 82, sv: 0.9, tail: 0.6 },
+  lmg:     { d: 0.45, crack: 4600, body: [2100, 330], bv: 0.8, sub: 105, sv: 0.7, tail: 0.34 },
+  dmr:     { d: 0.6, crack: 5600, body: [2400, 260], bv: 0.9, sub: 96, sv: 0.8, tail: 0.5 },
+  sniper:  { d: 1.1, crack: 6000, body: [2200, 140], bv: 1.0, sub: 70, sv: 1.0, tail: 0.95 },
+  pistol:  { d: 0.3, crack: 6000, body: [3400, 600], bv: 0.65, sub: 170, sv: 0.42, tail: 0.18 },
+  revolver:{ d: 0.62, crack: 5200, body: [2300, 240], bv: 0.95, sub: 90, sv: 0.85, tail: 0.5 },
+  hornet:  { d: 0.24, crack: 7000, body: [4200, 1000], bv: 0.5, sub: 190, sv: 0.25, tail: 0.12 },
+};
+let baked = false;
+export function bakeSounds() {
+  if (baked) return; baked = true;
+  for (const [w, g] of Object.entries(GUN)) render('g-' + w, g.d + 0.05, (oc, k) => {
+    k.noise({ dur: 0.012, f: g.crack, type: 'highpass', vol: 0.9 });
+    k.noise({ dur: g.d * 0.34, f: g.body[0], f2: g.body[1], vol: g.bv, drive: 3.5 });
+    k.noise({ t: 0.012, dur: g.tail, f: g.body[1] * 2.2, f2: g.body[1] * 0.5, vol: 0.2 });
+    k.osc({ dur: 0.16 + g.d * 0.16, f: g.sub * 2.1, f2: g.sub * 0.45, vol: g.sv, drive: 1.8 });
+    k.noise({ t: 0.045, dur: 0.018, f: 3200, q: 4, type: 'bandpass', vol: 0.18 });   // bolt
+  });
+  render('hit', 0.09, (oc, k) => { k.noise({ dur: 0.02, f: 3800, type: 'bandpass', q: 2, vol: 0.5 }); k.osc({ dur: 0.06, f: 1250, f2: 900, type: 'triangle', vol: 0.4 }); });
+  render('head', 0.3, (oc, k) => { k.osc({ dur: 0.26, f: 2350, vol: 0.34 }); k.osc({ dur: 0.18, f: 3560, vol: 0.2 }); k.osc({ dur: 0.12, f: 5210, vol: 0.12 }); k.noise({ dur: 0.02, f: 6000, type: 'highpass', vol: 0.4 }); });
+  render('kill', 0.5, (oc, k) => { k.osc({ dur: 0.1, f: 90, f2: 45, vol: 0.8, drive: 2 }); k.osc({ t: 0.01, dur: 0.2, f: 660, type: 'triangle', vol: 0.28 }); k.osc({ t: 0.09, dur: 0.36, f: 990, type: 'triangle', vol: 0.32 }); k.osc({ t: 0.09, dur: 0.3, f: 1980, vol: 0.08 }); });
+  render('boom', 1.5, (oc, k) => { k.noise({ dur: 0.05, f: 4000, vol: 0.9 }); k.noise({ dur: 0.7, f: 1300, f2: 70, vol: 1, drive: 4 }); k.osc({ dur: 0.7, f: 110, f2: 26, vol: 1, drive: 2 }); k.noise({ t: 0.1, dur: 1.3, f: 420, f2: 90, vol: 0.3 }); });
+  render('step', 0.13, (oc, k) => { k.osc({ dur: 0.06, f: 110, f2: 60, vol: 0.6 }); k.noise({ dur: 0.05, f: 900, f2: 300, vol: 0.5 }); k.noise({ t: 0.03, dur: 0.06, f: 3000, type: 'bandpass', vol: 0.12 }); });
+  render('land', 0.3, (oc, k) => { k.osc({ dur: 0.18, f: 95, f2: 42, vol: 0.9 }); k.noise({ dur: 0.12, f: 700, f2: 180, vol: 0.7 }); });
+  render('slide', 0.7, (oc, k) => { k.noise({ dur: 0.6, a: 0.05, f: 1500, f2: 600, type: 'bandpass', q: 0.8, vol: 0.6 }); k.noise({ dur: 0.5, a: 0.03, f: 260, vol: 0.4 }); });
+  render('magout', 0.16, (oc, k) => { k.noise({ dur: 0.02, f: 2600, type: 'bandpass', q: 3, vol: 0.7 }); k.noise({ t: 0.05, dur: 0.07, f: 900, type: 'bandpass', q: 2, vol: 0.4 }); });
+  render('magin', 0.16, (oc, k) => { k.noise({ dur: 0.03, f: 1500, type: 'bandpass', q: 2.5, vol: 0.9 }); k.osc({ dur: 0.05, f: 210, f2: 120, vol: 0.5 }); });
+  render('bolt', 0.2, (oc, k) => { k.noise({ dur: 0.03, f: 3400, type: 'bandpass', q: 3, vol: 0.7 }); k.noise({ t: 0.09, dur: 0.035, f: 2300, type: 'bandpass', q: 3, vol: 0.9 }); });
+  render('whoosh', 0.32, (oc, k) => k.noise({ dur: 0.24, a: 0.06, f: 900, f2: 3000, type: 'bandpass', q: 1.2, vol: 0.9 }));
+  render('slice', 0.2, (oc, k) => { k.noise({ dur: 0.09, f: 2600, f2: 700, vol: 0.8, drive: 2 }); k.osc({ dur: 0.08, f: 240, f2: 80, vol: 0.5 }); });
+  render('hurt', 0.24, (oc, k) => { k.osc({ dur: 0.16, f: 150, f2: 60, vol: 0.9, drive: 2 }); k.noise({ dur: 0.08, f: 1200, f2: 300, vol: 0.5 }); });
+  render('zap', 0.6, (oc, k) => { for (let i = 0; i < 9; i++) k.noise({ t: i * 0.045 * (1 + (i % 3) * 0.2), dur: 0.05, f: 3000 + i * 400, type: 'bandpass', q: 1.5, vol: 0.6 - i * 0.05, drive: 2 }); k.osc({ dur: 0.5, f: 70, f2: 38, type: 'sawtooth', vol: 0.4, cut: 700, drive: 3 }); });
+  render('ability', 0.5, (oc, k) => { k.osc({ dur: 0.4, f: 220, f2: 880, type: 'sawtooth', vol: 0.22, cut: 900, cut2: 5000, q: 3 }); k.noise({ dur: 0.4, a: 0.05, f: 1500, f2: 7000, type: 'bandpass', vol: 0.4 }); });
 }
-function noiseBuf(dur) {
-  const a = audioCtx(); const b = a.createBuffer(1, Math.max(1, a.sampleRate * dur), a.sampleRate); const d = b.getChannelData(0);
-  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-  return b;
-}
-let nb = null;
-function burst({ dur = 0.15, freq = 1800, q = 0.7, vol = 0.4, type = 'lowpass', at = 0, pan = 0 }) {
-  const a = audioCtx(); if (!a) return;
-  nb ||= noiseBuf(1.2);
-  const s = a.createBufferSource(); s.buffer = nb;
-  const f = a.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
-  const g = a.createGain(); const t = a.currentTime + at;
-  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-  const p = a.createStereoPanner ? a.createStereoPanner() : null;
-  if (p) { p.pan.value = pan; s.connect(f).connect(g).connect(p).connect(master); } else s.connect(f).connect(g).connect(master);
-  s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.02);
-}
-function tone(freq, dur, { type = 'sine', vol = 0.2, slide = 1, at = 0 } = {}) {
-  const a = audioCtx(); if (!a) return;
-  const o = a.createOscillator(), g = a.createGain(); const t = a.currentTime + at;
-  o.type = type; o.frequency.setValueAtTime(freq, t); if (slide !== 1) o.frequency.exponentialRampToValueAtTime(freq * slide, t + dur);
-  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-  o.connect(g).connect(master); o.start(t); o.stop(t + dur + 0.02);
-}
+const rv = (k = 0.05) => 1 + (Math.random() - 0.5) * 2 * k;
 export const snd = {
-  shot(w, vol = 1, pan = 0) {
-    if (w === 'sniper') { burst({ dur: 0.45, freq: 900, vol: 0.9 * vol, pan }); tone(70, 0.35, { vol: 0.5 * vol, slide: 0.5 }); }
-    else if (w === 'pistol') { burst({ dur: 0.12, freq: 2600, vol: 0.5 * vol, pan }); tone(160, 0.08, { vol: 0.2 * vol, slide: 0.5 }); }
-    else if (w === 'revolver') { burst({ dur: 0.28, freq: 1400, vol: 0.75 * vol, pan }); tone(90, 0.22, { vol: 0.4 * vol, slide: 0.45 }); }
-    else if (w === 'hornet') { burst({ dur: 0.06, freq: 3600, vol: 0.32 * vol, pan }); }
-    else if (w === 'smg') { burst({ dur: 0.08, freq: 3000, vol: 0.35 * vol, pan }); }
-    else if (w === 'shotgun') { burst({ dur: 0.38, freq: 800, vol: 0.95 * vol, pan }); tone(60, 0.3, { vol: 0.55 * vol, slide: 0.5 }); tone(700, 0.05, { type: 'square', vol: 0.05 * vol, at: 0.32 }); tone(500, 0.05, { type: 'square', vol: 0.05 * vol, at: 0.42 }); }
-    else if (w === 'lmg') { burst({ dur: 0.16, freq: 1300, vol: 0.6 * vol, pan }); tone(85, 0.12, { vol: 0.32 * vol, slide: 0.5 }); }
-    else if (w === 'dmr') { burst({ dur: 0.26, freq: 1150, vol: 0.75 * vol, pan }); tone(80, 0.2, { vol: 0.42 * vol, slide: 0.5 }); }
-    else if (w === 'burst') { burst({ dur: 0.1, freq: 2100, vol: 0.5 * vol, pan }); tone(130, 0.08, { vol: 0.24 * vol, slide: 0.5 }); }
-    else { burst({ dur: 0.14, freq: 1700, vol: 0.55 * vol, pan }); tone(110, 0.1, { vol: 0.28 * vol, slide: 0.5 }); }
+  shot(w, vol = 1, pan = 0, dist = 0) {
+    if (!GUN[w]) return;
+    play('g-' + w, { vol: 0.62 * vol, rate: rv(0.04), pan, wet: 0.16 + Math.min(0.5, dist / 60), lp: dist > 6 ? Math.max(900, 14000 - dist * 330) : 0 });
+    if (w === 'shotgun' && !dist) { play('bolt', { vol: 0.4 * vol, at: 0.3 }); }
+    if (w === 'sniper' && !dist) { play('bolt', { vol: 0.45 * vol, at: 0.45 }); }
   },
-  swing(w, vol = 1) {
-    if (w === 'hammer') { burst({ dur: 0.35, freq: 420, type: 'bandpass', vol: 0.22 * vol }); tone(140, 0.3, { type: 'sawtooth', vol: 0.05 * vol, slide: 0.5 }); }
-    else if (w === 'katana') { burst({ dur: 0.22, freq: 3800, type: 'bandpass', vol: 0.2 * vol }); tone(2400, 0.18, { type: 'sine', vol: 0.035 * vol, slide: 1.4 }); }
-    else burst({ dur: 0.14, freq: 2600, type: 'bandpass', vol: 0.16 * vol });
-  },
-  slice(w) {
-    if (w === 'hammer') { burst({ dur: 0.25, freq: 260, vol: 0.6 }); tone(70, 0.25, { vol: 0.45, slide: 0.5 }); }
-    else { burst({ dur: 0.1, freq: 1800, vol: 0.35 }); tone(420, 0.09, { type: 'square', vol: 0.05, slide: 0.6 }); }
-  },
-  hit() { tone(1500, 0.06, { type: 'square', vol: 0.06 }); },
-  head() { tone(2300, 0.08, { type: 'square', vol: 0.08 }); tone(3100, 0.1, { type: 'triangle', vol: 0.06, at: 0.03 }); },
-  kill() { tone(880, 0.12, { type: 'triangle', vol: 0.15 }); tone(1320, 0.2, { type: 'triangle', vol: 0.15, at: 0.08 }); },
-  hurt() { tone(220, 0.15, { type: 'sawtooth', vol: 0.08, slide: 0.6 }); },
-  step(vol = 0.08) { burst({ dur: 0.05, freq: 500, vol }); },
-  jump() { burst({ dur: 0.08, freq: 900, vol: 0.08 }); },
-  land() { burst({ dur: 0.1, freq: 300, vol: 0.18 }); },
-  slide() { burst({ dur: 0.5, freq: 1200, type: 'bandpass', vol: 0.12 }); },
-  reload() { tone(400, 0.05, { type: 'square', vol: 0.05 }); tone(300, 0.05, { type: 'square', vol: 0.05, at: 0.35 }); tone(500, 0.06, { type: 'square', vol: 0.06, at: 0.9 }); },
-  ability() { tone(500, 0.25, { type: 'sawtooth', vol: 0.08, slide: 2 }); burst({ dur: 0.3, freq: 3000, type: 'highpass', vol: 0.1 }); },
-  boom() { burst({ dur: 0.6, freq: 500, vol: 0.9 }); tone(55, 0.5, { vol: 0.5, slide: 0.5 }); },
-  pad() { tone(300, 0.3, { type: 'triangle', vol: 0.12, slide: 3 }); },
-  empty() { tone(900, 0.03, { type: 'square', vol: 0.05 }); },
-  crate() { tone(330, 0.1, { type: 'square', vol: 0.03 }); },
-  win() { [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.4, { type: 'triangle', vol: 0.15, at: i * 0.12 })); },
-  lose() { [392, 330, 262].forEach((f, i) => tone(f, 0.45, { type: 'triangle', vol: 0.14, at: i * 0.16 })); },
+  swing(w, vol = 1) { play('whoosh', { vol: 0.45 * vol, rate: w === 'hammer' ? 0.6 : w === 'katana' ? 1.25 : 1.1 }); },
+  slice(w) { play(w === 'hammer' ? 'land' : 'slice', { vol: 0.8 }); },
+  hit() { play('hit', { vol: 0.42, rate: rv(0.03), wet: 0 }); },
+  head() { play('head', { vol: 0.5, wet: 0.05 }); },
+  kill(combo = 1) { play('kill', { vol: 0.6, rate: 1 + Math.min(6, combo - 1) * 0.09, wet: 0.1 }); },
+  hurt() { play('hurt', { vol: 0.55, rate: rv(0.1), wet: 0 }); },
+  step(vol = 0.08, pan = 0) { play('step', { vol: vol * 4, rate: rv(0.12), pan, wet: 0.08 }); },
+  jump() { play('whoosh', { vol: 0.12, rate: 1.4, wet: 0 }); },
+  land() { play('land', { vol: 0.4, rate: rv(0.08) }); },
+  slide() { play('slide', { vol: 0.35 }); },
+  reload(t = 2) { play('magout', { vol: 0.5, at: t * 0.14 }); play('magin', { vol: 0.6, at: t * 0.62 }); play('bolt', { vol: 0.45, at: t * 0.8 }); },
+  ability() { play('ability', { vol: 0.4, wet: 0.3 }); },
+  boom(vol = 1, pan = 0) { play('boom', { vol: 0.8 * vol, rate: rv(0.06), pan, wet: 0.35 }); },
+  zap() { play('zap', { vol: 0.8, wet: 0.4 }); },
+  pad() { blip(300, 0.3, { slide: 3, vol: 0.1, wet: 0.2 }); },
+  empty() { blip(900, 0.03, { type: 'square', vol: 0.04 }); },
+  ui() { blip(620, 0.04, { vol: 0.05 }); },
+  crate() { blip(330, 0.07, { type: 'square', vol: 0.03 }); },
+  streak() { [392, 523, 784].forEach((f, i) => blip(f, 0.22, { type: 'sawtooth', vol: 0.06, at: i * 0.07, wet: 0.3 })); },
+  win() { [523, 659, 784, 1047, 1319].forEach((f, i) => blip(f, 0.5, { vol: 0.13, at: i * 0.11, wet: 0.3 })); },
+  lose() { [392, 330, 262, 196].forEach((f, i) => blip(f, 0.55, { vol: 0.12, at: i * 0.17, wet: 0.3 })); },
 };
 
 // ---------- visual effects
@@ -105,7 +108,7 @@ const flashTex = () => canvasTex(128, (g, S) => {
 export class FX {
   constructor(scene) {
     this.scene = scene;
-    this.items = [];
+    this.items = []; this.live = [];
     // sparks are short velocity-stretched streaks (one draw call for all of them)
     this.MAXP = 500;
     this.pPos = new Float32Array(this.MAXP * 3); this.pVel = new Float32Array(this.MAXP * 3); this.pLife = new Float32Array(this.MAXP); this.pMax = new Float32Array(this.MAXP); this.pBase = new Float32Array(this.MAXP * 3);
@@ -142,6 +145,7 @@ export class FX {
     this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._v = new THREE.Vector3(); this._n = new THREE.Vector3(); this._z = new THREE.Vector3(0, 0, 1);
   }
   spark(p, n = 10, color = [1, 0.75, 0.35], speed = 5, life = 0.35) {
+    this.sparks.visible = true;
     for (let k = 0; k < n; k++) {
       const i = this.pi = (this.pi + 1) % this.MAXP;
       this.pPos.set(p, i * 3);
@@ -152,6 +156,7 @@ export class FX {
   }
   // sparks thrown mostly along the surface normal
   sparkDir(p, n, count, color, speed) {
+    this.sparks.visible = true;
     for (let k = 0; k < count; k++) {
       const i = this.pi = (this.pi + 1) % this.MAXP;
       this.pPos.set(p, i * 3);
@@ -162,7 +167,7 @@ export class FX {
     }
   }
   tracer(a, b, color = 0xffe2a0) {
-    const i = this.ti = (this.ti + 1) % this.MAXT;
+    this.tracers.visible = true; const i = this.ti = (this.ti + 1) % this.MAXT;
     this.tA.set(a, i * 3); this.tB.set(b, i * 3); this.tT[i] = 0;
     this.tLen[i] = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
     const c = new THREE.Color(color); this.tc[i * 3] = c.r * 1.6; this.tc[i * 3 + 1] = c.g * 1.4; this.tc[i * 3 + 2] = c.b;
@@ -188,11 +193,19 @@ export class FX {
     this.decals.instanceMatrix.needsUpdate = true;
   }
   blood(p) { this.spark(p, 10, [0.9, 0.12, 0.12], 3.5, 0.4); this.puff(p, [0, 0.3, 0], 0.4, 0x7a1414); }
-  flash(obj3d, light = false) {
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.flashTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false }));
-    s.scale.setScalar(0.32 + Math.random() * 0.16); s.material.rotation = Math.random() * 6;
-    obj3d.add(s);
-    this.items.push({ obj: s, t: 0, life: 0.04, parent: obj3d });
+  flash(obj3d) {
+    let f = obj3d.userData.fl;
+    if (!f) {
+      this.flMats ||= [0, 1, 2].map(i => new THREE.SpriteMaterial({ map: this.flashTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false, rotation: i * 2.1 }));
+      f = obj3d.userData.fl = new THREE.Sprite(this.flMats[0]); f.visible = false; obj3d.add(f);
+    }
+    f.material = this.flMats[(Math.random() * 3) | 0]; f.scale.setScalar(0.34 + Math.random() * 0.2); f.visible = true;
+    if (!this.live.includes(f)) this.live.push(f); f.userData.t = 0.04;
+  }
+  // lightning strike: jagged streaks from a to b
+  bolt(a, b) {
+    for (let r = 0; r < 3; r++) { let p = [...a]; for (let i = 1; i <= 7; i++) { const k = i / 7, q = [a[0] + (b[0] - a[0]) * k + (i < 7 ? (Math.random() - .5) * 0.9 : 0), a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k + (i < 7 ? (Math.random() - .5) * 0.9 : 0)]; this.tracer(p, q, 0x9fd8ff); this.tLen[this.ti] = Math.max(this.tLen[this.ti], 0.01); p = q; } }
+    this.sphere(b, 1.6, 0x8fd0ff, 0.25, 0.5); this.spark(b, 26, [0.6, 0.85, 1], 9, 0.5);
   }
   muzzleLight(pos, strength = 1) { this.mlight.position.set(pos.x, pos.y, pos.z); this.mT = 0; this.mStr = strength; }
   sphere(p, r, color, life, opacity = 0.8) {
@@ -235,11 +248,12 @@ export class FX {
     this.items.push({ obj: m, t: 0, life: 0.5, dispose: true, ring: r });
   }
   update(dt, cam) {
+    for (let i = this.live.length - 1; i >= 0; i--) { const f = this.live[i]; if ((f.userData.t -= dt) <= 0) { f.visible = false; this.live.splice(i, 1); } }
     const P = this.pPos, V = this.pVel, SP = this.sPos, SC = this.sCol;
-    for (let i = 0; i < this.MAXP; i++) {
+    let alive = 0; if (this.sparks.visible) for (let i = 0; i < this.MAXP; i++) {
       const o = i * 6;
       if (this.pLife[i] <= 0) { if (SP[o + 1] !== -999) { SP[o + 1] = SP[o + 4] = -999; } continue; }
-      this.pLife[i] -= dt;
+      alive++; this.pLife[i] -= dt;
       V[i * 3 + 1] -= 14 * dt; V[i * 3] *= 1 - dt * 1.5; V[i * 3 + 2] *= 1 - dt * 1.5;
       P[i * 3] += V[i * 3] * dt; P[i * 3 + 1] += V[i * 3 + 1] * dt; P[i * 3 + 2] += V[i * 3 + 2] * dt;
       const k = Math.max(0, this.pLife[i] / this.pMax[i]);
@@ -251,13 +265,13 @@ export class FX {
       SC[o + 3] = this.pBase[i * 3] * 0.3 * k; SC[o + 4] = this.pBase[i * 3 + 1] * 0.2 * k; SC[o + 5] = this.pBase[i * 3 + 2] * 0.15 * k;
       if (this.pLife[i] <= 0) SP[o + 1] = SP[o + 4] = -999;
     }
-    this.sparkGeo.attributes.position.needsUpdate = true; this.sparkGeo.attributes.color.needsUpdate = true;
+    if (this.sparks.visible) { this.sparkGeo.attributes.position.needsUpdate = true; this.sparkGeo.attributes.color.needsUpdate = true; if (!alive) this.sparks.visible = false; }
     // tracers travel at ~420 m/s as a 4 m streak
-    const TP = this.trPos, TC = this.trCol;
-    for (let i = 0; i < this.MAXT; i++) {
+    const TP = this.trPos, TC = this.trCol; let tn = 0;
+    if (this.tracers.visible) for (let i = 0; i < this.MAXT; i++) {
       const o = i * 6;
       if (this.tT[i] > 1e8) { TP[o + 1] = TP[o + 4] = -999; continue; }
-      this.tT[i] += dt;
+      tn++; this.tT[i] += dt;
       const L = this.tLen[i] || 1, head = Math.min(L, this.tT[i] * 420), tail = Math.max(0, head - 4.5);
       if (tail >= L - 0.01) { this.tT[i] = 1e9; TP[o + 1] = TP[o + 4] = -999; continue; }
       const a = i * 3, f1 = head / L, f0 = tail / L;
@@ -265,7 +279,7 @@ export class FX {
       TC[o] = this.tc[a]; TC[o + 1] = this.tc[a + 1]; TC[o + 2] = this.tc[a + 2];
       TC[o + 3] = this.tc[a] * 0.05; TC[o + 4] = this.tc[a + 1] * 0.04; TC[o + 5] = this.tc[a + 2] * 0.03;
     }
-    this.trGeo.attributes.position.needsUpdate = true; this.trGeo.attributes.color.needsUpdate = true;
+    if (this.tracers.visible) { this.trGeo.attributes.position.needsUpdate = true; this.trGeo.attributes.color.needsUpdate = true; if (!tn) this.tracers.visible = false; }
     for (const it of this.puffs) {
       if (!it.s.visible) continue;
       it.t += dt; const k = it.t / it.life;

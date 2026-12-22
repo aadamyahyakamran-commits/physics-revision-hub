@@ -8,7 +8,12 @@ import { BotBrain } from './bot.js';
 import { snd } from './fx.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
+// Gun Game: one kill per step, melee to finish
+export const LADDER = ['rifle', 'smg', 'burst', 'shotgun', 'lmg', 'dmr', 'hornet', 'revolver', 'sniper', 'pistol', 'katana', 'knife'];
+// killstreak rewards for real players
+export const STREAKS = { 3: { id: 'scan', name: 'RECON SWEEP', text: 'Enemies revealed for 6s' }, 5: { id: 'over', name: 'OVERDRIVE', text: 'More damage, speed and fire rate for 10s' }, 8: { id: 'storm', name: 'ARC STORM', text: 'Lightning hits every enemy in sight' } };
 
+const _pv = new THREE.Matrix4(), _fr = new THREE.Frustum(), _cp = new THREE.Vector3(), _sp = new THREE.Sphere();
 export class Actor {
   constructor(m, o) {
     this.m = m;
@@ -26,33 +31,36 @@ export class Actor {
     this.cd = { q: 0, e: 0 }; this.healT = 0; this.grapple = null; this.revealUntil = 0;
     this.kills = 0; this.deaths = 0; this.streak = 0; this.headshots = 0; this.damage = 0;
     this.scoped = false;
-    this.rig = R3.ready ? R3.makeAgentRig(this.agent, m.cfg.mode === 'ffa' ? (this.local ? 'a' : 'b') : (this.team === 'b' ? 'b' : 'a')) : makeCharacter(this.agent, this.team, null);
+    // blue = your side, red = enemies, whichever team you're on
+    this.side = this.local || (m.teams && this.team === m.myTeam) ? 'a' : 'b';
+    this.rig = R3.ready ? R3.makeAgentRig(this.agent, this.side) : makeCharacter(this.agent, this.side, null);
+    this.idx = m.actors.length; this.simT = 0; this.animT = 0; this.over = 0; this.gg = 0; this.inView = true;
     m.scene.add(this.rig.root);
     this.refreshGun();
     this.net = null; // interpolation target for remote actors
     if (this.isBot && m.isAuthority) this.brain = new BotBrain(this, m, m.diff);
     this.stepT = 0;
   }
-  weapon() { return WEAPONS[this.slot === 1 ? this.primary : this.slot === 2 ? this.secondary : this.meleeW]; }
+  weapon() { if (this.m.cfg.mode === 'gun') return WEAPONS[LADDER[Math.min(this.gg, LADDER.length - 1)]]; return WEAPONS[this.slot === 1 ? this.primary : this.slot === 2 ? this.secondary : this.meleeW]; }
   refreshGun() {
     const w = this.weapon();
     const sk = skinById(this.skins[w.id]);
     if (this.rig.glb) R3.setGun(this.rig, w.id, sk?.look); else setRigGun(this.rig, w.id, sk?.look);
     this.rig.root.visible = !this.local || this.m.thirdPerson;
   }
-  switchTo(slot) { if (this.slot === slot || this.dead) return; this.slot = slot; this.reloadT = 0; this.fireCd = 0.35; this.scoped = false; this.refreshGun(); this.m.onSwitch?.(this); }
+  switchTo(slot) { if (this.slot === slot || this.dead || this.m.cfg.mode === 'gun') return; this.slot = slot; this.reloadT = 0; this.fireCd = 0.35; this.scoped = false; this.refreshGun(); this.m.onSwitch?.(this); }
   startReload() {
     const w = this.weapon();
     if (w.melee || this.reloadT > 0 || this.ammo[w.id] >= w.mag) return;
     this.reloadT = w.reload; this.scoped = false;
-    if (this.local) snd.reload();
+    if (this.local) snd.reload(w.reload);
   }
   spawn(p, yaw) {
     const mv = this.mover;
     mv.p = [...p]; mv.v = [0, 0, 0]; mv.yaw = yaw; mv.pitch = 0; mv.wall = null; mv.slide = 0; mv.crouch = false;
     this.hp = 100; this.shield = 0; this.dead = false; this.protect = 1.6;
-    this.ammo = { [this.primary]: WEAPONS[this.primary].mag, [this.secondary]: WEAPONS[this.secondary].mag };
-    this.swingT = 0; this.burstLeft = 0;
+    this.ammo = {}; for (const w of [this.primary, this.secondary, this.weapon().id]) this.ammo[w] = WEAPONS[w].mag;
+    this.swingT = 0; this.burstLeft = 0; this.over = 0;
     this.reloadT = 0; this.healT = 0; this.grapple = null; this.cd.q = Math.min(this.cd.q, 2); this.cd.e = Math.min(this.cd.e, 2);
     this.med = Math.max(this.med || 0, 1); // field medkits: at least one per life, max 3
     if (this.slot !== 1) { this.slot = 1; this.refreshGun(); }
@@ -65,16 +73,19 @@ export class Actor {
 }
 
 export class Match {
-  constructor({ scene, world, fx, cfg, roster, myId, isAuthority, net }) {
+  constructor({ scene, world, fx, cfg, roster, myId, isAuthority, net, low = false }) {
     Object.assign(this, { scene, world, fx, cfg, myId, isAuthority, net });
     this.diff = cfg.diff;
+    this.teams = cfg.mode === 'tdm';
+    this.myTeam = roster.find(r => r.id === myId)?.team;
+    this.botEvery = low ? 3 : 2; this.tick = 0; this.frameN = 0; this.camera = null;
     this.actors = [];
     this.time = 0; this.over = false; this.feed = []; this.score = { a: 0, b: 0 };
     this.projectiles = []; this.zones = []; this.tempPads = [];
     this.thirdPerson = false;
     for (const r of roster) this.addActor(r);
     this.me = this.actors.find(a => a.id === myId);
-    this.limit = cfg.mode === 'ffa' ? 20 : 40;
+    this.limit = cfg.mode === 'gun' ? LADDER.length : cfg.mode === 'ffa' ? 20 : 40;
     this.duration = cfg.duration || 480;
     for (const a of this.actors) if (a.local || (a.isBot && isAuthority)) this.respawn(a, true);
   }
@@ -89,10 +100,10 @@ export class Match {
     this.scene.remove(this.actors[i].rig.root);
     this.actors.splice(i, 1);
   }
-  isEnemy(a, b) { return this.cfg.mode === 'ffa' ? a !== b : a.team !== b.team; }
+  isEnemy(a, b) { return this.teams ? a.team !== b.team : a !== b; }
   spawnPoint(a) {
     const sp = this.world.def.spawns;
-    let pool = this.cfg.mode === 'ffa' ? [...sp.a, ...sp.b, ...this.world.nodes.filter((_, i) => i % 37 === 0).map(n => n.p)] : sp[a.team];
+    let pool = !this.teams ? [...sp.a, ...sp.b, ...this.world.nodes.filter((_, i) => i % 37 === 0).map(n => n.p)] : sp[a.team];
     // farthest from enemies
     let best = pool[0], bd = -1;
     for (const p of pool) {
@@ -105,8 +116,17 @@ export class Match {
   }
   respawn(a, first) {
     const p = this.spawnPoint(a);
-    const yaw = Math.atan2(p[0], p[2]); // face map centre
-    a.spawn([p[0] + rand(-0.5, 0.5), p[1] + 0.05, p[2] + rand(-0.5, 0.5)], yaw);
+    // face the most open direction (leaning towards the middle of the map), never a wall or a crate
+    const eye = [p[0], p[1] + 1.2, p[2]], toC = Math.atan2(p[0], p[2]);
+    let yaw = toC, best = -1;
+    for (let i = 0; i < 16; i++) {
+      const y = i / 16 * Math.PI * 2, dir = [-Math.sin(y), 0, -Math.cos(y)];
+      const h = this.world.ray(eye, dir, 22), low = this.world.ray([p[0], p[1] + 0.5, p[2]], dir, 22);
+      const d = Math.min(h ? h.t : 22, low ? low.t * 1.4 : 22), sc = d * (1.15 + 0.85 * Math.cos(y - toC));
+      if (sc > best) { best = sc; yaw = y; }
+    }
+    a.spawn([p[0], p[1] + 0.05, p[2]], yaw);
+    if (a.local) this.onLocalSpawn?.(yaw, first);
   }
 
   // ---------- shooting
@@ -118,7 +138,7 @@ export class Match {
     if (a.ammo[w.id] <= 0) { if (a.local) snd.empty(); a.startReload(); a.fireCd = 0.25; return false; }
     if (!w.auto && a.firedHeld && !(w.burst && a.burstLeft > 0)) return false;
     a.firedHeld = true;
-    a.ammo[w.id]--; a.fireCd = 60 / w.rpm; a.shots++;
+    a.ammo[w.id]--; a.fireCd = 60 / w.rpm * (a.over > 0 ? 0.75 : 1); a.shots++;
     if (w.burst) { if (a.burstLeft > 0) a.burstLeft--; else a.burstLeft = w.burst - 1; if (a.burstLeft === 0) a.fireCd = w.burstCd; }
     const mv = a.mover;
     const moving = Math.min(1, mv.hspeed() / 7);
@@ -177,7 +197,7 @@ export class Match {
     for (const e of this.actors) {
       if (e === a || e.dead || !this.isEnemy(a, e)) continue;
       const c = [e.mover.p[0], e.mover.p[1] + 1.1, e.mover.p[2]];
-      const d = [c[0] - eye[0], c[1] - eye[1], c[2] - eye[2]], L = Math.hypot(...d);
+      const d = [c[0] - eye[0], c[1] - eye[1], c[2] - eye[2]], L = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
       const reach = w.reach + (w.lunge || 0);
       if (L > reach + 0.4) continue;
       const dot = (d[0] * dir[0] + d[1] * dir[1] + d[2] * dir[2]) / L;
@@ -186,7 +206,7 @@ export class Match {
       if (L < bd) { bd = L; best = e; }
     }
     if (best && bd > w.reach && w.lunge && this.owns(a)) {   // katana lunge closes the gap
-      const d = [best.mover.p[0] - mv.p[0], best.mover.p[2] - mv.p[2]], L = Math.hypot(...d);
+      const d = [best.mover.p[0] - mv.p[0], best.mover.p[2] - mv.p[2]], L = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
       mv.v[0] = d[0] / L * 19; mv.v[2] = d[1] / L * 19; mv.v[1] = Math.max(mv.v[1], 2);
       a.pendingHit = { e: best, t: 0.16, w };
     } else if (best && bd <= w.reach + 0.4) this.meleeHit(a, best, w);
@@ -216,15 +236,16 @@ export class Match {
   }
   shotFx(a, end, res, quiet = false) {
     const muzzle = a.local && !this.thirdPerson ? this.vmMuzzle?.() : null;
-    const start = muzzle || (a.rig.gun ? a.rig.gun.userData.muzzle.getWorldPosition(new THREE.Vector3()).toArray() : a.mover.eye());
+    const start = muzzle || (a.inView && a.rig.gun ? new THREE.Vector3().setFromMatrixPosition(a.rig.gun.userData.muzzle.matrixWorld).toArray() : roughMuzzle(a));
     this.fx.tracer(start, end);
     if (res.n) this.fx.impact(end, res.n);
     else if (res.hitActor || res.actor) this.fx.blood(end);
     if (!a.local && !quiet) {
       const me = this.me?.mover.p || [0, 0, 0];
       const d = Math.hypot(me[0] - a.mover.p[0], me[2] - a.mover.p[2]);
-      snd.shot(a.weapon().id, Math.max(0.05, 1 - d / 70) * 0.8);
-      if (a.rig.gun) this.fx.flash(a.rig.gun.userData.muzzle);
+      snd.shot(a.weapon().id, Math.max(0.05, 1 - d / 60) * 0.75, this.panTo(a.mover.p), d);
+      a.shotAt = this.time;
+      if (a.rig.gun && a.inView) this.fx.flash(a.rig.gun.userData.muzzle);
     }
   }
   trace(a, o, d, range) {
@@ -244,10 +265,10 @@ export class Match {
     return { point, actor: hitA, head, dist: maxT, n: hitA ? null : wall?.n };
   }
   applyHit(from, to, w, head, dist) {
-    let dmg = w.dmg * (head ? w.head : 1);
+    let dmg = w.dmg * (head ? w.head : 1) * (from.over > 0 ? 1.35 : 1);
     if (w.falloff && !w.pellets && dist > w.falloff[0]) dmg *= w.falloff[1];
     dmg = Math.round(dmg);
-    if (from.local) this.onLocalHit?.(to, dmg, head);
+    if (from.local) this.onLocalHit?.(to, dmg, head, to.hp + to.shield - dmg <= 0);
     // authority over the victim: owner client (humans) or host (bots)
     if (this.owns(to)) this.damage(to, dmg, from, head, w.id);
     else this.net?.send({ t: 'hit', to: to.id, from: from.id, dmg, head, w: w.id });
@@ -270,9 +291,12 @@ export class Match {
     const v = this.actors.find(a => a.id === victimId);
     if (!v || v.dead) return;
     const k = this.actors.find(a => a.id === killerId);
-    v.dead = true; v.hp = 0; v.deaths++; v.streak = 0; v.respawnT = 3; v.reloadT = 0; v.grapple = null; v.mover.wall = null;
+    v.dead = true; v.hp = 0; v.deaths++; v.streak = 0; v.respawnT = this.teams ? 3.4 : 2.6; v.reloadT = 0; v.grapple = null; v.mover.wall = null; v.over = 0; v.killedBy = k && k !== v ? k : null;
+    v.fallYaw = k ? Math.atan2(v.mover.p[0] - k.mover.p[0], v.mover.p[2] - k.mover.p[2]) : 0;
     if (k && k !== v) {
       k.kills++; k.streak++; if (head) k.headshots++; k.med = Math.min(3, (k.med || 0) + 1);
+      if (this.cfg.mode === 'gun' && k.gg < LADDER.length) { k.gg++; const nw = k.weapon(); k.ammo[nw.id] = nw.mag; k.reloadT = 0; k.fireCd = 0.25; k.scoped = false; k.refreshGun(); this.onSwitch?.(k); }
+      if (!k.isBot && STREAKS[k.streak] && this.owns(k)) this.streakReward(k, STREAKS[k.streak]);
       if (this.cfg.mode === 'tdm') this.score[k.team]++;
     } else if (this.cfg.mode === 'tdm') this.score[v.team === 'a' ? 'b' : 'a']++;
     this.feed.unshift({ k: k?.name || '', kt: k?.team, v: v.name, vt: v.team, head, w: weapon, t: this.time, mine: k?.local || v.local });
@@ -283,11 +307,30 @@ export class Match {
   checkEnd() {
     if (this.over) return;
     const top = Math.max(...this.actors.map(a => a.kills));
-    const reached = this.cfg.mode === 'ffa' ? top >= this.limit : Math.max(this.score.a, this.score.b) >= this.limit;
+    const reached = !this.teams ? (this.cfg.mode === 'gun' ? this.actors.some(a => a.gg >= LADDER.length) : top >= this.limit) : Math.max(this.score.a, this.score.b) >= this.limit;
     if (reached || this.time >= this.duration) { this.end(); this.net?.send({ t: 'end', score: this.score }); }
   }
   end() { if (this.over) return; this.over = true; this.onEnd?.(); }
 
+  // ---------- killstreaks
+  streakReward(a, r) {
+    if (r.id === 'scan') { for (const e of this.actors) if (this.isEnemy(a, e)) e.revealUntil = this.time + 6; }
+    if (r.id === 'over') a.over = 10;
+    if (r.id === 'storm') {
+      const eye = a.mover.eye();
+      for (const e of this.actors) {
+        if (e.dead || !this.isEnemy(a, e)) continue;
+        const c = [e.mover.p[0], e.mover.p[1] + 1.2, e.mover.p[2]];
+        if (Math.hypot(c[0] - eye[0], c[2] - eye[2]) > 45) continue;
+        const roof = this.world.ray(c, [0, 1, 0], 12);
+        this.fx.bolt?.([c[0], c[1] + (roof ? roof.t : 10), c[2]], c);
+        this.applyHit(a, e, { id: 'storm', dmg: 80, head: 1 }, false, 0);
+      }
+      snd.boom();
+    }
+    if (a.local) this.onStreak?.(r);
+    this.net?.send({ t: 'abil', id: 'streak', k: r.id, from: a.id });
+  }
   // ---------- abilities
   // medkit: 50 health over ~2 s, earned back with kills
   useMed(a) {
@@ -370,7 +413,8 @@ export class Match {
   remoteAbility(m) {
     const a = this.actors.find(x => x.id === m.from);
     if (!a) return;
-    if (m.id === 'wall') this.addBarrier(m.box, 8);
+    if (m.id === 'streak') { if (m.k === 'over') a.over = 10; }
+    else if (m.id === 'wall') this.addBarrier(m.box, 8);
     else if (m.id === 'pad') this.addPad(m.p, m.flat, 12);
     else if (m.id === 'recon') { for (const e of this.actors) if (this.isEnemy(a, e)) e.revealUntil = this.time + m.until; }
     else if (m.p && m.v) this.throwProj(a, m.id, m.p, m.v);
@@ -400,8 +444,7 @@ export class Match {
   // ---------- per-step update (dt fixed)
   step(dt, localInput) {
     if (this.over) return;
-    this.time += dt;
-    this.pathBudget = 1;
+    this.time += dt; this.tick++;
     for (const a of this.actors) {
       a.fireCd -= dt; a.protect -= dt; a.cd.q = Math.max(0, a.cd.q - dt); a.cd.e = Math.max(0, a.cd.e - dt);
       a.recoil *= Math.exp(-dt * 7);
@@ -411,28 +454,34 @@ export class Match {
       if (!a.wantFire && !(a.local && localInput?.fire)) { a.firedHeld = false; a.shots = Math.max(0, a.shots - dt * 12); }
       if (a.reloadT > 0) { a.reloadT -= dt; if (a.reloadT <= 0) { a.ammo[a.weapon().id] = a.weapon().mag; a.shots = 0; } }
       if (a.healT > 0 && !a.dead) { a.healT -= dt; a.hp = Math.min(100, a.hp + 70 / 3 * dt); }
+      if (a.over > 0) a.over -= dt;
       if (!this.owns(a)) continue;
       if (a.dead) {
         a.respawnT -= dt;
         if (a.respawnT <= 0) this.respawn(a);
         continue;
       }
-      let inp;
+      let inp, sdt = dt;
       if (a.local) inp = localInput;
-      else inp = a.brain.update(dt);
-      a.mover.speedMul = a.weapon().speedMul * (a.scoped ? 0.55 : 1);
+      else {   // bots think and move every 2nd or 3rd tick, staggered so the work is spread out
+        a.simT += dt;
+        if ((this.tick + a.idx) % this.botEvery) continue;
+        sdt = a.simT; a.simT = 0;
+        inp = a.brain.update(sdt);
+      }
+      a.mover.speedMul = a.weapon().speedMul * (a.scoped ? 0.55 : 1) * (a.over > 0 ? 1.15 : 1);
       // grapple pull
       if (a.grapple) {
-        const g = a.grapple, mv = a.mover; g.t += dt;
-        const d = [g.p[0] - mv.p[0], g.p[1] - mv.p[1] - 1, g.p[2] - mv.p[2]], L = Math.hypot(...d);
+        const g = a.grapple, mv = a.mover; g.t += sdt;
+        const d = [g.p[0] - mv.p[0], g.p[1] - mv.p[1] - 1, g.p[2] - mv.p[2]], L = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
         if (L < 2 || g.t > 1.3) a.grapple = null;
-        else { for (let i = 0; i < 3; i++) mv.v[i] += d[i] / L * 70 * dt; mv.v[1] += 22 * dt * 0.8; const sp = Math.hypot(...mv.v); if (sp > 26) mv.v = mv.v.map(x => x * 26 / sp); mv.grounded = false; }
+        else { for (let i = 0; i < 3; i++) mv.v[i] += d[i] / L * 70 * sdt; mv.v[1] += 22 * sdt * 0.8; const sp = Math.hypot(...mv.v); if (sp > 26) mv.v = mv.v.map(x => x * 26 / sp); mv.grounded = false; }
       }
-      a.mover.step(dt, inp);
+      a.mover.step(sdt, inp);
       if (a.local && localInput.fire) a.wantFire = true; else if (a.local) a.wantFire = false;
       if (a.wantFire) this.fire(a);
       // fire zones
-      for (const z of this.zones) if (this.isEnemy(z.owner, a) && Math.hypot(a.mover.p[0] - z.p[0], a.mover.p[2] - z.p[2]) < z.r && Math.abs(a.mover.p[1] - z.p[1]) < 2) { a.burn = (a.burn || 0) + 30 * dt; if (a.burn >= 5) { this.damage(a, 5, z.owner, false, 'fire'); a.burn = 0; } }
+      for (const z of this.zones) if (this.isEnemy(z.owner, a) && Math.hypot(a.mover.p[0] - z.p[0], a.mover.p[2] - z.p[2]) < z.r && Math.abs(a.mover.p[1] - z.p[1]) < 2) { a.burn = (a.burn || 0) + 30 * sdt; if (a.burn >= 5) { this.damage(a, 5, z.owner, false, 'fire'); a.burn = 0; } }
       // falling out of the map
       if (a.mover.p[1] < this.world.def.killY) this.damage(a, 999, null, false, 'fall');
     }
@@ -441,7 +490,7 @@ export class Match {
       const pr = this.projectiles[i];
       pr.t += dt; pr.v[1] -= 18 * dt;
       const np = [pr.p[0] + pr.v[0] * dt, pr.p[1] + pr.v[1] * dt, pr.p[2] + pr.v[2] * dt];
-      const d = [np[0] - pr.p[0], np[1] - pr.p[1], np[2] - pr.p[2]], L = Math.hypot(...d) || 1e-6;
+      const d = [np[0] - pr.p[0], np[1] - pr.p[1], np[2] - pr.p[2]], L = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) || 1e-6;
       const hit = this.world.ray(pr.p, d.map(x => x / L), L);
       if (hit) {
         pr.p = [pr.p[0] + d[0] / L * (hit.t - 0.05), pr.p[1] + d[1] / L * (hit.t - 0.05), pr.p[2] + d[2] / L * (hit.t - 0.05)];
@@ -457,34 +506,46 @@ export class Match {
     if (this.tempPads.length) { const dead = this.tempPads.filter(p => p.until <= this.time); if (dead.length) { this.world.def.pads = this.world.def.pads.filter(p => !dead.includes(p)); this.tempPads = this.tempPads.filter(p => p.until > this.time); } }
     if (this.isAuthority && Math.floor(this.time) !== Math.floor(this.time - dt)) this.checkEnd();
   }
-  // visual update every frame
+  // visual update every frame. Soldiers outside the view aren't posed or drawn; distant ones are
+  // posed every other frame.
   animate(dt) {
+    this.pathBudget = 1; this.frameN++;
+    const cam = this.camera, me = this.me?.mover.p;
+    if (cam) { cam.updateMatrixWorld(); _pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); _fr.setFromProjectionMatrix(_pv); _cp.setFromMatrixPosition(cam.matrixWorld); }
     for (const a of this.actors) {
+      const mv = a.mover;
       if (a.net && !this.owns(a)) {
-        const n = a.net, mv = a.mover;
-        const k = 1 - Math.exp(-dt * 14);
+        const n = a.net, k = 1 - Math.exp(-dt * 14);
         for (let i = 0; i < 3; i++) mv.p[i] += (n.p[i] - mv.p[i]) * k;
         let dy = n.yaw - mv.yaw; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
         mv.yaw += dy * k; mv.pitch += (n.pitch - mv.pitch) * k;
         mv.crouch = n.crouch; mv.slide = n.slide ? 1 : 0; mv.grounded = !n.air;
         mv.v = n.v || [0, 0, 0];
       }
-      if (a.local && !this.thirdPerson) { a.rig.root.visible = false; continue; }
-      a.rig.root.visible = true;
-      if (a.rig.glb) R3.animateAgent(a.rig, a.state(), dt); else animateRig(a.rig, a.state(), dt);
+      if (a.local && !this.thirdPerson) { a.rig.root.visible = a.inView = false; continue; }
+      let vis = true, far = 0;
+      if (cam) { _sp.center.set(mv.p[0], mv.p[1] + 0.95, mv.p[2]); _sp.radius = 1.5; vis = _fr.intersectsSphere(_sp); far = _cp.distanceToSquared(_sp.center); }
+      a.inView = vis; a.animT += dt;
+      a.rig.root.visible = vis;
+      if (vis && (far < 144 || ((this.frameN + a.idx) & 1) === 0)) {
+        if (a.rig.glb) R3.animateAgent(a.rig, a.state(), a.animT); else animateRig(a.rig, a.state(), a.animT);
+        a.animT = 0;
+      } else if (vis) { a.rig.root.position.set(mv.p[0], mv.p[1], mv.p[2]); }
       // footsteps for nearby enemies
-      if (!a.local && !a.dead && a.mover.grounded && a.mover.hspeed() > 5) {
+      if (!a.local && !a.dead && mv.grounded && mv.hspeed() > 5) {
         a.stepT -= dt;
-        if (a.stepT <= 0) { a.stepT = 0.34; const me = this.me?.mover.p; if (me) { const d = Math.hypot(me[0] - a.mover.p[0], me[2] - a.mover.p[2]); if (d < 30) snd.step(0.12 * (1 - d / 30)); } }
+        if (a.stepT <= 0) { a.stepT = 0.34; if (me) { const d = Math.hypot(me[0] - mv.p[0], me[2] - mv.p[2]); if (d < 24) snd.step(0.14 * (1 - d / 24), this.panTo(mv.p)); } }
       }
     }
   }
+  panTo(p) { const mv = this.me?.mover; if (!mv) return 0; const x = p[0] - mv.p[0], z = p[2] - mv.p[2], L = Math.hypot(x, z) || 1; return Math.max(-0.85, Math.min(0.85, (x * Math.cos(mv.yaw) - z * Math.sin(mv.yaw)) / L)); }
   dispose() {
     for (const a of this.actors) this.scene.remove(a.rig.root);
     for (const p of this.projectiles) this.scene.remove(p.mesh);
   }
 }
 
+function roughMuzzle(a) { const e = a.mover.eye(), y = a.mover.yaw; return [e[0] - Math.sin(y) * 0.6 + Math.cos(y) * 0.15, e[1] - 0.18, e[2] - Math.cos(y) * 0.6 - Math.sin(y) * 0.15]; }
 function raySphere(o, d, c, r) {
   const oc = [o[0] - c[0], o[1] - c[1], o[2] - c[2]];
   const b = oc[0] * d[0] + oc[1] * d[1] + oc[2] * d[2];

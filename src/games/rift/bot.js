@@ -69,10 +69,11 @@ export class BotBrain {
       // don't strafe off ledges
       const sy = Math.sin(mv.yaw), cy = Math.cos(mv.yaw);
       const probe = [mv.p[0] + cy * this.strafe * 1.4, mv.p[1] + 0.3, mv.p[2] - sy * this.strafe * 1.4];
-      if (!this.m.world.ray(probe, [0, -1, 0], 3.5)) { this.strafe = -this.strafe; this.strafeT = 0.6; }
+      this.probeT = (this.probeT || 0) - dt; const chk = this.probeT <= 0; if (chk) this.probeT = 0.12;
+      if (chk && !this.m.world.ray(probe, [0, -1, 0], 3.5)) { this.strafe = -this.strafe; this.strafeT = 0.6; }
       inp.right = this.strafe;
       inp.fwd = hd > 28 ? 1 : hd < 9 ? -0.6 : 0;
-      if (inp.fwd) { const f = inp.fwd > 0 ? 1 : -1; const pr = [mv.p[0] - sy * f * 1.4, mv.p[1] + 0.3, mv.p[2] - cy * f * 1.4]; if (!this.m.world.ray(pr, [0, -1, 0], 3.5)) inp.fwd = 0; }
+      if (inp.fwd) { const f = inp.fwd > 0 ? 1 : -1; const pr = [mv.p[0] - sy * f * 1.4, mv.p[1] + 0.3, mv.p[2] - cy * f * 1.4]; if (chk) this.ledge = !this.m.world.ray(pr, [0, -1, 0], 3.5); if (this.ledge) inp.fwd = 0; } else this.ledge = false;
       if (w.id === 'sniper') inp.fwd = hd < 18 ? -1 : 0;
       else if (w.pellets || w.id === 'smg' || w.id === 'hornet') inp.fwd = hd > 7 ? 1 : hd < 3 ? -0.5 : 0;   // close-range guns push in
       // knife fights: anyone within arm's reach gets a quick melee
