@@ -1,8 +1,9 @@
 // Brilliant move "aura walkout": a full-screen cinematic like a card-pack walkout.
 // Blackout → tunnel beams → piece rises in a spotlight with an aura → title slam → stat card.
+import { ctx, sfxOut } from '../../core/audio.js';
 let ac = null;
-function A() { if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch { return null; } } if (ac.state === 'suspended') ac.resume(); return ac; }
-function out(a) { if (!out.m) { out.m = a.createGain(); out.m.gain.value = 0.9; const comp = a.createDynamicsCompressor(); out.m.connect(comp).connect(a.destination); } return out.m; }
+function A() { return ac = ctx(); }
+function out(a) { if (!out.m) { out.m = a.createGain(); out.m.gain.value = 0.9; const comp = a.createDynamicsCompressor(); out.m.connect(comp).connect(sfxOut()); } return out.m; }
 function noise(a, dur) { const b = a.createBuffer(1, a.sampleRate * dur, a.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; const s = a.createBufferSource(); s.buffer = b; return s; }
 function osc(a, type, f, t0, dur, vol, slideTo) {
   const o = a.createOscillator(), g = a.createGain(); o.type = type; o.frequency.setValueAtTime(f, t0);

@@ -25,6 +25,8 @@ function impulse(dur, decay) {
   return b;
 }
 export function setRoom(dur, decay = 3, wet = 0.55) { if (ctx()) { verb.buffer = impulse(dur, decay); verbIn.gain.value = wet; } }
+// where older sound code should plug in, so the volume slider reaches it
+export const sfxOut = () => { ctx(); return sfxBus; };
 export const volume = {
   get sfx() { return vol.sfx; }, get music() { return vol.music; },
   set(k, v) { vol[k] = v; try { localStorage.setItem(LS, JSON.stringify(vol)); } catch {} const b = k === 'sfx' ? sfxBus : musBus; if (b) b.gain.setTargetAtTime(v, ac.currentTime, 0.05); },

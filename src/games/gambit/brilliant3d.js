@@ -3,6 +3,7 @@
 // played the move rises out of the crater as a hero: teal aura, orbiting energy rings, glowing eyes.
 // It delivers two lines (subtitles + a deep synthesized voice), lightning strikes, it leaps into the
 // sky and slams back down, BRILLIANT !! slams onto the screen, stat card, confetti.
+import { ctx, sfxOut } from '../../core/audio.js';
 let THREE, EffectComposer, RenderPass, UnrealBloomPass, OutputPass;
 export async function preloadBrilliant() {
   if (THREE) return;
@@ -24,9 +25,9 @@ const DIALOGUE = {
 
 // ------------------------------------------------------------------ sound
 let ac;
-function A() { if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch { return null; } } if (ac.state === 'suspended') ac.resume(); return ac; }
+function A() { return ac = ctx(); }
 let master = null;
-function out(a) { if (!master) { master = a.createGain(); master.gain.value = 0.9; const comp = a.createDynamicsCompressor(); master.connect(comp).connect(a.destination); } return master; }
+function out(a) { if (!master) { master = a.createGain(); master.gain.value = 0.9; const comp = a.createDynamicsCompressor(); master.connect(comp).connect(sfxOut()); } return master; }
 function o(t, f, d, v, type = 'sine', sl = 1, det = 0) { const a = A(); if (!a) return; const x = a.createOscillator(), g = a.createGain(); x.type = type; x.detune.value = det; x.frequency.setValueAtTime(f, t); if (sl !== 1) x.frequency.exponentialRampToValueAtTime(Math.max(18, f * sl), t + d); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + Math.min(0.05, d / 4)); g.gain.exponentialRampToValueAtTime(0.0001, t + d); x.connect(g).connect(out(a)); x.start(t); x.stop(t + d + 0.05); }
 function nz(t, d, v, f0, f1, type = 'bandpass', q = 1.5) { const a = A(); if (!a) return; const len = Math.max(1, a.sampleRate * d), b = a.createBuffer(1, len, a.sampleRate), dd = b.getChannelData(0); for (let i = 0; i < len; i++) dd[i] = Math.random() * 2 - 1; const s = a.createBufferSource(); s.buffer = b; const f = a.createBiquadFilter(); f.type = type; f.Q.value = q; f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + d); const g = a.createGain(); g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.0001, t + d); s.connect(f).connect(g).connect(out(a)); s.start(t); }
 function score() {
