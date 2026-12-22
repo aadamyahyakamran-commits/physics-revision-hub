@@ -246,11 +246,11 @@ function startMatch(cfg, roster, myId, isAuthority) {
   m.onKill = (k, v, head) => {
     if (k?.local && v !== k) {
       snd.kill(); flashKill();
-      const c = 8 + (head ? 4 : 0);
+      const c = 8 + (head ? 4 : 0) + Math.min(10, Math.max(0, k.streak - 1) * 2); // streaks pay a little extra
       G.earned += c;
       Account.update(d => { d.shooter.kills++; });
       const streakTxt = ['', '', 'DOUBLE KILL', 'TRIPLE KILL', 'QUAD KILL', 'RAMPAGE', 'UNSTOPPABLE'][Math.min(6, k.streak)] || 'GODLIKE';
-      killBanner(`ELIMINATED ${v.name}`, `${head ? 'Headshot · ' : ''}${streakTxt || `+${c} coins`}`);
+      killBanner(`ELIMINATED ${v.name}`, `${head ? 'Headshot · ' : ''}${streakTxt ? `${streakTxt} · ` : ''}+${c} coins`);
     }
     if (v.local) { Account.update(d => { d.shooter.deaths++; }); G.killcam = k && k !== v ? { id: k.id, name: k.name, hp: k.dead ? 0 : Math.max(1, Math.round(k.hp)), head } : null; G.kcLook = null; }
     if (m.isAuthority && k && k !== v) {
@@ -519,21 +519,34 @@ function leaveMatch() {
   endMatchCleanup(); document.exitPointerLock?.(); showMenu();
 }
 
+// ---------------- XP and levels (saved on the account; older saves without xp start at 0)
+const xpNeed = lv => 400 + 150 * (lv - 1);
+function levelOf(xp) { let lv = 1; xp = xp || 0; while (xp >= xpNeed(lv)) { xp -= xpNeed(lv); lv++; } return { lv, into: xp, need: xpNeed(lv) }; }
+const LEVEL_COINS = 50;
+
 function showEnd() {
   const m = G.match, me = m.me;
   document.exitPointerLock?.();
   const won = m.cfg.mode === 'tdm' ? m.score[me.team] > m.score[me.team === 'a' ? 'b' : 'a'] : [...m.actors].sort((a, b) => b.kills - a.kills)[0] === me;
-  const coins = G.earned + 40 + (won ? 60 : 0);
-  Account.update(d => { d.shooter.matches++; if (won) d.shooter.wins++; });
+  const xpGain = 150 + me.kills * 40 + me.headshots * 20 + Math.floor(me.damage / 25) + (won ? 250 : 0);
+  const xpBefore = sd().xp || 0, lvA = levelOf(xpBefore), lvB = levelOf(xpBefore + xpGain);
+  const ups = lvB.lv - lvA.lv;
+  const coins = G.earned + 40 + (won ? 60 : 0) + ups * LEVEL_COINS;
+  Account.update(d => { d.shooter.matches++; if (won) d.shooter.wins++; d.shooter.xp = (d.shooter.xp || 0) + xpGain; });
   Account.addCoins(coins);
   won ? snd.win() : snd.lose();
   const p = document.createElement('div'); p.className = 'endscr';
   p.innerHTML = `<div class="pbox" style="width:min(780px,100%)"><h2 style="color:${won ? 'var(--lime)' : 'var(--pink)'}">${won ? 'VICTORY' : 'DEFEAT'}</h2>
     <p style="margin:0;color:var(--dim)">${m.cfg.mode === 'tdm' ? `${m.score.a} – ${m.score.b}` : 'Free for all'} · ${me.kills} kills · ${me.deaths} deaths · <span style="color:var(--gold)">+${coins} coins</span></p>
+    <div class="xpbox"><div class="xprow"><b>LEVEL <span class="xplv">${lvA.lv}</span></b><span>+${xpGain} XP</span></div><div class="xpbar"><i style="width:${(lvA.into / lvA.need * 100).toFixed(1)}%"></i></div>${ups ? `<div class="lvup">LEVEL UP! Now level ${lvB.lv} · +${ups * LEVEL_COINS} coins</div>` : ''}</div>
     <div style="position:relative;min-height:220px">${scoreboardHTML().replace('class="sb"', 'class="sb" style="position:static;transform:none;width:100%"')}</div>
     <div style="display:flex;gap:8px">${G.room ? (G.room.isHost ? '<button class="btn go" id="again" style="flex:1">Back to lobby</button>' : '<span style="color:var(--dim)">Waiting for host…</span>') : '<button class="btn go" id="again" style="flex:1">Play again</button>'}<button class="btn" id="menu">Main menu</button></div></div>`;
   ui.appendChild(p);
   coinToast(coins, 'match');
+  // fill the XP bar, wrapping round for every level gained
+  { const bar = p.querySelector('.xpbar i'), lvEl = p.querySelector('.xplv'); let step = 0;
+    const next = () => { if (step < ups) { bar.style.width = '100%'; setTimeout(() => { step++; lvEl.textContent = lvA.lv + step; bar.style.transition = 'none'; bar.style.width = '0%'; void bar.offsetWidth; bar.style.transition = ''; if (step === ups) snd.kill?.(); next(); }, 750); } else bar.style.width = (lvB.into / lvB.need * 100).toFixed(1) + '%'; };
+    setTimeout(next, 400); }
   p.querySelector('#again')?.addEventListener('click', () => { if (G.room) { endMatchCleanup(); G.room.send({ t: 'lobby' }); showLobby(); } else quickPlay(); });
   p.querySelector('#menu').onclick = () => leaveMatch();
 }
@@ -752,7 +765,7 @@ function showMenu(tab = menu.tab) {
       <span class="lbl" style="margin-top:12px">Sensitivity <b id="sv">${settings().sens.toFixed(2)}</b></span><input type="range" min="0.2" max="4" step="0.05" value="${settings().sens}" id="sens" style="width:100%">
       <span class="lbl" style="margin-top:12px">Field of view <b id="fv">${settings().fov}</b></span><input type="range" min="70" max="110" step="1" value="${settings().fov}" id="fov" style="width:100%">
       <span class="lbl" style="margin-top:12px">Crosshair colour</span><div style="display:flex;gap:8px">${['#c6ff2e', '#36dcff', '#ff3d7f', '#ffffff', '#ffc531'].map(c => `<button data-xc="${c}" style="width:34px;height:34px;border-radius:50%;background:${c};border:3px solid ${settings().xc === c ? '#fff' : 'transparent'}"></button>`).join('')}</div></div>`;
-  s.innerHTML = `<div class="menu-l"><h1>RIFT<b>PROTOCOL</b></h1><div class="tag">${fmt(d.kills)} kills · ${d.wins} wins · K/D ${(d.kills / Math.max(1, d.deaths)).toFixed(2)}</div>
+  s.innerHTML = `<div class="menu-l"><h1>RIFT<b>PROTOCOL</b></h1><div class="tag">Level ${levelOf(d.xp).lv} · ${fmt(d.kills)} kills · ${d.wins} wins · K/D ${(d.kills / Math.max(1, d.deaths)).toFixed(2)}</div>
     <div class="nav">${navs.map(([k, l, sm]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${l} <small>${esc(sm)}</small></button>`).join('')}</div>${body}</div>`;
   ui.appendChild(s);
   s.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => showMenu(b.dataset.tab));
