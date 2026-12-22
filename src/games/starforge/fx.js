@@ -94,7 +94,7 @@ export class Sky {
   }
   hitComet(x, y) { const c = this.comet; return c && Math.hypot(x - c.x, y - c.y) < 48; }
   spawnMeteors(n) {
-    for (let i = 0; i < n; i++) this.meteors.push({ x: rnd(0.08, 0.92) * this.W, y: -rnd(20, 500), vy: rnd(1.2, 2.4), vx: rnd(-0.6, 0.6), r: rnd(12, 18), rot: rnd(0, TAU) });
+    for (let i = 0; i < n; i++) this.meteors.push({ x: rnd(0.08, 0.92) * this.W, y: -rnd(20, 40) - i * this.H * 0.09, vy: rnd(0.09, 0.15), vx: rnd(-0.02, 0.02), r: rnd(14, 20), rot: rnd(0, TAU) });
   }
   hitMeteor(x, y) {
     const i = this.meteors.findIndex(m => Math.hypot(x - m.x, y - m.y) < m.r + 16);
@@ -316,8 +316,10 @@ export class Sky {
     if (Math.random() < 0.5) this.parts.push({ x, y, vx: -dx * rnd(1, 3), vy: rnd(-1, 1), life: 0.8, dec: 0.03, col: '#ffe27a', s: 2 });
   }
   drawMeteors(g) {
+    // speeds are screen heights per second, so meteors fall at the same pace on any screen or frame rate
+    const now = performance.now(), dt = Math.min(0.05, ((now - (this.mT || now)) / 1000)); this.mT = now;
     for (let i = this.meteors.length - 1; i >= 0; i--) {
-      const m = this.meteors[i]; m.y += m.vy; m.x += m.vx; m.rot += 0.03;
+      const m = this.meteors[i]; m.y += m.vy * this.H * dt; m.x += m.vx * this.H * dt; m.rot += dt * 2;
       if (m.y > this.H + 40) { this.meteors.splice(i, 1); continue; }
       if (m.y < -30) continue;
       g.save(); g.translate(m.x, m.y); g.rotate(m.rot);
