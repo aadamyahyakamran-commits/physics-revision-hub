@@ -32,7 +32,7 @@ export function nextMilestone(n) { return MILESTONES.find(m => m > n) || null; }
 
 // +3% per unspent Dark Matter up to 100, then it keeps growing but more slowly, so supernovas
 // speed you up a steady amount each time instead of running away
-export function dmMult(dm) { return dm <= 100 ? 1 + dm * DM_BONUS : (1 + 100 * DM_BONUS) * (dm / 100) ** 0.5; }
+export function dmMult(dm) { if (dm <= 100) return 1 + dm * DM_BONUS; const a = (1 + 100 * DM_BONUS) * (Math.min(dm, 1000) / 100) ** 0.5; return dm <= 1000 ? a : a * (dm / 1000) ** 0.3; }
 
 export function genMult(S, id) {
   let m = 2 ** milestoneCount(owned(S, id));
@@ -174,10 +174,17 @@ export function nextStage(S) { return STAGES[STAGES.indexOf(stage(S)) + 1] || nu
 
 // ---------------------------------------------------------------- supernova
 export const NOVA_MIN = 1e9;
-export function dmFor(lifetime) { return Math.floor(10 * Math.cbrt(Math.max(0, lifetime) / NOVA_MIN)); }
+// 10 DM at 1e9 lifetime stardust, cube-root growth to 1000 DM at 1e15, then a gentler 6th root.
+// The softer tail stops the late-game runaway where each supernova doubled the last one.
+export const DM_SOFT_AT = 1e15;
+export function dmFor(lifetime) {
+  const L = Math.max(0, lifetime);
+  if (L <= DM_SOFT_AT) return Math.floor(10 * Math.cbrt(L / NOVA_MIN));
+  return Math.floor(1000 * (L / DM_SOFT_AT) ** (1 / 6));
+}
 export function pendingDM(S) { return Math.max(0, dmFor(S.allTime) - S.dmEarned); }
 // stardust needed (lifetime) for the next Dark Matter point
-export function nextDMAt(S) { const k = Math.max(dmFor(S.allTime), S.dmEarned) + 1; return NOVA_MIN * (k / 10) ** 3; }
+export function nextDMAt(S) { const k = Math.max(dmFor(S.allTime), S.dmEarned) + 1; return k <= 1000 ? NOVA_MIN * (k / 10) ** 3 : DM_SOFT_AT * (k / 1000) ** 6; }
 export function supernova(S) {
   const g = pendingDM(S);
   if (g < 1) return null;

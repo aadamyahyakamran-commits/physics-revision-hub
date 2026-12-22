@@ -1,5 +1,5 @@
 // Pacing sim for Starforge: a player who clicks for the first stretch, buys the best building and
-// every affordable upgrade, and goes supernova when it would at least double their Dark Matter.
+// every affordable upgrade, and goes supernova when it would double their Dark Matter (+40% once past 1000 earned).
 // node tools/starforge-sim.mjs [hours] [clicksPerSec]
 import * as E from '../src/games/starforge/engine.js';
 import { GENS, PERKS, ACHS } from '../src/games/starforge/data.js';
@@ -23,7 +23,7 @@ for (let t = 0; t < hours * 3600; t++) {
   E.checkAchievements(S);
   for (const m of marks) if (S.total >= m && !seen.has(S.supernovas + ':' + m)) { seen.add(S.supernovas + ':' + m); console.log(`${hm(t)} run${S.supernovas} total ${fmt(m)}  dps ${fmt(E.baseDps(S))} click ${fmt(E.clickValue(S, heat))} ups ${S.ups.length} achs ${S.achs.length}`); }
   const p = E.pendingDM(S);
-  if (p >= Math.max(10, S.dm + S.perks.length * 3)) {
+  if (p >= Math.max(10, (S.dm + S.perks.length * 3) * (S.dmEarned > 1000 ? 0.4 : 1))) {
     if (process.env.V) console.log(`   end-of-run total ${fmt(S.total)} gm ${fmt(E.globalMult(S))} dmMult ${fmt(E.dmMult(S.dm))} click ${fmt(E.clickValue(S,0.7))} dps ${fmt(E.baseDps(S))} perks ${S.perks.join(",")}`);
     const r = E.supernova(S); S = r.S;
     console.log(`${hm(t)} *** SUPERNOVA #${S.supernovas} +${r.gained} DM (now ${S.dm}), longest buy gap ${longestGap}s`);

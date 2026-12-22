@@ -103,13 +103,15 @@ export class Sky {
     for (let k = 0; k < 18; k++) { const a = rnd(0, TAU), sp = rnd(1, 5); this.parts.push({ x: m.x, y: m.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, dec: 0.03, col: '#ffb35c', s: 2.5 }); }
     return m;
   }
-  startNova(fromStage) { this.nova = { t: 0, st: fromStage }; this.shake = 20; }
+  startNova(fromStage) { this.nova = { t: 0, st: fromStage, born: performance.now() }; this.shake = 20; }
   hitStar(x, y, stage) { return Math.hypot(x - this.cx, y - this.cy) < this.radius(stage) * 1.3 + 12; }
 
   // ------------------------------------------------------------- frame
   draw(now, v) {
     // v: { stage, heat, owned, supernovas, superheated }
     const { ctx: g, W, H } = this, t = now / 1000;
+    // f60 = this frame's length in 60 fps frames, so effects run at the same speed at 30, 60 or 144 fps
+    this.f60 = Math.min(4, Math.max(0.1, (now - (this.lastNow || now - 16.7)) / 16.67)); this.lastNow = now; const f = this.f60;
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     g.drawImage(this.backdrop, 0, 0, W, H);
     // twinkles
@@ -126,9 +128,9 @@ export class Sky {
       g.fillStyle = '#e8f6ff'; g.beginPath(); g.arc(x, y, 1.8, 0, TAU); g.fill();
     }
 
-    this.pulse *= 0.86;
+    this.pulse *= 0.86 ** f;
     let sx = 0, sy = 0;
-    if (this.shake > 0.2) { sx = rnd(-1, 1) * this.shake; sy = rnd(-1, 1) * this.shake; this.shake *= 0.85; } else this.shake = 0;
+    if (this.shake > 0.2) { sx = rnd(-1, 1) * this.shake; sy = rnd(-1, 1) * this.shake; this.shake *= 0.85 ** this.f60; } else this.shake = 0;
     g.save(); g.translate(sx, sy);
 
     const st = this.nova && this.nova.t < 0.45 ? this.nova.st : v.stage;
@@ -141,7 +143,7 @@ export class Sky {
     // rings
     const R0 = this.radius(st);
     for (let i = this.rings.length - 1; i >= 0; i--) {
-      const r = this.rings[i]; r.t += 0.028;
+      const r = this.rings[i]; r.t += 0.028 * f;
       if (r.t >= 1) { this.rings.splice(i, 1); continue; }
       g.strokeStyle = r.col; g.globalAlpha = (1 - r.t) * 0.7; g.lineWidth = r.w * (1 - r.t) + 0.5;
       g.beginPath(); g.arc(r.x, r.y, R0 * (1 + r.t * 1.1), 0, TAU); g.stroke();
@@ -152,7 +154,7 @@ export class Sky {
     // particles
     g.globalCompositeOperation = 'lighter';
     for (let i = this.parts.length - 1; i >= 0; i--) {
-      const p = this.parts[i]; p.x += p.vx; p.y += p.vy; p.vx *= 0.95; p.vy = p.vy * 0.95 + 0.04; p.life -= p.dec;
+      const p = this.parts[i]; p.x += p.vx * f; p.y += p.vy * f; p.vx *= 0.95 ** f; p.vy = p.vy * 0.95 ** f + 0.04 * f; p.life -= p.dec * f;
       if (p.life <= 0) { this.parts.splice(i, 1); continue; }
       g.globalAlpha = p.life; g.fillStyle = p.col; g.beginPath(); g.arc(p.x, p.y, p.s * (0.5 + p.life * 0.5), 0, TAU); g.fill();
     }
@@ -160,18 +162,18 @@ export class Sky {
     // floating numbers
     g.textAlign = 'center'; g.textBaseline = 'middle';
     for (let i = this.floats.length - 1; i >= 0; i--) {
-      const f = this.floats[i]; f.t += f.crit ? 0.012 : 0.018;
-      if (f.t > 1) { this.floats.splice(i, 1); continue; }
-      const pop = f.t < 0.12 ? 0.6 + f.t / 0.12 * 0.6 : 1.2 - Math.min(0.2, (f.t - 0.12));
-      g.font = `700 ${Math.round(f.size * pop)}px "Chakra Petch", system-ui, sans-serif`;
-      g.globalAlpha = 1 - f.t ** 2;
-      g.lineWidth = 4; g.strokeStyle = '#05040f'; g.strokeText(f.txt, f.x, f.y - f.t * 80);
-      g.fillStyle = f.col; g.fillText(f.txt, f.x, f.y - f.t * 80);
+      const fl = this.floats[i]; fl.t += (fl.crit ? 0.012 : 0.018) * f;
+      if (fl.t > 1) { this.floats.splice(i, 1); continue; }
+      const pop = fl.t < 0.12 ? 0.6 + fl.t / 0.12 * 0.6 : 1.2 - Math.min(0.2, (fl.t - 0.12));
+      g.font = `700 ${Math.round(fl.size * pop)}px "Chakra Petch", system-ui, sans-serif`;
+      g.globalAlpha = 1 - fl.t ** 2;
+      g.lineWidth = 4; g.strokeStyle = '#05040f'; g.strokeText(fl.txt, fl.x, fl.y - fl.t * 80);
+      g.fillStyle = fl.col; g.fillText(fl.txt, fl.x, fl.y - fl.t * 80);
     }
     g.globalAlpha = 1;
     if (this.nova) this.drawNova(g, v);
     g.restore();
-    if (this.flash > 0) { g.fillStyle = `rgba(255,255,255,${this.flash})`; g.fillRect(0, 0, W, H); this.flash = Math.max(0, this.flash - 0.02); }
+    if (this.flash > 0) { g.fillStyle = `rgba(255,255,255,${this.flash})`; g.fillRect(0, 0, W, H); this.flash = Math.max(0, this.flash - 0.02 * f); }
   }
 
   drawStar(g, t, st, v) {
@@ -331,7 +333,7 @@ export class Sky {
     }
   }
   drawNova(g, v) {
-    const n = this.nova; n.t += 0.006;
+    const n = this.nova; n.t = Math.min(1, (performance.now() - n.born) / 2800); // 2.8 s on any frame rate
     const cx = this.cx, cy = this.cy, R = this.radius(n.st), M = Math.max(this.W, this.H);
     if (n.t < 0.45) { // swell and whiten
       const k = n.t / 0.45, rr = R * (1 + k * 0.8);
