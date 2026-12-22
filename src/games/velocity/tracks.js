@@ -70,44 +70,59 @@ class Turtle {
 // All five run through the same invented neon megacity at night, one district each.
 // Polytrack rules: narrow road, no rails on corners (only loops have them), fall off and you're back
 // at the last checkpoint carrying the speed you had there. Medal times come from the autopilot
-// (tools/velbot.mjs) driving the real physics: author ≈ a clean bot lap, gold +5%, silver +18%, bronze +40%.
+// (`node tools/velbot.mjs drift`) driving the real physics with drift boosts: author ≈ that lap, gold +5%, silver +18%, bronze +40%.
 export const TRACKS = [
   {
-    id: 'neonmile', author: 28570, name: 'Neon Mile', diff: 'Easy', sky: ['#07051a', '#4a1a6e'], neon: ['#ff2bd6', '#22e8ff'], haze: '#2a0f45', night: true, width: 17,
+    id: 'neonmile', author: 27820, name: 'Neon Mile', diff: 'Easy', sky: ['#07051a', '#4a1a6e'], neon: ['#ff2bd6', '#22e8ff'], haze: '#2a0f45', night: true, width: 17,
     build: t => t.straight(70).straight(16, 0, { boost: true }).straight(50).turn(-90, 46).straight(60, 6).turn(40, 50).turn(-40, 50)
       .straight(20).straight(14, 0, { boost: true }).jump(24, 3, -3).turn(140, 52, { dy: -6 }).straight(50).turn(-60, 70)
       .straight(14, 0, { boost: true }).straight(70).turn(165, 30).straight(60).straight(14, 0, { boost: true }).straight(60).straight(20, 0, { finish: true }),
   },
   {
-    id: 'loopdist', author: 35730, name: 'Loop District', diff: 'Medium', sky: ['#050816', '#123a5e'], neon: ['#22e8ff', '#f8ff3a'], haze: '#0c2238', night: true, width: 15,
+    id: 'loopdist', author: 34060, name: 'Loop District', diff: 'Medium', sky: ['#050816', '#123a5e'], neon: ['#22e8ff', '#f8ff3a'], haze: '#0c2238', night: true, width: 15,
     build: t => t.straight(60).straight(16, 0, { boost: true }).straight(40).loop(17, 20).straight(40).turn(95, 40).straight(50, 10)
       .turn(-50, 36).turn(50, 36).straight(20).turn(-90, 34, { dy: 4 }).straight(14, 0, { boost: true }).jump(28, 2, -6)
       .turn(170, 36, { dy: -6 }).straight(30).straight(14, 0, { boost: true }).loop(19, 22).straight(50).turn(-70, 45).turn(70, 45)
       .straight(40).straight(20, 0, { finish: true }),
   },
   {
-    id: 'skydrop', author: 33930, name: 'Skyline Drop', diff: 'Medium', sky: ['#0d0512', '#6a1c2e'], neon: ['#ff4d3d', '#ffc531'], haze: '#3a1020', night: true, width: 15,
+    id: 'skydrop', author: 33250, name: 'Skyline Drop', diff: 'Medium', sky: ['#0d0512', '#6a1c2e'], neon: ['#ff4d3d', '#ffc531'], haze: '#3a1020', night: true, width: 15,
     build: t => t.straight(50).straight(100, 28).straight(20).turn(-90, 38).straight(14, 0, { boost: true }).straight(90, -24).straight(20)
       .turn(130, 36, { dy: -6 }).straight(26).jump(32, 4, -9).turn(-90, 30).turn(90, 30).straight(14, 0, { boost: true }).straight(50)
       .turn(180, 32, { dy: 10 }).straight(36, -8).turn(-45, 40).turn(45, 40).straight(14, 0, { boost: true }).jump(36, 3, -4)
       .straight(50).straight(20, 0, { finish: true }),
   },
   {
-    id: 'arcology', author: 39330, name: 'Arcology Spiral', diff: 'Hard', sky: ['#060312', '#3d1a7a'], neon: ['#b15cff', '#22e8ff'], haze: '#1c0d3d', night: true, width: 14,
+    id: 'arcology', author: 38600, name: 'Arcology Spiral', diff: 'Hard', sky: ['#060312', '#3d1a7a'], neon: ['#b15cff', '#22e8ff'], haze: '#1c0d3d', night: true, width: 14,
     build: t => t.straight(50).straight(16, 0, { boost: true }).turn(270, 40, { dy: 34 }).straight(30).turn(-110, 28).straight(14, 0, { boost: true })
       .loop(18, 22).straight(36).turn(80, 26, { bank: 30 }).turn(-80, 26, { bank: 30 }).straight(10).jump(32, 3, -12)
       .turn(-200, 34, { dy: -18 }).straight(14, 0, { boost: true }).loop(16, 20).straight(24).turn(90, 24).turn(-90, 24)
       .straight(60, -10).straight(20, 0, { finish: true }),
   },
   {
-    id: 'razorpass', author: 39000, name: 'Razor Overpass', diff: 'Hard', sky: ['#04070c', '#0f4a4a'], neon: ['#2bff88', '#ff2bd6'], haze: '#06261f', night: true, width: 13,
+    id: 'razorpass', author: 39270, name: 'Razor Overpass', diff: 'Hard', sky: ['#04070c', '#0f4a4a'], neon: ['#2bff88', '#ff2bd6'], haze: '#06261f', night: true, width: 13,
     build: t => t.straight(50).straight(14, 0, { boost: true }).straight(60).turn(-90, 22).straight(40, 4).turn(90, 22).straight(30)
       .turn(90, 22).straight(14, 0, { boost: true }).straight(50, 8).jump(30, 3, -5).turn(-120, 26).straight(20).turn(60, 30).turn(-60, 30)
       .straight(14, 0, { boost: true }).straight(70, -10).turn(180, 24).straight(40).w(12).turn(-35, 40).turn(35, 40).turn(-35, 40).w(13)
       .straight(14, 0, { boost: true }).jump(34, 3, -8).turn(90, 22).straight(30).turn(-90, 22).straight(50).straight(20, 0, { finish: true }),
   },
+  {
+    id: 'pulsestrip', author: 31320, name: 'Pulse Strip', diff: 'Medium', sky: ['#020a10', '#0b5a6e'], neon: ['#36dcff', '#ff9a2b'], haze: '#06303a', night: true, width: 16,
+    // drift playground: long sweepers you can hold a full charge through, boost pads on every exit
+    build: t => t.straight(60).straight(16, 0, { boost: true }).straight(40).turn(-120, 36).straight(14, 0, { boost: true }).straight(50, 6)
+      .turn(150, 32).straight(30).straight(14, 0, { boost: true }).turn(-75, 48).turn(75, 48).straight(20).jump(26, 3, -4)
+      .turn(-160, 38, { dy: -4 }).straight(14, 0, { boost: true }).straight(60).turn(110, 36).turn(-50, 50).straight(40)
+      .straight(14, 0, { boost: true }).straight(40).straight(20, 0, { finish: true }),
+  },
+  {
+    id: 'voidrun', author: 31410, name: 'Void Run', diff: 'Hard', sky: ['#05020a', '#5a0f4a'], neon: ['#ff2bd6', '#f8ff3a'], haze: '#2a0626', night: true, width: 13,
+    // big air over the void: three jumps back to back, a loop, then a narrow ridge to the line
+    build: t => t.straight(50).straight(16, 0, { boost: true }).straight(40).jump(30, 3, -6).straight(14, 0, { boost: true }).jump(34, 3, -6)
+      .w(15).turn(-100, 56).straight(44, 5).straight(16).turn(100, 56).w(13).straight(14, 0, { boost: true }).loop(18, 22).straight(30)
+      .turn(140, 30, { dy: -6 }).straight(14, 0, { boost: true }).jump(38, 4, -10).turn(-90, 28).w(11).straight(50).turn(40, 40).turn(-40, 40)
+      .w(13).straight(14, 0, { boost: true }).straight(50).straight(20, 0, { finish: true }),
+  },
 ];
-
 export const MEDALS = [
   { id: 'author', name: 'Author', color: '#36dcff', mul: 1 },
   { id: 'gold', name: 'Gold', color: '#ffc531', mul: 1.06 },
@@ -175,8 +190,12 @@ export function buildTrack(def) {
   for (let k = 1; k < nCp; k++) {
     let idx = Math.round((k / nCp) * N);
     while (idx < N && (flags[idx].gap || flags[idx].loop)) idx++;
-    cps.push(idx);
+    // never put a checkpoint just before a jump: respawning there slowly meant failing the same gap forever
+    for (let k = idx; k < Math.min(N, idx + 300); k++) if (flags[k].gap) { idx = k; while (idx < N && flags[idx].gap) idx++; idx = Math.min(N - 20, idx + 80); break; }
+    while (idx < N && (flags[idx].gap || flags[idx].loop)) idx++;
+    if (idx < N - 20 && (!cps.length || idx > cps[cps.length - 1] + 40)) cps.push(idx);
   }
   let minY = Infinity; for (const p of pos) minY = Math.min(minY, p.y);
   return { def, pos, tan, right, up, width, flags, dist, kappa, length, N, SP, cps, finish: N - 8, minY };
 }
+
