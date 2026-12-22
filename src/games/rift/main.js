@@ -244,13 +244,15 @@ function startMatch(cfg, roster, myId, isAuthority) {
   m.onLocalHit = (to, dmg, head) => { head ? snd.head() : snd.hit(); flashHit(head); dmgNumber(to, dmg, head); };
   m.onLocalHurt = (from, dmg) => { if (from && from !== m.me) hurtFrom(from); snd.hurt(); const h = G.hud?.querySelector('.hurt'); if (h) { h.classList.add('on'); setTimeout(() => h.classList.remove('on'), 80); } };
   m.onKill = (k, v, head) => {
+    if (k && k !== v && !k.local) m.firstBlood = true;
     if (k?.local && v !== k) {
       snd.kill(); flashKill();
-      const c = 8 + (head ? 4 : 0) + Math.min(10, Math.max(0, k.streak - 1) * 2); // streaks pay a little extra
+      const first = !m.firstBlood; m.firstBlood = true;
+      const c = 8 + (head ? 4 : 0) + Math.min(10, Math.max(0, k.streak - 1) * 2) + (first ? 10 : 0); // streaks and first blood pay a little extra
       G.earned += c;
       Account.update(d => { d.shooter.kills++; });
-      const streakTxt = ['', '', 'DOUBLE KILL', 'TRIPLE KILL', 'QUAD KILL', 'RAMPAGE', 'UNSTOPPABLE'][Math.min(6, k.streak)] || 'GODLIKE';
-      killBanner(`ELIMINATED ${v.name}`, `${head ? 'Headshot · ' : ''}${streakTxt ? `${streakTxt} · ` : ''}+${c} coins`);
+      const streakTxt = k.streak >= 7 ? 'GODLIKE' : ['', '', 'DOUBLE KILL', 'TRIPLE KILL', 'QUAD KILL', 'RAMPAGE', 'UNSTOPPABLE'][k.streak] || ''; // used to say GODLIKE on every single kill
+      killBanner(`ELIMINATED ${v.name}`, `${first ? 'FIRST BLOOD · ' : ''}${head ? 'Headshot · ' : ''}${streakTxt ? `${streakTxt} · ` : ''}+${c} coins`);
     }
     if (v.local) { Account.update(d => { d.shooter.deaths++; }); G.killcam = k && k !== v ? { id: k.id, name: k.name, hp: k.dead ? 0 : Math.max(1, Math.round(k.hp)), head } : null; G.kcLook = null; }
     if (m.isAuthority && k && k !== v) {
@@ -523,6 +525,18 @@ function leaveMatch() {
 const xpNeed = lv => 400 + 150 * (lv - 1);
 function levelOf(xp) { let lv = 1; xp = xp || 0; while (xp >= xpNeed(lv)) { xp -= xpNeed(lv); lv++; } return { lv, into: xp, need: xpNeed(lv) }; }
 const LEVEL_COINS = 50;
+// little end-of-match medals so even a loss has something to show off
+function medalsHTML(m, me) {
+  const all = m.actors, top = f => Math.max(...all.map(f));
+  const md = [];
+  if (me.kills && me.kills === top(a => a.kills)) md.push(['Top fragger', `${me.kills} kills`]);
+  if (me.damage && me.damage === top(a => a.damage)) md.push(['Most damage', `${me.damage}`]);
+  if (me.headshots >= 3 && me.headshots === top(a => a.headshots)) md.push(['Sharpshooter', `${me.headshots} headshots`]);
+  if (me.kills >= 5 && me.deaths === 0) md.push(['Untouchable', 'no deaths']);
+  else if (me.kills >= me.deaths * 2 && me.kills >= 6) md.push(['Dominator', `${me.kills}/${me.deaths}`]);
+  if (!md.length) return '';
+  return `<div class="medals">${md.map(([t, s]) => `<div><b>${t}</b><span>${s}</span></div>`).join('')}</div>`;
+}
 
 function showEnd() {
   const m = G.match, me = m.me;
@@ -538,7 +552,7 @@ function showEnd() {
   const p = document.createElement('div'); p.className = 'endscr';
   p.innerHTML = `<div class="pbox" style="width:min(780px,100%)"><h2 style="color:${won ? 'var(--lime)' : 'var(--pink)'}">${won ? 'VICTORY' : 'DEFEAT'}</h2>
     <p style="margin:0;color:var(--dim)">${m.cfg.mode === 'tdm' ? `${m.score.a} – ${m.score.b}` : 'Free for all'} · ${me.kills} kills · ${me.deaths} deaths · <span style="color:var(--gold)">+${coins} coins</span></p>
-    <div class="xpbox"><div class="xprow"><b>LEVEL <span class="xplv">${lvA.lv}</span></b><span>+${xpGain} XP</span></div><div class="xpbar"><i style="width:${(lvA.into / lvA.need * 100).toFixed(1)}%"></i></div>${ups ? `<div class="lvup">LEVEL UP! Now level ${lvB.lv} · +${ups * LEVEL_COINS} coins</div>` : ''}</div>
+    ${medalsHTML(m, me)}<div class="xpbox"><div class="xprow"><b>LEVEL <span class="xplv">${lvA.lv}</span></b><span>+${xpGain} XP</span></div><div class="xpbar"><i style="width:${(lvA.into / lvA.need * 100).toFixed(1)}%"></i></div>${ups ? `<div class="lvup">LEVEL UP! Now level ${lvB.lv} · +${ups * LEVEL_COINS} coins</div>` : ''}</div>
     <div style="position:relative;min-height:220px">${scoreboardHTML().replace('class="sb"', 'class="sb" style="position:static;transform:none;width:100%"')}</div>
     <div style="display:flex;gap:8px">${G.room ? (G.room.isHost ? '<button class="btn go" id="again" style="flex:1">Back to lobby</button>' : '<span style="color:var(--dim)">Waiting for host…</span>') : '<button class="btn go" id="again" style="flex:1">Play again</button>'}<button class="btn" id="menu">Main menu</button></div></div>`;
   ui.appendChild(p);

@@ -13,6 +13,14 @@ Run it: `npm install` then `npm run dev`, open http://localhost:5180/topics/fiel
 - Level up pays 50 coins per level, animated XP bar + LEVEL UP line on the end screen, level shown on the main menu
 - Kill streaks pay a few extra coins (up to +10), the kill banner shows the coins
 - Crosshair hides while you're dead
+- Fixed: spray bloom only reset on reload, so after 10 shots you lost first-shot accuracy until you reloaded. Now it resets after a short pause
+- Fixed: the kill banner said GODLIKE on every single kill
+- Sideways recoil that drifts one way then swings back, so sprays have a learnable pattern instead of going straight up
+- Meatier hit, headshot and kill sounds
+- Killcam only turns to face the killer when there's line of sight (no more staring through walls)
+- Bots on low HP back off and strafe harder; bots sometimes flank the spot they last saw you from the side. In a 2 min bot sim this went from 41 to 55 kills, so fights happen more often
+- First blood pays +10 coins
+- End-of-match medals: Top fragger, Most damage, Sharpshooter, Untouchable, Dominator
 
 ## Creative choices
 - Damage numbers white, headshots gold (not red, so it doesn't clash with the red kill X and hurt arcs)
@@ -23,6 +31,7 @@ Run it: `npm install` then `npm run dev`, open http://localhost:5180/topics/fiel
 
 ## Known limitations
 - Tested in a headless Chrome with a software renderer, so not on a real GPU or a Chromebook trackpad; the mouse fix is a filter, so a real flick faster than 400px in one event would also get dropped (very unlikely at normal sens)
-- Killcam turns to the killer even through walls (it's a "here's who got you" view, not a replay)
-- Didn't touch bot AI or maps this round; bots felt fine in a 2 minute sim (snipers stand still a lot, that's on purpose)
+- Killcam isn't a replay, it just looks at your killer if it can see them
+- No new map this round, and abilities and crates were left as they were (the crate reel was already solid)
+- Checked the Cloudflare preview in a real Chrome on an RTX GPU (loads, plays, killcam and banners work, no errors), but the window was minimised so I couldn't look at it, only check it from code
 - XP only counts for the player's own account; in multiplayer each player gets their own XP
