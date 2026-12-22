@@ -112,3 +112,21 @@ body { background: #12131a; }
 @keyframes bubIn { from { transform: translateY(-50%) scale(.4); opacity: 0; } }
 @keyframes bubOut { to { transform: translateY(-70%) scale(.9); opacity: 0; } }
 .streak { color: #ffb347; font-weight: 700; }
+
+/* puzzles */
+.gm.pz .evalbar { visibility: hidden; }
+.sq.wrong::after { content: ''; position: absolute; inset: 0; background: rgba(235, 64, 52, .6); }
+.sq.right::after { content: ''; position: absolute; inset: 0; background: rgba(129, 182, 76, .75); }
+.pzcard { display: flex; align-items: baseline; gap: 10px; padding: 14px 16px; border-radius: 14px; background: linear-gradient(135deg, #232838, #1b1e29); }
+.pzcard b { font: 800 34px var(--head); color: #ffd166; }
+.pzcard span { color: var(--dim); font-size: 13px; }
+.pzmsg.ok { background: rgba(129, 182, 76, .16); }
+.pzmsg.ok b { color: #9fd36b; }
+.pzmsg.bad { background: rgba(235, 64, 52, .13); }
+.pzmsg.bad b { color: #ff8a80; }
+.rush { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }
+.rush div { background: #1b1e29; border-radius: 12px; padding: 10px; text-align: center; }
+.rush b { display: block; font: 800 24px var(--head); }
+.rush b.x { color: #ff6b6b; letter-spacing: 2px; }
+.rush b.x i { color: #3a3f50; font-style: normal; }
+.rush span { font-size: 12px; color: var(--dim); }

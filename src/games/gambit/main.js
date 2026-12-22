@@ -28,7 +28,8 @@ const S = {
   game: new Chess(),
   nodes: [],          // [{fen}] then per ply {fen, san, uci, move, cls}
   view: 0,            // ply index being shown
-  mode: 'menu',       // menu | bot | friend
+  mode: 'menu',       // menu | bot | friend | puzzle
+  pz: null,
   myColor: 'w',
   flipped: false,
   bot: BOTS[3],
@@ -138,7 +139,7 @@ function renderPieces(fen, anim, styl) {
 
 function renderHighlights() {
   for (const el of Object.values(sqEls)) {
-    el.classList.remove('last', 'sel', 'chk', 'hint');
+    el.classList.remove('last', 'sel', 'chk', 'hint', 'wrong', 'right');
     el.querySelectorAll('.dot,.ring').forEach(x => x.remove());
   }
   wrapEl.querySelectorAll('.badge-on').forEach(b => b.remove());
@@ -196,6 +197,8 @@ function renderBoard(anim, styl) {
 
 async function renderEval() {
   const bar = app.querySelector('#evalbar');
+  app.classList.toggle('pz', S.mode === 'puzzle');
+  if (S.mode === 'puzzle') return; // would give the answer away
   bar.classList.toggle('flip', S.flipped);
   const node = S.nodes[S.view];
   const g = new Chess(node.fen);
@@ -274,10 +277,11 @@ function fmtClock(s) {
 function renderBars() {
   const me = Account.user;
   const meHTML = `<span class="uav">${me?.photo ? `<img src="${esc(me.photo)}" referrerpolicy="no-referrer">` : esc((me?.name || 'G')[0])}</span>
-    <div class="who"><b>${esc(me?.name || 'Guest')}</b><span>${S.mode === 'friend' ? 'Friend game' : `${Account.data.chess.rating} · ${titleFor(Account.data.chess.rating)}`}</span></div>`;
+    <div class="who"><b>${esc(me?.name || 'Guest')}</b><span>${S.mode === 'friend' ? 'Friend game' : S.mode === 'puzzle' ? `Puzzles ${pzData().rating}` : `${Account.data.chess.rating} · ${titleFor(Account.data.chess.rating)}`}</span></div>`;
   let oppHTML;
   if (S.mode === 'friend' && S.opp) oppHTML = `<span class="uav" style="background:var(--cyan)">${S.opp.photo ? `<img src="${esc(S.opp.photo)}" referrerpolicy="no-referrer">` : esc((S.opp.name || '?')[0])}</span><div class="who"><b>${esc(S.opp.name)}</b><span>${esc(S.opp.rating ?? '')}</span></div>`;
   else if (S.mode === 'friend') oppHTML = `<span class="uav" style="background:#333;color:#aaa">?</span><div class="who"><b>Waiting for friend…</b><span>Share the room code</span></div>`;
+  else if (S.mode === 'puzzle') oppHTML = `<span class="uav" style="background:#2a2f3f;color:#ffd166">♞</span><div class="who"><b>${S.pz?.p ? THEME[S.pz.p.theme] || 'Puzzle' : 'Puzzle'}</b><span>${S.pz?.p ? 'rated ' + S.pz.p.rating : ''}</span></div>`;
   else oppHTML = `${botAvatar(S.bot)}<div class="who"><b>${esc(S.bot.name)}</b><span>${S.bot.rating}</span></div>`;
   const mat = material(S.nodes[S.view].fen);
   const caps = (color) => { // pieces this colour captured
@@ -299,6 +303,7 @@ function renderBars() {
 // ---------------- side panel
 function renderSide() {
   if (S.mode === 'menu') return renderMenu();
+  if (S.mode === 'puzzle') return renderPuzzlePanel();
   return renderGamePanel();
 }
 
@@ -306,15 +311,20 @@ function renderMenu() {
   const beaten = new Set(Account.data.chess.beaten);
   sideEl.innerHTML = `
     <div class="hd"><h2>Play chess</h2><p>${Account.data.chess.rating} · ${titleFor(Account.data.chess.rating)}${(Account.data.chess.streak || 0) > 1 ? ` · <span class="streak">🔥 ${Account.data.chess.streak} win streak</span>` : ''}</p>
-      <div class="tabs"><button data-tab="bots" class="${S.tab === 'bots' ? 'on' : ''}">Bots</button><button data-tab="friend" class="${S.tab === 'friend' ? 'on' : ''}">Friend</button></div></div>
-    <div class="bd">${S.tab === 'bots' ? `
+      <div class="tabs"><button data-tab="bots" class="${S.tab === 'bots' ? 'on' : ''}">Bots</button><button data-tab="puzzles" class="${S.tab === 'puzzles' ? 'on' : ''}">Puzzles</button><button data-tab="friend" class="${S.tab === 'friend' ? 'on' : ''}">Friend</button></div></div>
+    <div class="bd">${S.tab === 'puzzles' ? `
+      <div class="pzcard"><b>${pzData().rating}</b><span>puzzle rating</span></div>
+      <p class="chat">Their move plays first, then you find the best reply. Mates and winning tactics, matched to your level.</p>
+      <p class="chat">Solved ${pzData().solved}${pzData().streak > 1 ? ` · 🔥 ${pzData().streak} in a row` : ''} · Rush best ${pzData().rushBest || 0}</p>
+      <button class="btn primary" id="pzGo" style="width:100%;margin-top:10px">Solve puzzles</button>
+      <button class="btn" id="pzRush" style="width:100%;margin-top:8px">⚡ Puzzle Rush · 3 min, 3 strikes</button>` : S.tab === 'bots' ? `
       <div class="botlist">${BOTS.map(b => `
         <button class="bot ${b.id === S.bot.id ? 'on' : ''}" data-bot="${b.id}">${botAvatar(b, 42)}
           <span class="t"><b>${esc(b.name)} ${beaten.has(b.id) ? '<span class="won">★ beaten</span>' : ''}</b><span>${esc(b.blurb)}</span></span>
           <span class="rt">${b.rating}</span></button>`).join('')}</div>
-      <div class="label">Play as</div>
       <div class="label">Clock</div>
       <div class="seg" id="btcSeg">${[[0, 0, 'Relaxed'], [600, 0, '10 min'], [300, 3, '5 | 3'], [180, 2, '3 | 2'], [60, 1, '1 | 1']].map(([b, i, l]) => `<button data-btc="${b},${i}" class="${S.botTc.base === b && S.botTc.inc === i ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div class="label">Play as</div>
       <div class="colors">${['w', 'r', 'b'].map(c => `<button data-col="${c}" class="${S.colorPick === c ? 'on' : ''}" aria-label="${c}">${c === 'r' ? '<img src="../pieces/wK.svg" style="clip-path:inset(0 50% 0 0)"><img src="../pieces/bK.svg" style="clip-path:inset(0 0 0 50%);margin-left:-30px">' : `<img src="../pieces/${c}K.svg">`}</button>`).join('')}</div>` : `
       <div class="label" style="margin-top:0">Create a room</div>
       <div class="seg" id="tcSeg">${[[60, 0, '1 min'], [180, 2, '3 | 2'], [300, 0, '5 min'], [600, 0, '10 min'], [0, 0, 'No clock']].map(([b, i, l]) => `<button data-tc="${b},${i}" class="${S.tc.base === b && S.tc.inc === i ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -333,6 +343,8 @@ function renderMenu() {
   sideEl.querySelectorAll('[data-tc]').forEach(b => b.onclick = () => { const [x, y] = b.dataset.tc.split(',').map(Number); S.tc = { base: x, inc: y }; renderSide(); });
   sideEl.querySelector('#playBot')?.addEventListener('click', startBotGame);
   sideEl.querySelector('#host')?.addEventListener('click', hostFriend);
+  sideEl.querySelector('#pzGo')?.addEventListener('click', () => startPuzzles(false));
+  sideEl.querySelector('#pzRush')?.addEventListener('click', () => startPuzzles(true));
   sideEl.querySelector('#joinF')?.addEventListener('submit', e => { e.preventDefault(); joinFriend(sideEl.querySelector('#code').value); });
 }
 
@@ -419,6 +431,7 @@ function resetGame() {
 }
 
 function toMenu() {
+  if (S.pz?.rush) clearInterval(S.pz.rush.timer); S.pz = null;
   S.room?.close(); S.room = null; S.mode = 'menu'; S.opp = null; S.clocks = null; stopClock();
   resetGame(); S.flipped = false; S.myColor = 'w'; buildSquares(); renderBoard(); renderBars(); renderSide();
 }
@@ -471,6 +484,7 @@ async function botTurn() {
 }
 
 function makeMove(mv, byMe, remote = false) {
+  if (S.mode === 'puzzle') return puzzleMove(mv);
   let move;
   try { move = S.game.move(mv); } catch { return null; }
   if (!move) return null;
@@ -758,6 +772,179 @@ function onFriendMsg(msg) {
   else if (msg.t === 'rematch' && S.room?.isHost) friendStart(true);
 }
 
+// ---------------- puzzles
+// Positions mined from Stockfish self-play (tools/chess_puzzles.mjs). Each starts just before the opponent's
+// mistake: that move plays, then you find the punishment. Normal mode adjusts a separate puzzle rating;
+// Rush is 3 minutes, 3 strikes, puzzles get harder as you go.
+let PUZZLES = null;
+const loadPuzzles = () => PUZZLES ? Promise.resolve(PUZZLES) : import('./puzzles.json').then(m => (PUZZLES = m.default.slice().sort((a, b) => a.rating - b.rating)));
+const pzData = () => Account.data.chess.puzzle || { rating: 800, solved: 0, tried: 0, streak: 0, rushBest: 0 };
+const seenPz = () => { try { return new Set(JSON.parse(localStorage.getItem('gambit_pz_seen') || '[]')); } catch { return new Set(); } };
+function markSeen(id) { const s = [...seenPz(), id].slice(-400); localStorage.setItem('gambit_pz_seen', JSON.stringify(s)); }
+const THEME = { mate1: 'Mate in 1', mate2: 'Mate in 2', mate3: 'Mate in 3', material: 'Win material' };
+
+function pickPuzzle() {
+  const seen = seenPz(), r = pzData().rating;
+  let pool = PUZZLES.filter(p => !seen.has(p.id));
+  if (!pool.length) { localStorage.removeItem('gambit_pz_seen'); pool = PUZZLES; }
+  pool = pool.slice().sort((a, b) => Math.abs(a.rating - r) - Math.abs(b.rating - r)).slice(0, 8);
+  return pool[(Math.random() * pool.length) | 0];
+}
+
+async function startPuzzles(rush = false) {
+  await loadPuzzles();
+  stopClock(); S.clocks = null;
+  S.mode = 'puzzle';
+  S.pz = rush ? { rush: { score: 0, strikes: 0, end: performance.now() + 180000, idx: 0, timer: null } } : {};
+  if (rush) S.pz.rush.timer = setInterval(rushTick, 200);
+  nextPuzzle();
+}
+function rushTick() {
+  const r = S.pz?.rush; if (!r || S.mode !== 'puzzle') return;
+  const left = Math.max(0, (r.end - performance.now()) / 1000);
+  const el = sideEl.querySelector('#rushT'); if (el) el.textContent = fmtClock(Math.ceil(left));
+  if (left <= 0) endRush('time');
+}
+function endRush(why) {
+  const r = S.pz.rush; if (!r || r.done) return;
+  r.done = true; clearInterval(r.timer); S.pz.busy = true;
+  const best = pzData().rushBest || 0, isBest = r.score > best;
+  Account.update(d => { d.chess.puzzle ??= pzData(); d.chess.puzzle.rushBest = Math.max(d.chess.puzzle.rushBest || 0, r.score); });
+  const coins = r.score * 4 + (isBest && r.score ? 30 : 0);
+  if (coins) { Account.addCoins(coins); coinToast(coins, 'puzzle rush'); }
+  sfx.end();
+  const banner = document.createElement('div');
+  banner.className = 'banner';
+  banner.innerHTML = `<div class="bx"><h2>Rush over: ${r.score}</h2><p>${why === 'time' ? 'Time ran out' : 'Three strikes'}${isBest && r.score ? '<br>New personal best!' : `<br>Best: ${Math.max(best, r.score)}`}</p><button class="btn primary" id="rAgain">Again</button> <button class="btn" id="rOut">Menu</button></div>`;
+  wrapEl.appendChild(banner);
+  banner.querySelector('#rAgain').onclick = () => startPuzzles(true);
+  banner.querySelector('#rOut').onclick = () => { S.tab = 'puzzles'; toMenu(); };
+  renderSide();
+}
+
+function nextPuzzle() {
+  const r = S.pz.rush;
+  const p = r ? PUZZLES[Math.min(PUZZLES.length - 1, Math.floor(r.idx * PUZZLES.length / 30) + ((Math.random() * 3) | 0))] : pickPuzzle();
+  if (r) r.idx++;
+  resetGame();
+  S.game = new Chess(p.fen); S.nodes = [{ fen: p.fen }]; S.view = 0;
+  S.myColor = S.game.turn() === 'w' ? 'b' : 'w';
+  S.flipped = S.myColor === 'b';
+  Object.assign(S.pz, { p, step: 0, failed: false, done: false, busy: true, msg: 'Watch their move…', hintLvl: 0 });
+  markSeen(p.id);
+  buildSquares(); renderBoard(); renderBars(); renderSide();
+  setTimeout(() => { if (S.pz?.p === p) { pzPlay(p.setup); S.pz.busy = false; S.pz.msg = `Find the best move for ${S.myColor === 'w' ? 'White' : 'Black'}`; renderSide(); } }, 700);
+}
+
+function pzPlay(uci) {
+  const move = S.game.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] || 'q' });
+  S.nodes.push({ fen: S.game.fen(), san: move.san, uci, move, prevFen: S.nodes[S.nodes.length - 1].fen });
+  S.view = S.nodes.length - 1; S.selected = null; S.hintSq = null;
+  if (move.captured) sfx.capture(); else if (move.flags.includes('k') || move.flags.includes('q')) sfx.castle(); else sfx.move();
+  if (S.game.inCheck()) setTimeout(() => sfx.check(), 60);
+  renderBoard(move); renderBars();
+  return move;
+}
+
+function puzzleMove(mv) {
+  const pz = S.pz, p = pz.p;
+  if (pz.busy || pz.done) return null;
+  const want = p.sol[pz.step];
+  const test = new Chess(S.game.fen());
+  let m; try { m = test.move(mv); } catch { return null; }
+  const uci = m.from + m.to + (m.promotion || '');
+  const ok = uci === want || (want.length === 4 && uci === want + 'q') || test.isCheckmate();
+  if (!ok) {
+    const move = pzPlay(uci);
+    pz.busy = true; sfx.check();
+    sqEls[move.to]?.classList.add('wrong');
+    setTimeout(() => {
+      S.game.undo(); S.nodes.pop(); S.view = S.nodes.length - 1; renderBoard(); renderBars();
+      pz.busy = false;
+      if (pz.rush) { pz.rush.strikes++; renderSide(); if (pz.rush.strikes >= 3) endRush('strikes'); else setTimeout(nextPuzzle, 250); return; }
+      if (!pz.failed) { pz.failed = true; pzResult(false); }
+      pz.msg = 'Not that one. Try again, or see the solution'; renderSide();
+    }, 650);
+    return m;
+  }
+  const move = pzPlay(uci);
+  pz.step++;
+  if (pz.step >= p.sol.length || S.game.isCheckmate()) { pzSolved(); return move; }
+  pz.busy = true; pz.msg = 'Good. Keep going…'; renderSide();
+  setTimeout(() => { if (S.pz !== pz || pz.p !== p) return; pzPlay(p.sol[pz.step]); pz.step++; pz.busy = false; pz.msg = 'Keep going: find the next move'; renderSide(); }, 550);
+  return move;
+}
+
+function pzSolved() {
+  const pz = S.pz;
+  pz.done = true; pz.busy = true;
+  sqEls[S.nodes[S.view].move.to]?.classList.add('right');
+  if (pz.rush) { pz.rush.score++; renderSide(); setTimeout(() => !pz.rush.done && nextPuzzle(), 500); return; }
+  if (!pz.failed) pzResult(true);
+  pz.msg = pz.failed ? 'Solved, but it took a retry' : 'Solved!';
+  if (!pz.failed) playFX('best', wrapEl, { x: 0.5, y: 0.4 });
+  sfx.end();
+  renderSide();
+}
+
+function pzResult(win) {
+  const p = S.pz.p, d0 = pzData();
+  const exp = 1 / (1 + 10 ** ((p.rating - d0.rating) / 400));
+  const K = d0.tried < 20 ? 40 : 20;
+  const delta = Math.round(K * ((win ? 1 : 0) - exp));
+  S.pz.delta = delta;
+  Account.update(d => {
+    d.chess.puzzle ??= pzData();
+    const z = d.chess.puzzle;
+    z.rating = Math.max(100, z.rating + delta); z.tried++;
+    if (win) { z.solved++; z.streak++; } else z.streak = 0;
+  });
+  if (win) { const c = 5 + Math.min(pzData().streak, 10); Account.addCoins(c); coinToast(c, 'puzzle'); }
+}
+
+function pzHint() {
+  const pz = S.pz; if (pz.busy || pz.done) return;
+  const want = pz.p.sol[pz.step];
+  if (!pz.failed) { pz.failed = true; pzResult(false); }
+  pz.hintLvl++;
+  S.hintSq = pz.hintLvl > 1 ? [want.slice(0, 2), want.slice(2, 4)] : [want.slice(0, 2)];
+  renderHighlights(); renderSide();
+}
+function pzSolution() {
+  const pz = S.pz; if (pz.busy || pz.done) return;
+  if (!pz.failed) { pz.failed = true; pzResult(false); }
+  pz.busy = true;
+  const run = () => {
+    if (S.pz !== pz) return;
+    if (pz.step >= pz.p.sol.length) { pz.done = true; pz.msg = 'That was the line'; renderSide(); return; }
+    pzPlay(pz.p.sol[pz.step]); pz.step++; setTimeout(run, 700);
+  };
+  run();
+}
+
+function renderPuzzlePanel() {
+  const pz = S.pz, z = pzData(), r = pz.rush;
+  sideEl.innerHTML = `
+    <div class="hd"><h2>${r ? 'Puzzle Rush' : 'Puzzles'}</h2><p>${r ? `3 minutes · 3 strikes` : `Puzzle rating ${z.rating}${z.streak > 1 ? ` · <span class="streak">🔥 ${z.streak}</span>` : ''}`}</p></div>
+    <div class="bd">
+      ${r ? `<div class="rush"><div><b id="rushT">3:00</b><span>time</span></div><div><b>${r.score}</b><span>solved</span></div><div><b class="x">${'✕'.repeat(r.strikes)}<i>${'✕'.repeat(3 - r.strikes)}</i></b><span>strikes</span></div></div>` : ''}
+      <div class="lastinfo pzmsg ${pz.done && !pz.failed ? 'ok' : pz.failed && !pz.done ? 'bad' : ''}"><div><b>${esc(pz.msg || '')}</b><span>${r ? '' : `${THEME[pz.p.theme] || 'Tactic'} · rated ${pz.p.rating}${pz.done && pz.delta != null ? ` · ${pz.delta >= 0 ? '+' : ''}${pz.delta}` : ''}`}</span></div></div>
+      ${r ? '' : `<p class="chat">Solved ${z.solved} · Rush best ${z.rushBest || 0}</p>`}
+    </div>
+    <div class="ft">
+      ${r ? `<button class="btn" id="pzQuit">Stop</button>`
+      : pz.done ? `<button class="btn primary" id="pzNext">Next puzzle</button><button class="btn" id="pzMenu">Menu</button>`
+      : `<button class="btn small" id="pzHint">${pz.hintLvl ? 'More hint' : 'Hint'}</button><button class="btn small" id="pzSol">Solution</button><button class="btn small" id="pzSkip">Skip</button><button class="btn small" id="pzMenu">Menu</button>`}
+    </div>`;
+  sideEl.querySelector('#pzNext')?.addEventListener('click', nextPuzzle);
+  sideEl.querySelector('#pzSkip')?.addEventListener('click', () => { if (!S.pz.failed && S.pz.step > 0) pzResult(false); nextPuzzle(); });
+  sideEl.querySelector('#pzMenu')?.addEventListener('click', () => { S.tab = 'puzzles'; toMenu(); });
+  sideEl.querySelector('#pzHint')?.addEventListener('click', pzHint);
+  sideEl.querySelector('#pzSol')?.addEventListener('click', pzSolution);
+  sideEl.querySelector('#pzQuit')?.addEventListener('click', () => endRush('strikes'));
+  if (r) rushTick();
+}
+
 // ---------------- input: click + drag
 let drag = null;
 function squareAt(clientX, clientY) {
@@ -767,7 +954,7 @@ function squareAt(clientX, clientY) {
   const f = S.flipped ? 7 - x : x, rank = S.flipped ? y + 1 : 8 - y;
   return FILES[f] + rank;
 }
-const canMove = () => S.mode !== 'menu' && !S.over && S.game.turn() === S.myColor && S.view === S.nodes.length - 1 && !(S.mode === 'friend' && !S.opp);
+const canMove = () => S.mode !== 'menu' && !S.over && S.game.turn() === S.myColor && S.view === S.nodes.length - 1 && !(S.mode === 'friend' && !S.opp) && !(S.mode === 'puzzle' && (S.pz.busy || S.pz.done));
 
 // premoves: while the bot thinks you can queue one move (like chess.com). It plays the instant the bot moves, if still legal.
 const canPremove = () => S.mode === 'bot' && !S.over && S.game.turn() !== S.myColor && S.view === S.nodes.length - 1;

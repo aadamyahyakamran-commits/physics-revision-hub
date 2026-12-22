@@ -104,6 +104,7 @@ while (out.length < TARGET) {
             const rating = rate(new Chess(fen).fen() && (() => { const x = new Chess(fen); play(x, uci); return x.fen(); })(), p.sol, p.mate);
             out.push({ id: out.length + 1, fen, setup: uci, sol: p.sol, rating, theme: p.mate ? (p.sol.length === 1 ? 'mate1' : p.sol.length === 3 ? 'mate2' : 'mate3') : 'material' });
             process.stderr.write(`\r${out.length}/${TARGET} puzzles from ${games} games`);
+            writeFileSync(OUT, JSON.stringify(out)); // partial results survive a stop
           }
         }
       } else uci = ls[Math.random() < .75 ? 0 : (Math.random() * ls.length) | 0].pv[0];
