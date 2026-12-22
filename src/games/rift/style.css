@@ -213,3 +213,34 @@ body { overflow: hidden; background: #07080c; }
 .mapload b { font: 700 16px var(--mono); letter-spacing: .3em; color: var(--mint2); animation: recb 1s steps(2) infinite; }
 .mapload span { letter-spacing: .2em; opacity: .7; }
 .mapload i { height: 4px; background: #bff5d218; display: block; } .mapload u { display: block; height: 100%; width: 0; background: var(--mint2); box-shadow: 0 0 10px var(--mint2); transition: width .2s; }
+
+/* killcam line under ELIMINATED */
+.hud .dead .kc { display: block; margin: 6px 0 10px; font: 600 15px var(--mono); letter-spacing: .08em; color: #fff; }
+.hud .dead .kc i { font-style: normal; color: var(--crit); }
+
+/* hit feedback: damage numbers, kill-confirm marker, damage direction arcs */
+.hud .dmgs { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.hud .dmgs b { position: absolute; left: 0; top: 0; font: 700 20px var(--mono); color: #fff; text-shadow: 0 0 4px #000, 0 2px 2px #000; animation: dmgpop .18s ease-out; will-change: transform; }
+.hud .dmgs b.head { color: #ffd24d; font-size: 24px; }
+@keyframes dmgpop { from { scale: 1.6; } to { scale: 1; } }
+.hm.kill { opacity: 1; width: 38px; height: 38px; transition: none; animation: hmkill .45s ease-out forwards; }
+.hm.kill::before, .hm.kill::after { background: #ff3344; }
+.hm.kill::before { width: 3px; } .hm.kill::after { height: 3px; }
+@keyframes hmkill { 0% { scale: .6; opacity: 1; } 30% { scale: 1.15; } 100% { scale: 1; opacity: 0; } }
+.hud .dirs { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; }
+.hud .dirs i { position: absolute; left: -90px; top: -90px; width: 180px; height: 180px; border-radius: 50%; border-top: 6px solid #ff2a3a; filter: drop-shadow(0 0 6px #ff2a3a); -webkit-mask: linear-gradient(90deg, transparent 30%, #000 45%, #000 55%, transparent 70%); mask: linear-gradient(90deg, transparent 30%, #000 45%, #000 55%, transparent 70%); }
+
+/* end screen XP bar */
+.xpbox { margin: 10px 0 4px; }
+.xprow { display: flex; justify-content: space-between; font: 600 13px var(--mono); letter-spacing: .1em; color: var(--dim); }
+.xprow b { color: #fff; } .xprow span { color: var(--lime); }
+.xpbar { height: 10px; margin-top: 6px; background: #ffffff14; border-radius: 6px; overflow: hidden; }
+.xpbar i { display: block; height: 100%; background: linear-gradient(90deg, var(--lime), #36dcff); border-radius: 6px; transition: width .7s ease-out; }
+.lvup { margin-top: 8px; font: 700 15px var(--mono); letter-spacing: .12em; color: var(--gold); animation: lvpop .5s ease-out 1.1s both; }
+@keyframes lvpop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+/* end screen medals */
+.medals { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.medals div { padding: 6px 12px; border: 1px solid var(--gold); border-radius: 8px; background: #ffc53114; animation: lvpop .4s ease-out both; }
+.medals b { display: block; font: 700 13px var(--mono); letter-spacing: .1em; color: var(--gold); text-transform: uppercase; }
+.medals span { font-size: 12px; color: var(--dim); }

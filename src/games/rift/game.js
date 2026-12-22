@@ -7,6 +7,8 @@ import * as R3 from './rig3d.js';
 import { BotBrain } from './bot.js';
 import { snd } from './fx.js';
 
+export const GUN_LADDER = ['smg', 'rifle', 'burst', 'shotgun', 'lmg', 'dmr', 'sniper', 'revolver', 'hornet', 'pistol', 'melee'];
+
 const rand = (a, b) => a + Math.random() * (b - a);
 
 export class Actor {
@@ -22,7 +24,7 @@ export class Actor {
     this.mover = new Mover(m.world);
     this.hp = 100; this.shield = 0; this.dead = false; this.respawnT = 0; this.protect = 0;
     this.slot = 1; this.ammo = { [this.primary]: WEAPONS[this.primary].mag, [this.secondary]: WEAPONS[this.secondary].mag };
-    this.reloadT = 0; this.fireCd = 0; this.wantFire = false; this.firedHeld = false; this.shots = 0; this.recoil = 0;
+    this.reloadT = 0; this.fireCd = 0; this.wantFire = false; this.firedHeld = false; this.shots = 0; this.recoil = 0; this.recoilX = 0;
     this.cd = { q: 0, e: 0 }; this.healT = 0; this.grapple = null; this.revealUntil = 0;
     this.kills = 0; this.deaths = 0; this.streak = 0; this.headshots = 0; this.damage = 0;
     this.scoped = false;
@@ -40,7 +42,7 @@ export class Actor {
     if (this.rig.glb) R3.setGun(this.rig, w.id, sk?.look); else setRigGun(this.rig, w.id, sk?.look);
     this.rig.root.visible = !this.local || this.m.thirdPerson;
   }
-  switchTo(slot) { if (this.slot === slot || this.dead) return; this.slot = slot; this.reloadT = 0; this.fireCd = 0.35; this.scoped = false; this.refreshGun(); this.m.onSwitch?.(this); }
+  switchTo(slot) { if (this.slot === slot || this.dead || this.m.cfg.gun) return; this.slot = slot; this.reloadT = 0; this.fireCd = 0.35; this.scoped = false; this.refreshGun(); this.m.onSwitch?.(this); }
   startReload() {
     const w = this.weapon();
     if (w.melee || this.reloadT > 0 || this.ammo[w.id] >= w.mag) return;
@@ -74,7 +76,7 @@ export class Match {
     this.thirdPerson = false;
     for (const r of roster) this.addActor(r);
     this.me = this.actors.find(a => a.id === myId);
-    this.limit = cfg.mode === 'ffa' ? 20 : 40;
+    this.limit = cfg.gun ? GUN_LADDER.length : cfg.mode === 'ffa' ? 20 : 40;
     this.duration = cfg.duration || 480;
     for (const a of this.actors) if (a.local || (a.isBot && isAuthority)) this.respawn(a, true);
   }
@@ -107,6 +109,15 @@ export class Match {
     const p = this.spawnPoint(a);
     const yaw = Math.atan2(p[0], p[2]); // face map centre
     a.spawn([p[0] + rand(-0.5, 0.5), p[1] + 0.05, p[2] + rand(-0.5, 0.5)], yaw);
+    if (this.cfg.gun) this.applyGun(a);
+  }
+  // Gun Game: everyone climbs the same weapon ladder, one step per kill; the last step is the knife
+  applyGun(a) {
+    const step = GUN_LADDER[Math.min(a.kills, GUN_LADDER.length - 1)];
+    a.reloadT = 0; a.scoped = false; a.burstLeft = 0; a.shots = 0;
+    if (step === 'melee') { a.slot = 3; }
+    else { a.primary = step; a.ammo[step] = WEAPONS[step].mag; a.slot = 1; }
+    a.refreshGun(); this.onSwitch?.(a);
   }
 
   // ---------- shooting
@@ -126,10 +137,13 @@ export class Match {
     if (mv.crouch && mv.grounded) spread *= 0.7;
     if (w.id === 'sniper') spread = a.scoped ? moving * 0.02 + (!mv.grounded ? 0.08 : 0) : 0.06 + moving * 0.05;
     const eye = mv.eye();
-    const yaw = mv.yaw + (Math.random() - .5) * 2 * spread, pitch = mv.pitch + a.recoil + (Math.random() - .5) * 2 * spread;
+    const yaw = mv.yaw + (a.recoilX || 0) + (Math.random() - .5) * 2 * spread, pitch = mv.pitch + a.recoil + (Math.random() - .5) * 2 * spread;
     const dir = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
     const res = this.trace(a, eye, dir, w.range);
     a.recoil += w.recoil * (0.6 + Math.random() * 0.5);
+    // sideways kick: drifts one way for a few shots then swings back, so sprays have a learnable wobble
+    const side = Math.floor(a.shots / 6) % 2 ? -1 : 1;
+    a.recoilX = (a.recoilX || 0) + w.recoil * side * (0.15 + Math.random() * 0.35);
     if (a.local) this.onLocalShot?.(w);
     const end = res.point;
     this.shotFx(a, end, res);
@@ -274,6 +288,7 @@ export class Match {
     if (k && k !== v) {
       k.kills++; k.streak++; if (head) k.headshots++; k.med = Math.min(3, (k.med || 0) + 1);
       if (this.cfg.mode === 'tdm') this.score[k.team]++;
+      if (this.cfg.gun && !k.dead && k.kills < GUN_LADDER.length) this.applyGun(k);
     } else if (this.cfg.mode === 'tdm') this.score[v.team === 'a' ? 'b' : 'a']++;
     this.feed.unshift({ k: k?.name || '', kt: k?.team, v: v.name, vt: v.team, head, w: weapon, t: this.time, mine: k?.local || v.local });
     this.feed = this.feed.slice(0, 6);
@@ -404,7 +419,9 @@ export class Match {
     this.pathBudget = 1;
     for (const a of this.actors) {
       a.fireCd -= dt; a.protect -= dt; a.cd.q = Math.max(0, a.cd.q - dt); a.cd.e = Math.max(0, a.cd.e - dt);
-      a.recoil *= Math.exp(-dt * 7);
+      a.recoil *= Math.exp(-dt * 7); a.recoilX = (a.recoilX || 0) * Math.exp(-dt * 7);
+      // spray bloom used to only reset on reload, so after 10 shots your first-shot accuracy was gone until you reloaded
+      if (a.shots && a.fireCd < -0.3) a.shots = 0;
       if (a.swingT > 0) a.swingT -= dt; if (a.quickT > 0) a.quickT -= dt;
       if (a.pendingHit) { a.pendingHit.t -= dt; if (a.pendingHit.t <= 0) { const ph = a.pendingHit; a.pendingHit = null; const d = Math.hypot(ph.e.mover.p[0] - a.mover.p[0], ph.e.mover.p[2] - a.mover.p[2]); if (d < ph.w.reach + 0.6 && !a.dead) this.meleeHit(a, ph.e, ph.w); } }
       if (a.burstLeft > 0 && a.fireCd <= 0 && this.owns(a)) { if (a.weapon().burst) this.fire(a); else a.burstLeft = 0; }
