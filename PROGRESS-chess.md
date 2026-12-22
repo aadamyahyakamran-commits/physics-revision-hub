@@ -25,6 +25,14 @@ Branch preview (Cloudflare): https://claude-chess-upgrade.physics-revision-hub.p
 - Tap a selected piece again to deselect it; squares now have labels (screen readers + automated tests can click them)
 - **Puzzles tab**: their mistake plays, you find the punishment. Wrong move flashes red and undoes, hint (piece, then square), solution replay, skip. Separate puzzle rating (Elo vs the puzzle's rating), solved count, streak coins. Eval bar hidden so it can't give the answer away
 - **Puzzle Rush**: 3 minutes, 3 strikes, puzzles get harder as you go, no repeats in a run, personal best saved, coins per solve + bonus for a new best
+- **Round 2 (after "keep going")**
+  - 193 puzzles now (was 83), 104 of them multi-move combos where you have to find 2 or 3 moves in a row
+  - Board themes: Green, Wood, Ocean, Grape, Ice, Coral (🎨 button, remembered per device)
+  - Game review: advantage graph (tap it to jump to a move), "you played like a ~X" estimate, and Key moments with your worst mistakes
+  - "Fix it": replays the position before a mistake as a mini puzzle so you can find the move you missed, then takes you back to the review (bot games, not rated)
+  - Two new bots: Mirror Mia (550, copies your moves when she can, so you can bait her) and Chaos Carl (1150, throws captures and checks at you)
+  - Premoves in friend games too
+  - Phone layout: tighter spacing, no sideways scrolling during the effects, eval number fits, chat bubble sits under the player bar, the page no longer jumps when you tap things, and starting a game or puzzle scrolls up to the board
 - Saves: new fields live in the account's chess data (`streak`, `bestStreak`, `puzzle: {rating, solved, tried, streak, rushBest}`), added safely so old saves keep working. Puzzles you've seen are kept in localStorage so you don't get repeats
 
 ## Creative decisions
@@ -33,14 +41,20 @@ Branch preview (Cloudflare): https://claude-chess-upgrade.physics-revision-hub.p
 - Bot lines are short and in character (Pip is clueless, Knox is fork-obsessed, Singularity is cold)
 
 ## Verified by actually playing (cloud browser on the branch preview)
+- Round 2, at phone width (500px): picked Mirror Mia, she mirrored e5 and Qh4 as expected; resigned, review showed accuracy, the advantage graph and a Key moment for 3.a3; Fix it loaded the position, Qxh4 solved it, Back to review restored the game; theme button cycled Green → Wood → Ocean; picking a bot and starting a game kept the page in place then scrolled to the board
+- All 193 puzzles replayed through chess.js to check every move is legal
 - 3|2 game vs Pip: moves, bot replies in about a second, clocks tick with increment, check bubble ("Knock knock."), premove discarded correctly when the bot's check made it illegal, best-move arrow showed on an inaccuracy
 - Puzzles: wrong move went red and undid, right move solved it, rating went 800 → 778 for a solve-after-retry, rating persisted after going back to the menu
 - Rush: timer counts down, strike shows, stop shows the result card
 - `npx vite build` passes
 
 ## Known limitations
-- Only 83 puzzles so far, auto-generated from Stockfish self-play, mostly "win material" one-movers with a few mates. Regenerate or add more with `node tools/chess_puzzles.mjs <count> <out.json>` (needs the npm `stockfish` package, about 5 puzzles a minute per process)
+- 193 puzzles, auto-generated from Stockfish self-play (no access to a real puzzle database from here). Mostly "win material" with 24 mates. Add more with `MULTI=1 node tools/chess_puzzles.mjs <count> <out.json>` (multi-move only, about 2 a minute per process) or without MULTI for quicker one-movers, then merge into src/games/gambit/puzzles.json
 - Puzzle ratings are estimates from engine depth and eval swing, not crowd-sourced, so some will feel over or under rated
-- Premoves only in bot games (friend games would need the other player's latency handled)
+- Friend-game premoves are coded the same way as bot premoves but weren't tested live with two people
+- Fix it only works for bot games (friend games don't have engine ratings for every move)
+- The "you played like a ~X" number is a rough guess from accuracy, not a real rating
+- Board colours only, no alternative piece sets yet. Sounds were already in and weren't changed
+- Phone testing was at 500px wide in a desktop browser (the narrowest it goes), not on a real phone
 - Couldn't test on a real Chromebook or touch screen; drag-and-drop premoves were only tested with clicks
 - Shared code (`src/core/*`) untouched

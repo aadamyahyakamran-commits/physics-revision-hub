@@ -44,6 +44,12 @@ async function buildPuzzle(fenBefore, blunder) {
   const g = new Chess(fenBefore); play(g, blunder);
   if (g.isGameOver()) return null;
   const sol = [];
+  if (MULTI) { // cheap shallow look first: most positions have no tactic at all, so skip the deep search there
+    const q = await analyse(g.fen(), { depth: 8 });
+    if (!q[0]) return null;
+    const b = cpOf(q[0]), s2 = q[1] ? cpOf(q[1]) : -99999;
+    if (!(q[0].mate > 0) && !(b >= 200 && b - s2 >= 150)) return null;
+  }
   let lines = await analyse(g.fen(), { depth: 14 });
   if (!unique(lines)) return null;
   const startCp = cpOf(lines[0]);
