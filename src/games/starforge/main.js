@@ -1,10 +1,16 @@
+// STARFORGE: feed a dying star until it's a black hole, then blow it up and do it better. Clicking builds an
+// overcharge, machines you buy really appear in orbit, and dark matter from supernovas buys permanent perks.
 import { guardZoom } from '../../core/input.js';
-import { mountHeader, esc, toast, coinToast, fmt } from '../../core/ui.js';
+import { esc, toast, coinToast, fmt } from '../../core/ui.js';
+import { mountShell, Music, pop } from '../../core/shell.js';
+import { addXP, track } from '../../core/progress.js';
+import { render as bake, play, blip, setRoom, ctx as actx } from '../../core/audio.js';
+import { getQuality } from '../../core/quality.js';
 import { Account } from '../../core/account.js';
+import { Stage, LOOKS } from './scene.js';
 import './style.css';
 guardZoom();
-
-mountHeader({ crumb: 'Stellar', home: '../index.html' });
+mountShell({ topic: 'Stellar', accent: '#ffc531' });
 document.title = 'Stellar · Physics Revision Hub';
 
 // ---------------- data
@@ -19,20 +25,14 @@ const GENS = [
   { id: 'engine', name: 'Galaxy Engine', base: 5e8, rate: 98000, icon: '✸', blurb: 'Turns entire galaxies into a crank handle.' },
   { id: 'singularity', name: 'Tame Singularity', base: 8e9, rate: 720000, icon: '●', blurb: 'A pet black hole. Feed it daily.' },
 ];
+const GI = Object.fromEntries(GENS.map((g, i) => [g.id, i]));
 const GCOL = ['#c6ff2e', '#36dcff', '#ffc531', '#ff3d7f', '#b18cff', '#7fffd4', '#ff8a4c', '#ffffff', '#9b7bff'];
 const UPGRADES = [];
 for (const g of GENS) for (const [n, mult] of [[10, 2], [25, 2], [50, 3], [100, 4], [200, 5]]) UPGRADES.push({ id: `${g.id}_${n}`, name: `${g.name} ${['II', 'III', 'IV', 'V', 'VI'][[10, 25, 50, 100, 200].indexOf(n)]}`, desc: `${g.name}s are ×${mult} as efficient`, cost: g.base * n * 6, req: s => (s.owned[g.id] || 0) >= n, gen: g.id, mult });
 for (const [i, c] of [[1, 100], [2, 1500], [3, 25000], [4, 4e5], [5, 8e6], [6, 2e8], [7, 6e9]]) UPGRADES.push({ id: 'click' + i, name: ['Steady Hands', 'Plasma Gloves', 'Fusion Tap', 'Stellar Fist', 'Quasar Finger', 'Big Bang Button', 'Finger of God'][i - 1], desc: 'Clicking is twice as strong and gains 1% of your dust per second', cost: c, req: s => s.total >= c / 4, click: 2 });
 UPGRADES.sort((a, b) => a.cost - b.cost);
 
-const TIERS = [
-  { at: 0, name: 'Dying Ember', c1: '#ff6a3d', c2: '#7a1a0a', size: 0.55 },
-  { at: 1e3, name: 'Red Dwarf', c1: '#ff8a4c', c2: '#a8270e', size: 0.62 },
-  { at: 1e5, name: 'Yellow Star', c1: '#ffe27a', c2: '#ff9a1f', size: 0.7 },
-  { at: 1e7, name: 'Blue Giant', c1: '#bfe8ff', c2: '#3d7bff', size: 0.8 },
-  { at: 1e9, name: 'Hypergiant', c1: '#f3d9ff', c2: '#9b3dff', size: 0.9 },
-  { at: 1e11, name: 'Quasar', c1: '#ffffff', c2: '#ff3df2', size: 0.95 },
-];
+const TIERS = [{ at: 0, name: 'Dying Ember', c1: '#ff7a45' }, { at: 1e3, name: 'Red Dwarf', c1: '#ff8a4c' }, { at: 1e5, name: 'Yellow Star', c1: '#ffd76a' }, { at: 1e7, name: 'Blue Giant', c1: '#9fd6ff' }, { at: 1e9, name: 'Hypergiant', c1: '#dcaaff' }, { at: 1e11, name: 'Black Hole', c1: '#ffb35c' }];
 const MILESTONES = [1e3, 1e5, 1e7, 1e9, 1e11, 1e13, 1e15];
 
 const SUF = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc', 'No', 'Dc'];
@@ -57,284 +57,158 @@ const ICON = {
 };
 const icon = id => `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ICON[id] || ICON.collector}</svg>`;
 
+// permanent perks, bought with dark matter (spending it doesn't lower the bonus it gives)
+const PERKS = [
+  { id: 'magnet', name: 'Comet magnet', desc: 'Comets come twice as often', cost: 2 }, { id: 'spare', name: 'Spare parts', desc: 'Start every run with 10 of the first two machines', cost: 3 },
+  { id: 'crit', name: 'Critical mass', desc: 'Lucky hits: 10% chance instead of 4%', cost: 4 }, { id: 'long', name: 'Long watch', desc: 'Earn at full speed while away, up to 24 hours', cost: 6 },
+  { id: 'over', name: 'Runaway heat', desc: 'Overcharge lasts twice as long', cost: 8 }, { id: 'auto', name: 'Gravity hammer', desc: 'Hits the star 4 times a second for you', cost: 12 },
+  { id: 'cheap', name: 'Matter printer', desc: 'Machines cost 15% less', cost: 18 }, { id: 'tail', name: 'Long tail', desc: 'Comet bonuses last twice as long', cost: 25 },
+  { id: 'mind', name: 'Star memory', desc: 'Keep your click upgrades through a supernova', cost: 40 }, { id: 'dawn', name: 'Second dawn', desc: 'Everything makes three times as much', cost: 80 },
+];
+// goals: [id, text, have(S), need, XP]
+const own = (s, id) => s.owned[id] || 0, all = s => GENS.reduce((a, g) => a + own(s, g.id), 0), G = (id, text, f, n, xp) => ({ id, text, f, n, xp });
+const GOALS = [
+  G('c1', 'Hit the star 25 times', s => s.life.clicks, 25, 40), G('b1', 'Build a Solar Collector', s => s.life.best.collector || 0, 1, 40), G('b10', 'Own 10 Solar Collectors', s => s.life.best.collector || 0, 10, 60), G('m1', 'Launch an Orbital Miner', s => s.life.best.miner || 0, 1, 60),
+  G('o1', 'Fill the overcharge bar', s => s.life.over, 1, 80), G('t1', 'Reach Red Dwarf', s => s.allTime, 1e3, 60), G('k1', 'Catch a comet', s => s.life.comets, 1, 80), G('h1', 'Build a Comet Harvester', s => s.life.best.comet || 0, 1, 80),
+  G('u5', 'Buy 5 upgrades', s => s.life.ups, 5, 100), G('t2', 'Reach Yellow Star', s => s.allTime, 1e5, 120), G('s1', 'Start a Dyson Swarm', s => s.life.best.swarm || 0, 1, 120), G('c500', 'Hit the star 500 times', s => s.life.clicks, 500, 150),
+  G('f1', 'Melt your first planet', s => s.life.best.forge || 0, 1, 150), G('s25', 'Own 25 Dyson Swarms', s => s.life.best.swarm || 0, 25, 180), G('t3', 'Reach Blue Giant', s => s.allTime, 1e7, 200), G('o5', 'Overcharge 10 times', s => s.life.over, 10, 200), G('n1', 'Open a Nebula Refinery', s => s.life.best.nebula || 0, 1, 200),
+  G('g1', 'Open a Wormhole Gate', s => s.life.best.gate || 0, 1, 250), G('t4', 'Reach Hypergiant', s => s.allTime, 1e9, 300), G('nova', 'Go supernova', s => s.supernovas, 1, 400), G('k15', 'Catch 15 comets', s => s.life.comets, 15, 300), G('p3', 'Own 3 perks', s => s.perks.length, 3, 300),
+  G('e1', 'Start a Galaxy Engine', s => s.life.best.engine || 0, 1, 350), G('b300', 'Own 300 machines at once', s => s.life.best.all || 0, 300, 400), G('t5', 'Collapse into a Black Hole', s => s.allTime, 1e11, 500), G('q1', 'Tame a Singularity', s => s.life.best.singularity || 0, 1, 500), G('nova5', 'Go supernova 5 times', s => s.supernovas, 5, 800), G('t7', 'Make 1 quadrillion stardust', s => s.allTime, 1e15, 1000),
+];
+
 // ---------------- state
-function fresh(prev) {
-  return { dust: 0, total: 0, allTime: prev?.allTime || 0, clicks: 0, owned: {}, ups: [], dark: prev?.dark || 0, supernovas: prev?.supernovas || 0, milestones: prev?.milestones || [], last: Date.now() };
+function fresh(prev) { return { dust: 0, total: 0, allTime: prev?.allTime || 0, clicks: 0, owned: {}, ups: [], dark: prev?.dark || 0, spent: prev?.spent || 0, perks: prev?.perks || [], goals: prev?.goals || [], life: prev?.life || { clicks: 0, comets: 0, over: 0, ups: 0, best: {} }, supernovas: prev?.supernovas || 0, milestones: prev?.milestones || [], last: Date.now() }; }
+let S = fresh(), buyMode = 1, tab = 'gens', frenzy = { prod: 1, click: 1, until: 0, label: '' }, heat = 0, overT = 0, C = null;
+const perk = id => S.perks.includes(id);
+// everything that depends on what you own is worked out once per change, not once per frame
+function recalc() {
+  const has = new Set(S.ups), mult = {}; for (const g of GENS) mult[g.id] = 1; let n = 0; for (const u of UPGRADES) if (has.has(u.id)) { if (u.click) n++; else mult[u.gen] *= u.mult; }
+  const dm = (1 + S.dark * 0.1) * (perk('dawn') ? 3 : 1); let d = 0; for (const g of GENS) d += own(S, g.id) * g.rate * mult[g.id]; C = { mult, dm, dps: d * dm, clickN: n, has }; const b = S.life.best; let a = 0; for (const g of GENS) { const o = own(S, g.id); a += o; if (o > (b[g.id] || 0)) b[g.id] = o; } if (a > (b.all || 0)) b.all = a; view?.counts(S.owned, C.dps); sig = '';
 }
-let S = fresh();
-let buyMode = 1;
-let frenzy = { prod: 1, click: 1, until: 0, label: '' };
-
-const genMult = id => UPGRADES.filter(u => u.gen === id && S.ups.includes(u.id)).reduce((m, u) => m * u.mult, 1);
-const darkMult = () => 1 + S.dark * 0.1;
-function dps() {
-  let t = 0;
-  for (const g of GENS) t += (S.owned[g.id] || 0) * g.rate * genMult(g.id);
-  return t * darkMult() * (performance.now() < frenzy.until ? frenzy.prod : 1);
+const live = () => performance.now() < frenzy.until, dps = () => C.dps * (live() ? frenzy.prod : 1), clickPower = () => (2 ** C.clickN + C.dps * 0.01 * C.clickN + (C.clickN ? 0 : C.dps * 0.005)) * C.dm * (live() ? frenzy.click : 1) * (overT > 0 ? 5 : 1);
+const cost = (g, k = 0) => Math.ceil(g.base * (perk('cheap') ? 0.85 : 1) * 1.15 ** (own(S, g.id) + k)), bulk = (g, n) => Math.ceil(cost(g) * (1.15 ** n - 1) / 0.15), maxBuy = g => { const n = Math.floor(Math.log(S.dust * 0.15 / cost(g) + 1) / Math.log(1.15)); return Math.max(0, Math.min(1000, n)); };
+const darkGain = () => Math.floor(Math.sqrt(S.total / 1e9) * 3), free = () => S.dark - S.spent;
+function gain(n) { S.dust += n; S.total += n; S.allTime += n; }
+function checks() { // a few times a second: milestones, goals, star tier
+  for (const m of MILESTONES) if (S.allTime >= m && !S.milestones.includes(m)) { S.milestones.push(m); const c = 20 + MILESTONES.indexOf(m) * 25; Account.addCoins(c); coinToast(c, `${num(m)} stardust`); addXP(100 + MILESTONES.indexOf(m) * 80); }
+  let t = 0; TIERS.forEach((x, i) => { if (S.total >= x.at) t = i; }); if (t !== tierI && view.nova < 0) { const up = t > tierI; tierI = t; view.setLook(t); if (up && booted) { banner(TIERS[t].name); play('s-tier', { vol: 0.8, wet: 0.5 }); view.shake = 1.2; view.burst(120, 40); view.tap(view.randomSpot(), true); Music.intensity(0.25 + t * 0.1); } }
 }
-function clickPower() {
-  const n = UPGRADES.filter(u => u.click && S.ups.includes(u.id)).length;
-  return (1 * 2 ** n + dps() * 0.01 * n) * darkMult() * (performance.now() < frenzy.until ? frenzy.click : 1);
-}
-const cost = (g, k = 0) => Math.ceil(g.base * 1.15 ** ((S.owned[g.id] || 0) + k));
-function bulkCost(g, n) { let c = 0; for (let k = 0; k < n; k++) c += cost(g, k); return c; }
-function maxBuy(g) { let n = 0, c = 0; while (n < 1000) { const nc = cost(g, n); if (c + nc > S.dust) break; c += nc; n++; } return n; }
-const darkGain = () => Math.floor(Math.sqrt(S.total / 1e9) * 3);
-
-function gain(n) { S.dust += n; S.total += n; S.allTime += n; checkMilestones(); }
-function checkMilestones() {
-  for (const m of MILESTONES) {
-    if (S.allTime >= m && !S.milestones.includes(m)) {
-      S.milestones.push(m);
-      const coins = 20 + MILESTONES.indexOf(m) * 25;
-      Account.addCoins(coins); coinToast(coins, `${num(m)} stardust`);
-    }
-  }
-}
+let tierI = -1, booted = false;
 
 // ---------------- layout
-document.body.insertAdjacentHTML('beforeend', `
-<main class="sf">
-  <section class="sky">
-    <canvas id="cv"></canvas>
-    <div class="counter"><b id="dust">0</b><span>stardust</span><em id="dps">0 per second</em></div>
-    <div class="tier" id="tier"></div>
-    <div class="tapkey">Click the star, or press <kbd>Space</kbd></div>
-    <div class="buff" id="buff"></div>
-    <button class="comet" id="comet" aria-label="Catch the comet">☄</button>
-  </section>
-  <aside class="shop">
-    <div class="tabs"><button data-t="gens" class="on">Build</button><button data-t="ups">Upgrades <i id="upc"></i></button><button data-t="nova">Supernova</button></div>
-    <div class="buy" id="buyRow"><span>Buy</span>${[1, 10, 100, 'max'].map(b => `<button data-b="${b}" class="${b === 1 ? 'on' : ''}">${b === 'max' ? 'Max' : '×' + b}</button>`).join('')}</div>
-    <div class="list" id="list"></div>
-  </aside>
-</main>`);
-const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
-let tab = 'gens';
-document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { tab = b.dataset.t; document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b)); document.getElementById('buyRow').style.display = tab === 'gens' ? '' : 'none'; renderShop(true); });
-document.querySelectorAll('[data-b]').forEach(b => b.onclick = () => { buyMode = b.dataset.b === 'max' ? 'max' : +b.dataset.b; document.querySelectorAll('[data-b]').forEach(x => x.classList.toggle('on', x === b)); renderShop(true); });
+document.body.insertAdjacentHTML('beforeend', `<main class="sf"><div class="sky"></div>
+  <div class="counter"><b id="dust">0</b><span id="dps"></span></div><div class="buff" id="buff"></div><div class="ban" id="ban"></div>
+  <div class="goal" id="goal"></div><div class="tier" id="tier"><b></b><i><u></u></i><span></span></div>
+  <div class="heat" id="heat"><i></i><span>OVERCHARGE</span></div><div class="nums" id="nums"></div>
+  <button class="comet" id="comet" aria-label="Catch the comet"><i></i></button>
+  <aside class="shop"><div class="tabs">${[['gens', 'Build'], ['ups', 'Upgrades'], ['nova', 'Supernova'], ['goals', 'Goals']].map(([k, n]) => `<button data-t="${k}" class="${k === 'gens' ? 'on' : ''}">${n}<i></i></button>`).join('')}</div>
+    <div class="buy" id="buyRow">${[1, 10, 100, 'max'].map(b => `<button data-b="${b}" class="${b === 1 ? 'on' : ''}">${b === 'max' ? 'Max' : '×' + b}</button>`).join('')}</div><div class="list" id="list"></div></aside></main>`);
+const $ = q => document.querySelector(q), list = $('#list'), sky = $('.sky'), Q = getQuality();
+const view = new Stage(sky, Q);
+const panelW = () => innerWidth > 860 ? $('.shop').offsetWidth : 0, resize = () => view.resize(panelW()); addEventListener('resize', resize); resize();
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { tab = b.dataset.t; document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b)); $('#buyRow').style.display = tab === 'gens' ? '' : 'none'; sig = ''; list.scrollTop = 0; shop(); blip(520, 0.05, { vol: 0.05 }); });
+document.querySelectorAll('[data-b]').forEach(b => b.onclick = () => { buyMode = b.dataset.b === 'max' ? 'max' : +b.dataset.b; document.querySelectorAll('[data-b]').forEach(x => x.classList.toggle('on', x === b)); sig = ''; shop(); });
+let banT = 0; function banner(t, sub = '') { const b = $('#ban'); b.innerHTML = `<b>${esc(t)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}`; b.classList.remove('on'); void b.offsetWidth; b.classList.add('on'); clearTimeout(banT); banT = setTimeout(() => b.classList.remove('on'), 2800); }
 
-// ---------------- shop
-let shopSig = '';
-function renderShop(force) {
-  const list = document.getElementById('list');
-  const avail = UPGRADES.filter(u => !S.ups.includes(u.id) && u.req(S));
-  document.getElementById('upc').textContent = avail.filter(u => u.cost <= S.dust).length || '';
+// ---------------- shop: rebuilt only when something in it changes
+let sig = '';
+function shop() {
+  const av = UPGRADES.filter(u => !C.has.has(u.id) && u.req(S)), T = document.querySelectorAll('.tabs i'), nu = av.filter(u => u.cost <= S.dust).length, np = PERKS.filter(p => !perk(p.id) && p.cost <= free()).length; T[1].textContent = nu || ''; T[2].textContent = np || (darkGain() >= Math.max(3, S.dark * 0.5) ? '!' : '');
   if (tab === 'gens') {
-    const rows = GENS.map((g, i) => {
-      const unlocked = i === 0 || (S.owned[GENS[i - 1].id] || 0) > 0 || S.total >= g.base * 0.5;
-      const n = buyMode === 'max' ? Math.max(1, maxBuy(g)) : buyMode;
-      const c = bulkCost(g, n);
-      const each = g.rate * genMult(g.id) * darkMult();
-      return { g, unlocked, n, c, each, can: S.dust >= c };
-    });
-    const sig = rows.map(r => `${r.unlocked}${r.can}${r.n}${S.owned[r.g.id] || 0}`).join('|');
-    if (!force && sig === shopSig) { rows.forEach(r => { const el = list.querySelector(`[data-g="${r.g.id}"] .cst`); if (el) el.textContent = num(r.c); }); return; }
-    shopSig = sig;
-    list.innerHTML = rows.map(({ g, unlocked, n, c, each, can }) => unlocked ? `
-      <button class="gen ${can ? '' : 'no'}" data-g="${g.id}">
-        <span class="ic" style="color:${GCOL[GENS.indexOf(g)]}">${icon(g.id)}</span>
-        <span class="tx"><b>${g.name}</b><span>${g.blurb}</span><span class="pr">+${num(each)}/s each · ${num(each * (S.owned[g.id] || 0))}/s total</span></span>
-        <span class="rt"><span class="own">${S.owned[g.id] || 0}</span><span class="cst">${num(c)}</span><span class="qty">×${n}</span></span>
-      </button>` : `<div class="gen locked"><span class="ic">?</span><span class="tx"><b>???</b><span>Keep building to discover</span></span></div>`).join('');
-    list.querySelectorAll('[data-g]').forEach(b => b.onclick = () => buyGen(GENS.find(g => g.id === b.dataset.g)));
+    const rows = GENS.map((g, i) => { const n = buyMode === 'max' ? Math.max(1, maxBuy(g)) : buyMode, c = bulk(g, n); return { g, i, n, c, can: S.dust >= c, open: i === 0 || own(S, GENS[i - 1].id) > 0 || S.total >= g.base * 0.5 }; }), s = 'g' + rows.map(r => `${r.open | 0}${r.can | 0}${r.n},${own(S, r.g.id)}`).join('|'); if (s === sig) return; sig = s;
+    const last = rows.findIndex(r => !r.open), vis = last < 0 ? rows : rows.slice(0, last + 1), tot = C.dps || 1;
+    list.innerHTML = vis.map(({ g, i, n, c, can, open }) => open ? `<button class="gen ${can ? '' : 'no'}" data-g="${g.id}" style="--c:${GCOL[i]}"><span class="ic">${icon(g.id)}</span><span class="tx"><b>${g.name}</b><span>${own(S, g.id) ? `${num(own(S, g.id) * g.rate * C.mult[g.id] * C.dm)}/s · ${Math.round(own(S, g.id) * g.rate * C.mult[g.id] * C.dm / tot * 100)}% of output` : g.blurb}</span></span><span class="rt"><b>${own(S, g.id) || ''}</b><em>${num(c)}${n > 1 ? ` <small>×${n}</small>` : ''}</em></span>${bar(g)}</button>` : `<div class="gen locked"><span class="ic">?</span><span class="tx"><b>Unknown machine</b><span>Reach ${num(g.base * 0.5)} stardust to see it</span></span></div>`).join('');
   } else if (tab === 'ups') {
-    const sig = 'u' + avail.map(u => u.id + (u.cost <= S.dust)).join();
-    if (!force && sig === shopSig) return;
-    shopSig = sig;
-    list.innerHTML = avail.length ? avail.slice(0, 30).map(u => `<button class="gen ${u.cost <= S.dust ? '' : 'no'}" data-u="${u.id}"><span class="ic" style="color:${u.click ? '#ffc531' : GCOL[GENS.findIndex(g => g.id === u.gen)]}">${icon(u.click ? 'click' : u.gen)}</span><span class="tx"><b>${u.name}</b><span>${u.desc}</span></span><span class="rt"><span class="cst">${num(u.cost)}</span></span></button>`).join('') : '<p class="empty">No upgrades right now. Buy more buildings to unlock them.</p>';
-    list.querySelectorAll('[data-u]').forEach(b => b.onclick = () => buyUp(UPGRADES.find(u => u.id === b.dataset.u)));
+    const s = 'u' + av.map(u => u.id + (u.cost <= S.dust)).join(); if (s === sig) return; sig = s;
+    list.innerHTML = av.length ? av.slice(0, 24).map(u => `<button class="gen ${u.cost <= S.dust ? '' : 'no'}" data-u="${u.id}" style="--c:${u.click ? '#ffc531' : GCOL[GI[u.gen]]}"><span class="ic">${icon(u.click ? 'click' : u.gen)}</span><span class="tx"><b>${u.name}</b><span>${u.desc}</span></span><span class="rt"><em>${num(u.cost)}</em></span></button>`).join('') : '<p class="empty">Nothing to upgrade yet. Own 10 of a machine to unlock its first one.</p>';
+  } else if (tab === 'nova') {
+    const g = darkGain(), s = 'n' + g + S.dark + S.perks.length + (S.total > 1e8); if (s === sig) return; sig = s;
+    list.innerHTML = `<div class="nova"><p>Blow the star up and start again. You keep your <b>dark matter</b>: each one makes everything 10% stronger for good, and you can spend it on perks.</p>
+      <div class="dmr"><div><b>${S.dark}</b><span>dark matter (+${fmt(S.dark * 10)}%)</span></div><div class="g"><b>+${g}</b><span>${g ? 'if you go now' : `at ${num(1.12e8)} this run`}</span></div></div>
+      <button class="boom" id="boom" ${g ? '' : 'disabled'}>Go supernova</button></div>
+      <h4>Perks <span>${free()} dark matter to spend</span></h4>${PERKS.map(p => `<button class="gen perk ${perk(p.id) ? 'have' : p.cost <= free() ? '' : 'no'}" data-p="${p.id}" style="--c:#c79bff"><span class="tx"><b>${p.name}</b><span>${p.desc}</span></span><span class="rt"><em>${perk(p.id) ? 'Owned' : p.cost}</em></span></button>`).join('')}`;
+    $('#boom').onclick = supernova;
   } else {
-    const g = darkGain();
-    const sig = 'n' + g + S.dark;
-    if (!force && sig === shopSig) return;
-    shopSig = sig;
-    list.innerHTML = `<div class="nova"><div class="orb"></div><h3>Go supernova</h3>
-      <p>Blow up your star. You lose your stardust, buildings and upgrades, but keep <b>Dark Matter</b>. Each point of Dark Matter makes everything 10% stronger forever.</p>
-      <div class="dm"><span>Dark Matter now</span><b>${S.dark}</b><span>(+${S.dark * 10}% production)</span></div>
-      <div class="dm"><span>You'd gain</span><b style="color:var(--gold)">+${g}</b><span>${g ? '' : `(need ${num(1e9)} stardust this run)`}</span></div>
-      <button class="btn primary" id="boom" ${g ? '' : 'disabled'} style="width:100%">SUPERNOVA</button>
-      <p class="small">Each supernova also pays 150 coins into your hub wallet. Supernovas so far: ${S.supernovas}</p></div>`;
-    list.querySelector('#boom')?.addEventListener('click', supernova);
+    const s = 'o' + S.goals.length + GOALS.map(g => Math.min(100, g.f(S) / g.n * 100) | 0).join(); if (s === sig) return; sig = s;
+    list.innerHTML = `<h4>Goals <span>${S.goals.length} of ${GOALS.length}</span></h4>` + [...GOALS].sort((a, b) => S.goals.includes(a.id) - S.goals.includes(b.id)).map(g => { const d = S.goals.includes(g.id); return `<div class="gl ${d ? 'ok' : ''}"><b>${g.text}</b><em>${d ? 'Done' : g.xp + ' XP'}</em>${d ? '' : `<i><u style="width:${Math.min(100, g.f(S) / g.n * 100)}%"></u></i>`}</div>`; }).join('');
   }
 }
+const bar = g => { const o = own(S, g.id), st = [0, 10, 25, 50, 100, 200, 400], i = st.findIndex(x => x > o); return i > 0 ? `<i class="pb"><u style="width:${(o - st[i - 1]) / (st[i] - st[i - 1]) * 100}%"></u></i>` : ''; };
+list.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.g) buyGen(GENS[GI[b.dataset.g]]); else if (b.dataset.u) buyUp(UPGRADES.find(u => u.id === b.dataset.u)); else if (b.dataset.p) buyPerk(PERKS.find(p => p.id === b.dataset.p)); });
 function buyGen(g) {
-  const n = buyMode === 'max' ? maxBuy(g) : buyMode;
-  if (!n) return;
-  const c = bulkCost(g, n);
-  if (S.dust < c) return;
-  S.dust -= c; S.owned[g.id] = (S.owned[g.id] || 0) + n;
-  burst(W / 2, H / 2, 18, '#ffd36b');
-  renderShop(true); save();
+  const n = buyMode === 'max' ? maxBuy(g) : buyMode, c = bulk(g, n); if (!n || S.dust < c) { blip(150, 0.1, { type: 'square', vol: 0.05 }); return; }
+  const first = !own(S, g.id) && !S.life.best[g.id]; S.dust -= c; S.owned[g.id] = own(S, g.id) + n; track('starforge', 'builds', n); recalc(); play('s-buy', { vol: 0.55, rate: 0.8 + GI[g.id] * 0.09, wet: 0.2 }); view.tap(view.randomSpot()); if (first) { banner(g.name, g.blurb); view.shake = 0.6; } shop(); save();
 }
-function buyUp(u) {
-  if (S.dust < u.cost) return;
-  S.dust -= u.cost; S.ups.push(u.id);
-  toast(`${u.name} unlocked`);
-  renderShop(true); save();
-}
+function buyUp(u) { if (S.dust < u.cost) return; S.dust -= u.cost; S.ups.push(u.id); S.life.ups++; recalc(); play('s-up', { vol: 0.6, wet: 0.35 }); banner(u.name, u.desc); view.tap(view.randomSpot(), true); shop(); save(); }
+function buyPerk(p) { if (perk(p.id) || p.cost > free()) return; S.perks.push(p.id); S.spent += p.cost; recalc(); play('s-up', { vol: 0.7, rate: 0.8, wet: 0.5 }); banner(p.name, p.desc); shop(); save(); }
 function supernova() {
-  const g = darkGain();
-  if (!g) return;
-  novaFlash = 1;
-  const keep = S;
-  S = fresh(keep);
-  S.dark = keep.dark + g; S.supernovas = keep.supernovas + 1;
-  Account.addCoins(150); coinToast(150, 'supernova');
-  toast(`Supernova! +${g} Dark Matter`);
-  renderShop(true); save(true);
-}
-
-// ---------------- star canvas
-let W = 0, H = 0, dpr = 1;
-function resize() { dpr = Math.min(2, devicePixelRatio || 1); W = cv.clientWidth; H = cv.clientHeight; cv.width = W * dpr; cv.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); }
-addEventListener('resize', resize);
-const parts = [], floats = [], orbiters = [];
-let pulse = 0, novaFlash = 0;
-const ripples = [];
-const stars = Array.from({ length: 220 }, () => ({ x: Math.random(), y: Math.random(), s: Math.random() * 1.6 + 0.2, t: Math.random() * 6 }));
-function burst(x, y, n, col) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, sp = 1 + Math.random() * 5; parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, col }); } }
-function tier() { let t = TIERS[0]; for (const x of TIERS) if (S.total >= x.at) t = x; return t; }
-// Space / Enter tap the star too (handy on a trackpad), one tap per key press
-addEventListener('keydown', e => {
-  if (e.repeat || !['Space', 'Enter', 'NumpadEnter'].includes(e.code) || e.target.closest?.('input,textarea,button')) return;
-  e.preventDefault();
-  const r = cv.getBoundingClientRect(), a = Math.random() * 6.28, d = Math.random() * Math.min(W, H) * 0.12;
-  cv.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + W / 2 + Math.cos(a) * d, clientY: r.top + H / 2 + Math.sin(a) * d, bubbles: true }));
-});
-cv.addEventListener('pointerdown', e => {
-  const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
-  const R = Math.min(W, H) * 0.24 * tier().size * (1 + pulse * 0.05);
-  if (Math.hypot(x - W / 2, y - H / 2) > R * 1.25) return;
-  const v = clickPower();
-  gain(v); S.clicks++;
-  pulse = 1;
-  burst(x, y, 10, tier().c1);
-  ripples.push({ x: W / 2, y: H / 2, t: 0 });
-  floats.push({ x, y, t: 0, txt: '+' + num(v) });
-});
-function draw(now) {
-  const t = now / 1000;
-  ctx.clearRect(0, 0, W, H);
-  // background stars
-  for (const s of stars) { ctx.globalAlpha = 0.4 + Math.sin(t * 2 + s.t) * 0.3; ctx.fillStyle = '#fff'; ctx.fillRect(s.x * W, s.y * H, s.s, s.s); }
-  ctx.globalAlpha = 1;
-  const T = tier();
-  const cx = W / 2, cy = H / 2;
-  pulse *= 0.86;
-  const R = Math.min(W, H) * 0.24 * T.size * (1 + pulse * 0.05 + Math.sin(t * 1.5) * 0.01);
-  // orbiting buildings (visual)
-  const total = GENS.reduce((a, g) => a + Math.min(12, S.owned[g.id] || 0), 0);
-  let k = 0;
-  GENS.forEach((g, gi) => {
-    const n = Math.min(12, S.owned[g.id] || 0);
-    for (let i = 0; i < n; i++, k++) {
-      const orbit = R * (1.45 + gi * 0.16), sp = 0.4 / (1 + gi * 0.3), a = t * sp + i / n * 6.283 + gi;
-      const x = cx + Math.cos(a) * orbit, y = cy + Math.sin(a) * orbit * 0.42;
-      ctx.fillStyle = ['#c6ff2e', '#36dcff', '#ffc531', '#ff3d7f', '#b18cff', '#7fffd4', '#ff8a4c', '#ffffff', '#9b7bff'][gi];
-      ctx.globalAlpha = y < cy ? 0.55 : 1;
-      ctx.beginPath(); ctx.arc(x, y, 2.5 + gi * 0.35, 0, 7); ctx.fill();
-    }
+  const g = darkGain(); if (!g || view.nova >= 0) return; play('s-nova', { vol: 1, wet: 0.5 }); Music.intensity(0); $('.sf').classList.add('quiet');
+  view.supernova(() => {
+    const k = S; S = fresh(k); S.dark = k.dark + g; S.supernovas = k.supernovas + 1; if (perk('spare')) S.owned = { collector: 10, miner: 10 }; if (perk('mind')) S.ups = k.ups.filter(u => u.startsWith('click')); heat = overT = 0; tierI = 0; view.setLook(0, true); recalc();
+    Account.addCoins(150); coinToast(150, 'supernova'); addXP(500); banner('Supernova', `+${g} dark matter`); $('.sf').classList.remove('quiet'); Music.intensity(0.25); sig = ''; shop(); save();
   });
-  ctx.globalAlpha = 1;
-  // orbit guides
-  GENS.forEach((g, gi) => { if (!(S.owned[g.id] > 0)) return; const orbit = R * (1.45 + gi * 0.16); ctx.strokeStyle = '#ffffff10'; ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(cx, cy, orbit, orbit * 0.42, 0, 0, 7); ctx.stroke(); });
-  // click ripples
-  for (let i = ripples.length - 1; i >= 0; i--) { const rp = ripples[i]; rp.t += 0.03; if (rp.t >= 1) { ripples.splice(i, 1); continue; } ctx.strokeStyle = T.c1; ctx.globalAlpha = (1 - rp.t) * 0.6; ctx.lineWidth = 3 * (1 - rp.t) + 0.5; ctx.beginPath(); ctx.arc(cx, cy, R * (1 + rp.t * 0.9), 0, 7); ctx.stroke(); }
-  ctx.globalAlpha = 1;
-  // solar flares
-  ctx.save(); ctx.globalCompositeOperation = 'lighter';
-  for (let i = 0; i < 5; i++) {
-    const a = t * 0.15 + i * 1.256, len = R * (0.25 + 0.2 * Math.sin(t * 1.3 + i * 2)), sx = cx + Math.cos(a) * R * 0.98, sy = cy + Math.sin(a) * R * 0.98;
-    ctx.strokeStyle = T.c1 + '66'; ctx.lineWidth = R * 0.05; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(cx + Math.cos(a + 0.18) * (R + len * 1.6), cy + Math.sin(a + 0.18) * (R + len * 1.6), cx + Math.cos(a + 0.36) * R * 0.98, cy + Math.sin(a + 0.36) * R * 0.98); ctx.stroke();
-  }
-  ctx.restore();
-  // corona
-  for (let i = 3; i >= 1; i--) {
-    const g = ctx.createRadialGradient(cx, cy, R * 0.6, cx, cy, R * (1.4 + i * 0.5));
-    g.addColorStop(0, T.c1 + '55'); g.addColorStop(1, T.c1 + '00');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R * (1.4 + i * 0.5), 0, 7); ctx.fill();
-  }
-  // rays
-  ctx.save(); ctx.translate(cx, cy); ctx.rotate(t * 0.05);
-  for (let i = 0; i < 16; i++) { ctx.rotate(Math.PI / 8); ctx.fillStyle = T.c1 + '18'; ctx.beginPath(); ctx.moveTo(0, -R * 0.2); ctx.lineTo(R * 2.4, -R * 0.06); ctx.lineTo(R * 2.4, R * 0.06); ctx.lineTo(0, R * 0.2); ctx.fill(); }
-  ctx.restore();
-  // body
-  const bg = ctx.createRadialGradient(cx - R * 0.3, cy - R * 0.3, R * 0.1, cx, cy, R);
-  bg.addColorStop(0, '#ffffff'); bg.addColorStop(0.25, T.c1); bg.addColorStop(1, T.c2);
-  ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill();
-  // surface swirls
-  ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.clip();
-  for (let i = 0; i < 7; i++) { ctx.strokeStyle = '#ffffff22'; ctx.lineWidth = R * 0.08; ctx.beginPath(); ctx.arc(cx + Math.sin(t * 0.3 + i) * R * 0.3, cy + Math.cos(t * 0.25 + i * 2) * R * 0.3, R * (0.3 + i * 0.1), t * 0.2 + i, t * 0.2 + i + 1.4); ctx.stroke(); }
-  ctx.restore();
-  // particles + floating numbers
-  for (let i = parts.length - 1; i >= 0; i--) { const p = parts[i]; p.x += p.vx; p.y += p.vy; p.vx *= 0.96; p.vy *= 0.96; p.life -= 0.025; if (p.life <= 0) { parts.splice(i, 1); continue; } ctx.globalAlpha = p.life; ctx.fillStyle = p.col; ctx.fillRect(p.x, p.y, 3, 3); }
-  ctx.globalAlpha = 1;
-  ctx.font = '700 22px "Chakra Petch", sans-serif'; ctx.textAlign = 'center';
-  for (let i = floats.length - 1; i >= 0; i--) { const f = floats[i]; f.t += 0.016; if (f.t > 1) { floats.splice(i, 1); continue; } ctx.globalAlpha = 1 - f.t; ctx.fillStyle = '#fff'; ctx.fillText(f.txt, f.x, f.y - f.t * 70); }
-  ctx.globalAlpha = 1;
-  if (novaFlash > 0) { ctx.fillStyle = `rgba(255,255,255,${novaFlash})`; ctx.fillRect(0, 0, W, H); novaFlash -= 0.01; }
 }
 
-// ---------------- comets (golden events)
-const cometEl = document.getElementById('comet');
-let cometAt = performance.now() + 40000 + Math.random() * 40000, cometLive = 0;
-function spawnComet() {
-  cometLive = performance.now() + 9000;
-  cometEl.style.left = (10 + Math.random() * 70) + '%';
-  cometEl.style.top = (10 + Math.random() * 60) + '%';
-  cometEl.classList.add('on');
+// ---------------- hitting the star
+const pool = Array.from({ length: 16 }, () => { const e = document.createElement('span'); $('#nums').append(e); return e; }); let pi = 0, combo = 0, comboT = 0; const SCALE = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
+function hit(p, x, y, auto = false) {
+  const crit = Math.random() < (perk('crit') ? 0.10 : 0.04), v = clickPower() * (crit ? 12 : 1); gain(v); view.tap(p, crit); if (auto) return; S.clicks++; S.life.clicks++; clicks++;
+  comboT = 0.7; combo = Math.min(combo + 1, 44); if (overT <= 0) { heat = Math.min(1, heat + 0.028); if (heat >= 1) { overT = perk('over') ? 20 : 10; S.life.over++; play('s-over', { vol: 0.8, wet: 0.4 }); banner('Overcharged', 'Every hit is worth five'); view.shake = 1.4; } }
+  play('s-hit', { vol: 0.42, rate: 2 ** ((SCALE[combo / 4 | 0] || 0) / 12) * (overT > 0 ? 1.5 : 1), wet: 0.25 }); if (crit) play('s-crit', { vol: 0.6, wet: 0.4 });
+  const e = pool[pi = (pi + 1) % 16]; e.textContent = (crit ? 'LUCKY ' : '') + '+' + num(v); e.className = ''; e.style.left = x + (Math.random() - 0.5) * 30 + 'px'; e.style.top = y - 10 + 'px'; void e.offsetWidth; e.className = crit ? 'on crit' : 'on';
 }
+let clicks = 0, dn = null; const cv = view.canvas;
+cv.addEventListener('pointerdown', e => { start(); const p = view.nova < 0 && view.pick(e.offsetX, e.offsetY); if (p) { hit(p, e.offsetX, e.offsetY); return; } dn = { x: e.clientX, y: e.clientY }; view.drag = true; view.vy = 0; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', e => { if (dn) { const dx = e.clientX - dn.x, dy = e.clientY - dn.y; dn = { x: e.clientX, y: e.clientY }; view.yaw -= dx * 0.006; view.vy = -dx * 0.25; view.pitch = Math.max(-0.2, Math.min(1.2, view.pitch + dy * 0.004)); } else cv.style.cursor = view.pick(e.offsetX, e.offsetY) ? 'pointer' : 'grab'; });
+for (const k of ['pointerup', 'pointercancel']) cv.addEventListener(k, () => { dn = null; view.drag = false; });
+cv.addEventListener('wheel', e => { e.preventDefault(); view.zoom = Math.max(0.55, Math.min(1.7, (view.zoom || 1) * (1 + e.deltaY * 0.0009))); }, { passive: false });
+addEventListener('keydown', e => { if (e.repeat || !['Space', 'Enter', 'NumpadEnter'].includes(e.code) || e.target.closest?.('input,textarea,button')) return; e.preventDefault(); start(); if (view.nova >= 0) return; const p = view.randomSpot(), q = view.project(p); hit(p, q[0], q[1]); });
+
+// ---------------- sound
+let started = false;
+function start() {
+  if (started || !actx()) return; started = true; setRoom(2.6, 2.4, 0.7); Music.play('starforge', 0.25 + Math.max(0, tierI) * 0.1);
+  bake('s-hit', 0.5, (oc, k) => { k.osc({ dur: 0.35, f: 330, type: 'triangle', vol: 0.5 }); k.osc({ dur: 0.18, f: 660, vol: 0.2 }); k.osc({ dur: 0.08, f: 120, f2: 60, vol: 0.5 }); k.noise({ dur: 0.02, f: 4000, vol: 0.15 }); });
+  bake('s-crit', 0.9, (oc, k) => { [880, 1109, 1319, 1760].forEach((f, i) => k.osc({ t: i * 0.05, dur: 0.5, f, type: 'triangle', vol: 0.16 })); k.osc({ dur: 0.3, f: 90, f2: 40, vol: 0.7 }); });
+  bake('s-buy', 0.6, (oc, k) => { k.osc({ dur: 0.12, f: 196, type: 'square', cut: 900, vol: 0.25 }); k.osc({ t: 0.06, dur: 0.4, f: 392, type: 'triangle', vol: 0.4 }); k.noise({ dur: 0.05, f: 2500, vol: 0.25 }); });
+  bake('s-up', 1.4, (oc, k) => { [392, 494, 587, 784].forEach((f, i) => { k.osc({ t: i * 0.07, dur: 0.9, f, type: 'sawtooth', cut: 2600, cut2: 400, vol: 0.12 }); k.osc({ t: i * 0.07, dur: 0.8, f: f * 2, type: 'triangle', vol: 0.08 }); }); });
+  bake('s-over', 1.6, (oc, k) => { k.osc({ dur: 0.8, f: 110, f2: 880, type: 'sawtooth', cut: 500, cut2: 5000, vol: 0.25, drive: 2 }); k.noise({ dur: 0.8, a: 0.4, f: 800, f2: 7000, type: 'bandpass', vol: 0.4 }); k.osc({ t: 0.7, dur: 0.8, f: 70, f2: 35, vol: 0.9, drive: 2 }); });
+  bake('s-tier', 3, (oc, k) => { [131, 196, 262, 330, 392, 523].forEach((f, i) => k.osc({ t: i * 0.06, a: 0.05, dur: 2.2, f, type: 'sawtooth', cut: 3000, cut2: 300, vol: 0.12, det: i * 3 })); k.osc({ dur: 1.4, f: 60, f2: 30, vol: 0.8 }); k.noise({ dur: 1.6, f: 5000, f2: 300, vol: 0.2 }); });
+  bake('s-comet', 1.2, (oc, k) => { [1047, 1319, 1568, 2093].forEach((f, i) => k.osc({ t: i * 0.06, dur: 0.7, f, vol: 0.2 })); });
+  bake('s-nova', 6, (oc, k) => { k.osc({ dur: 0.05, hold: 1.4, a: 1.4, f: 60, f2: 700, type: 'sawtooth', cut: 200, cut2: 3000, vol: 0.4, drive: 2 }); k.noise({ dur: 0.05, a: 1.45, f: 300, f2: 6000, vol: 0.4 }); k.noise({ t: 1.5, dur: 0.6, f: 9000, f2: 400, vol: 1, drive: 4 }); k.osc({ t: 1.5, dur: 3, f: 90, f2: 22, vol: 1, drive: 3 }); k.noise({ t: 1.55, dur: 4.2, f: 900, f2: 60, vol: 0.8, drive: 2 }); });
+}
+
+// ---------------- comets cross the sky now and then
+const cometEl = $('#comet'); let cometAt = 0, cometT = 0; const cometGap = () => (45 + Math.random() * 45) * (perk('magnet') ? 0.5 : 1);
+function spawnComet() { cometT = 9; const w = innerWidth - panelW(), l = Math.random() < 0.5, y = innerHeight * (0.16 + Math.random() * 0.45); cometEl.style.setProperty('--x0', (l ? -90 : w + 20) + 'px'); cometEl.style.setProperty('--x1', (l ? w + 20 : -90) + 'px'); cometEl.style.setProperty('--y0', y + 'px'); cometEl.style.setProperty('--y1', y + (Math.random() - 0.5) * innerHeight * 0.4 + 'px'); cometEl.style.setProperty('--r', (l ? 0 : 180) + 'deg'); cometEl.classList.add('on'); play('s-comet', { vol: 0.25, rate: 0.6, wet: 0.6 }); }
 cometEl.onclick = () => {
-  cometEl.classList.remove('on'); cometLive = 0;
-  const r = Math.random();
-  if (r < 0.45) { frenzy = { prod: 7, click: 1, until: performance.now() + 30000, label: 'Comet rush: ×7 production' }; }
-  else if (r < 0.75) { frenzy = { prod: 1, click: 77, until: performance.now() + 12000, label: 'Click storm: ×77 clicks' }; }
-  else { const lump = Math.max(dps() * 600, clickPower() * 50); gain(lump); toast(`Comet cargo: +${num(lump)} stardust`); }
-  if (frenzy.until > performance.now()) toast(frenzy.label);
-  burst(W / 2, H / 2, 60, '#ffc531');
+  if (!cometT) return; cometEl.classList.remove('on'); cometT = 0; cometAt = cometGap(); S.life.comets++; track('starforge', 'comets'); addXP(30); play('s-comet', { vol: 0.8, wet: 0.5 }); view.burst(140, 45); const r = Math.random(), L = perk('tail') ? 2 : 1, now = performance.now();
+  if (r < 0.45) frenzy = { prod: 7, click: 1, until: now + 30000 * L, label: 'Everything makes 7× more' }; else if (r < 0.75) frenzy = { prod: 1, click: 77, until: now + 12000 * L, label: 'Hits are worth 77× more' }; else { const lump = Math.max(C.dps * 600, clickPower() * 50); gain(lump); frenzy.label = ''; banner('Comet cargo', `+${num(lump)} stardust`); return; } banner('Comet caught', frenzy.label); Music.intensity(0.95);
 };
 
 // ---------------- loop & saving
-let lastT = performance.now(), saveT = 0, uiT = 0;
-function save(now) { S.last = Date.now(); Account.update(d => { d.clicker = JSON.parse(JSON.stringify(S)); }); }
+let last = performance.now(), saveT = 0, uiT = 0, chkT = 0, autoT = 0, shown = 0; const E = { dust: $('#dust'), dps: $('#dps'), tb: $('#tier b'), tu: $('#tier u'), ts: $('#tier span'), buff: $('#buff'), heat: $('#heat'), hi: $('#heat i'), goal: $('#goal') }, txt = (e, s) => { if (e._t !== s) e.textContent = e._t = s; };
+function save() { S.last = Date.now(); Account.update(d => { d.clicker = JSON.parse(JSON.stringify(S)); }); }
 function loop(now) {
-  requestAnimationFrame(loop);
-  const dt = Math.min(1, (now - lastT) / 1000); lastT = now;
-  gain(dps() * dt);
-  draw(now);
-  uiT -= dt;
-  if (uiT <= 0) {
-    uiT = 0.1;
-    document.getElementById('dust').textContent = num(S.dust);
-    document.getElementById('dps').textContent = `${num(dps())} per second · click ${num(clickPower())}`;
-    const T = tier(), nextT = TIERS[TIERS.indexOf(T) + 1];
-    document.getElementById('tier').innerHTML = `<b>${T.name}</b>${nextT ? `<span>${num(S.total)} / ${num(nextT.at)} to ${nextT.name}</span><i style="width:${Math.min(100, S.total / nextT.at * 100)}%"></i>` : '<span>Final form</span>'}`;
-    const bf = document.getElementById('buff');
-    bf.textContent = now < frenzy.until ? `${frenzy.label} · ${Math.ceil((frenzy.until - now) / 1000)}s` : '';
-    bf.style.display = now < frenzy.until ? '' : 'none';
-    renderShop(false);
+  requestAnimationFrame(loop); const raw = now - last, dt = Math.min(1, raw / 1000), fdt = Math.min(0.05, dt); last = now; if (view.nova < 0) gain(dps() * dt);
+  comboT -= dt; if (comboT < 0) combo = 0; if (overT > 0) { overT -= dt; heat = Math.max(0, overT / (perk('over') ? 20 : 10)); if (overT <= 0) { heat = 0; Music.intensity(0.25 + tierI * 0.1); } } else if (comboT < 0) heat = Math.max(0, heat - dt * 0.12);
+  view.U.heat.value += ((overT > 0 ? 1 : heat * 0.35 + (live() ? 0.5 : 0)) - view.U.heat.value) * Math.min(1, dt * 4); if (perk('auto') && view.nova < 0) { autoT += dt; if (autoT > 0.25) { autoT %= 0.25; hit(view.randomSpot(), 0, 0, true); } }
+  view.frame(fdt, now / 1000 % 7200, raw); E.hi.style.transform = `scaleX(${heat.toFixed(3)})`;
+  uiT -= dt; if (uiT <= 0) {
+    uiT = 0.08; txt(E.dust, num(S.dust)); txt(E.dps, `${num(dps())} a second · ${num(clickPower())} a hit`); const T = TIERS[tierI] || TIERS[0], N = TIERS[tierI + 1]; txt(E.tb, T.name); E.tu.style.transform = `scaleX(${N ? Math.min(1, (S.total - T.at) / (N.at - T.at)).toFixed(3) : 1})`; txt(E.ts, N ? `${N.name} at ${num(N.at)}` : 'As far as a star can go');
+    const on = live(); txt(E.buff, on ? `${frenzy.label} · ${Math.ceil((frenzy.until - now) / 1000)}s` : ''); E.buff.classList.toggle('on', on); E.heat.classList.toggle('hot', overT > 0); E.heat.classList.toggle('show', heat > 0.02); shop();
   }
-  if (!cometLive && now > cometAt) spawnComet();
-  if (cometLive && now > cometLive) { cometEl.classList.remove('on'); cometLive = 0; cometAt = now + 60000 + Math.random() * 60000; }
-  if (cometLive === 0 && cometAt < now) cometAt = now + 60000 + Math.random() * 60000;
-  saveT += dt;
-  if (saveT > 5) { saveT = 0; save(); }
+  chkT -= dt; if (chkT <= 0) {
+    chkT = 0.4; checks(); if (clicks) { track('starforge', 'clicks', clicks); clicks = 0; } const g = GOALS.find(x => !S.goals.includes(x.id)); for (const x of GOALS) if (!S.goals.includes(x.id) && x.f(S) >= x.n) { S.goals.push(x.id); addXP(x.xp); Account.addCoins(10); if (booted) pop('GOAL', x.text, `+${x.xp} XP · +10 coins`); break; }
+    if (g) { const h = Math.min(g.n, g.f(S)), s = `<span>Goal</span><b>${g.text}</b>${g.n > 1 ? `<i><u style="width:${h / g.n * 100}%"></u></i>` : ''}`; if (E.goal._t !== s) E.goal.innerHTML = E.goal._t = s; } else E.goal.hidden = true;
+  }
+  if (cometT > 0) { cometT -= dt; if (cometT <= 0) { cometT = 0; cometEl.classList.remove('on'); cometAt = cometGap(); } } else if ((cometAt -= dt) <= 0 && view.nova < 0) spawnComet();
+  saveT += dt; if (saveT > 6) { saveT = 0; if (view.nova < 0) save(); }
 }
-
 Account.ready.then(() => {
-  const saved = Account.data.clicker;
-  if (saved) {
-    S = { ...fresh(), ...saved };
-    const away = Math.min(8 * 3600, (Date.now() - (saved.last || Date.now())) / 1000);
-    if (away > 60) {
-      const earned = dps() * away * 0.5;
-      if (earned > 0) { gain(earned); setTimeout(() => toast(`While you were away: +${num(earned)} stardust`), 600); }
-    }
-  }
-  resize(); renderShop(true);
-  requestAnimationFrame(loop);
+  const sv = Account.data.clicker; if (sv) { S = { ...fresh(), ...sv, life: { ...fresh().life, ...(sv.life || {}) } }; if (!sv.life) { S.life.clicks = sv.clicks || 0; S.life.ups = (sv.ups || []).length; S.life.best = { ...sv.owned }; } } cometAt = 25 + Math.random() * 20; recalc(); let t = 0; TIERS.forEach((x, i) => { if (S.total >= x.at) t = i; }); tierI = t; view.setLook(t, true);
+  if (sv) { const h = perk('long') ? 24 : 8, away = Math.min(h * 3600, (Date.now() - (sv.last || Date.now())) / 1000); if (away > 60) { const e = C.dps * away * (perk('long') ? 1 : 0.5); if (e > 0) { gain(e); setTimeout(() => banner('Welcome back', `+${num(e)} stardust while you were away`), 700); } } }
+  resize(); shop(); checks(); setTimeout(() => { booted = true; }, 900); requestAnimationFrame(loop);
 });
-addEventListener('beforeunload', () => save());
-window.__sf = { get S() { return S; }, gain, buyGen, GENS, spawnComet };
+addEventListener('beforeunload', () => { if (view.nova < 0) save(); });
+window.__sf = { get S() { return S; }, view, gain, buyGen, buyUp, recalc, GENS, UPGRADES, spawnComet, supernova, hit, shop, checks };

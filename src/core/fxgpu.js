@@ -11,7 +11,7 @@ export class Particles {
     this.mat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { map: { value: tex }, T: { value: 0 }, sc: { value: 600 } },
       vertexShader: `attribute vec4 position4; attribute vec4 aV, aC; attribute vec3 aD; uniform float T, sc; varying vec4 vC; varying vec2 vR;
         void main(){ float age = T - PW, L = aV.w, k = age / L; vC = vec4(0.0); if (age < 0.0 || k >= 1.0) { gl_Position = vec4(0.0, 0.0, 9.0, 1.0); gl_PointSize = 0.0; return; }
-          float kd = aD.z; float dr = kd < 1.5 ? 1.2 : kd < 2.5 ? 0.35 : 0.9, g = kd < 1.5 ? 2.0 : kd < 2.5 ? -14.0 : -11.0, e = (1.0 - exp(-dr * age)) / dr;
+          float kd = aD.z; float dr = kd < 1.5 ? 1.2 : kd < 2.5 ? 0.35 : 0.9, g = kd < 1.5 ? 2.0 : kd < 2.5 ? -14.0 : kd < 3.5 ? -11.0 : 0.0, e = (1.0 - exp(-dr * age)) / dr;
           vec3 p = PXYZ + aV.xyz * e; p.y += g * (age - e) / dr; float sz = max(0.05, aD.x + aD.y * age * (kd < 1.5 ? (1.0 - k * 0.45) : 1.0));
           if (kd > 1.5) { float f = kd < 2.5 ? 1.0 - k : (1.0 - k) * (1.0 - k); vC = vec4(kd < 2.5 ? aC.rgb * vec3(0.4 + 0.6 * f, f * f, f * f * f) : aC.rgb, aC.a * f); }
           else if (kd > 0.5) { float f = min(1.0, k * 2.5); vC = vec4(mix(aC.rgb * mix(vec3(1.0), vec3(1.0, 0.55, 0.2), f), vec3(0.16, 0.145, 0.14), smoothstep(0.35, 1.0, f)), aC.a * (1.0 - k) * (1.0 - k * 0.3)); }
