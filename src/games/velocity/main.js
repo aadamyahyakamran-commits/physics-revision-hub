@@ -86,7 +86,7 @@ function flash(color, strength = 1) {
 
 // ---------------- state
 const st = {
-  trackIdx: +(localStorage.getItem('vel_track') || 0),
+  trackIdx: Math.min(TRACKS.length - 1, Math.max(0, +(localStorage.getItem('vel_track') || 0) || 0)),
   color: localStorage.getItem('vel_color') || 'lime',
   mode: 'menu', // menu | countdown | race | done
   track: null, world: null, car: null, carModel: null, phys: null,
@@ -207,7 +207,7 @@ async function showMenu() {
   const pbs = Account.data.racer.pbs;
   ov.innerHTML = `<div class="panel">
     <h1>VELOCITY <span>LINE</span></h1>
-    <p class="sub">Five districts of a neon megacity, 400+ km/h, no walls. Throw it sideways into the corners, and if you fall you're back at the last checkpoint at the speed you had there. Chase bronze, silver, gold and the author time.</p>
+    <p class="sub">Seven districts of a neon megacity, 400+ km/h, no walls. Hold Space through corners to charge a drift boost, and if you fall you're back at the last checkpoint at the speed you had there. Chase bronze, silver, gold and the author time.</p>
     <div class="tracks">${TRACKS.map((t, i) => `
       <button class="trk ${i === st.trackIdx ? 'on' : ''}" data-i="${i}">
         <div class="pv" style="background:linear-gradient(160deg, ${t.sky[0]}, ${t.sky[1]})">${previewSVG(t)}</div>
@@ -257,8 +257,8 @@ function loadTrack() {
     flash(DRIFT_COL[lvl] + 'aa', 0.5 + lvl * 0.2); st.fovKick = 4 + lvl * 3;
     const el = hud.querySelector('#dpop'); if (el) { el.textContent = ['', 'BOOST', 'SUPER BOOST', 'ULTRA BOOST'][lvl]; el.style.color = DRIFT_COL[lvl]; el.classList.remove('show'); void el.offsetWidth; el.classList.add('show'); }
   };
-  st.phys.onLand = v => { if (v > 6) audio.blip(90, 0.2, 0.25, 'sine'); };
-  st.phys.onWall = v => { if (v > 4) audio.blip(140, 0.12, 0.12, 'square'); };
+  st.phys.onLand = v => { if (v > 6) { audio.blip(90, 0.2, 0.25, 'sine'); st.hitShake = Math.max(st.hitShake || 0, Math.min(0.22, v * 0.012)); st.fovKick = Math.min(st.fovKick + v * 0.25, 6); } };
+  st.phys.onWall = v => { if (v > 4) { audio.blip(140, 0.12, 0.12, 'square'); st.hitShake = Math.max(st.hitShake || 0, Math.min(0.3, v * 0.02)); if (v > 10) flash('#ff2b4d88', 0.3); } };
   // remote players
   for (const pl of st.players.values()) if (pl.model) { scene.remove(pl.model); pl.model = null; }
   syncCarModel(0);
@@ -339,8 +339,9 @@ function respawn() {
   st.phys.place(idx, st.cpSpeed);
   st.carFX?.reset();
   syncCarModel(0); placeCamera(true);
-  flash('#ffffff', 0.35);
+  flash('#ffffff', 0.35); st.hitShake = 0;
   audio.blip(300, 0.15, 0.1);
+  const el = hud.querySelector('#dpop'); if (el) { el.textContent = 'CHECKPOINT'; el.style.color = '#ffffff'; el.classList.remove('show'); void el.offsetWidth; el.classList.add('show'); }
 }
 
 function showSplit(ms, prev) {
@@ -511,7 +512,8 @@ function placeCamera(snap, dt = 0.016) {
   camera.position.copy(camPos); camera.up.copy(camUp); camera.lookAt(camLook);
   // above ~300 km/h the camera starts to shake
   // high-speed rumble: smooth layered sines instead of per-frame random jitter (which looked like a glitch)
-  const shake = (Math.max(0, sp - 90) * 0.0011 + (ph.boostT > 0 ? 0.03 : 0)) * (ph.grounded ? 1 : 0.3);
+  st.hitShake = Math.max(0, (st.hitShake || 0) - dt * 0.9);
+  const shake = (Math.max(0, sp - 90) * 0.0011 + (ph.boostT > 0 ? 0.03 : 0)) * (ph.grounded ? 1 : 0.3) + st.hitShake;
   if (shake > 0 && st.mode === 'race') {
     const t = performance.now() / 1000;
     camera.position.addScaledVector(camUp, (Math.sin(t * 31) + Math.sin(t * 47.3) * 0.6) * shake);
@@ -603,7 +605,7 @@ function frame(now) {
   syncCarModel(dt);
   st.world?.update?.(dt, now / 1000, camera, st.phys.v);
   st.carFX?.update(st.phys, dt, st.mode === 'race');
-  if (speedPass) speedPass.uniforms.uAmt.value += ((st.mode === 'race' ? Math.max(0, Math.min(1, (st.phys.speed() - 50) / 80)) : 0) - speedPass.uniforms.uAmt.value) * Math.min(1, dt * 4);
+  if (speedPass) speedPass.uniforms.uAmt.value += ((st.mode === 'race' ? Math.min(1.25, Math.max(0, Math.min(1, (st.phys.speed() - 50) / 80)) + (st.phys.boostT > 0 ? 0.25 : 0)) : 0) - speedPass.uniforms.uAmt.value) * Math.min(1, dt * 4);
   if (st.mode === 'menu' || st.mode === 'lobby') {
     // slow orbit around the car on the start line
     const a = now / 6000, ph = st.phys;
@@ -619,7 +621,7 @@ function frame(now) {
   }
   updateRemoteCars();
   if (composer) composer.render(); else renderer.render(scene, camera);
-  const sl = hud.querySelector('.speedlines'); if (sl) sl.style.opacity = st.mode === 'race' ? Math.max(0, Math.min(0.8, (st.phys.speed() - 60) / 60)) : 0;
+  const sl = hud.querySelector('.speedlines'); if (sl) sl.style.opacity = st.mode === 'race' ? Math.min(1, Math.max(0, Math.min(0.8, (st.phys.speed() - 60) / 60)) + (st.phys.boostT > 0 ? 0.3 : 0)) : 0;
 }
 
 // ---------------- boot

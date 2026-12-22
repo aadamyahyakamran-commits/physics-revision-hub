@@ -48,7 +48,7 @@ function drive(def, opts = {}) {
     ms += STEP * 1000; maxSp = Math.max(maxSp, ph.speed());
     if (cpNext < t.cps.length && ph.i >= t.cps[cpNext] && ph.i < t.cps[cpNext] + 60) { lastCp = t.cps[cpNext]; cpSpeed = Math.max(0, ph.v.dot(t.tan[lastCp])); cpNext++; }
     if (cpNext >= t.cps.length && ph.i >= t.finish) return { id: def.id, ms: Math.round(ms), respawns, boosts, dboost, maxKmh: Math.round(maxSp * 3.6), author: def.author, ...(process.env.DBG ? { dbg } : {}) };
-    if (ph.p.y < groundY + 0.6 || ph.p.y < t.minY - 25 || (!ph.grounded && (ph.airTime > 4 || ph.fallDepth > 12))) { ph.place(lastCp, cpSpeed); respawns++; }
+    if (ph.p.y < groundY + 0.6 || ph.p.y < t.minY - 25 || (!ph.grounded && (ph.airTime > 4 || ph.fallDepth > 12))) { if (process.env.DBG) console.error(def.id, "respawn at", ph.i, "speed", ph.speed().toFixed(0), "air", ph.grounded ? 0 : ph.airTime.toFixed(1)); ph.place(lastCp, cpSpeed); respawns++; }
     if (!Number.isFinite(ph.p.x)) return { id: def.id, error: 'NaN position', ms };
     if (ph.speed() < 1 && ms > 5000) { if (++stuck > 600) return { id: def.id, error: 'stuck', ms, i: ph.i }; } else stuck = 0;
   }
