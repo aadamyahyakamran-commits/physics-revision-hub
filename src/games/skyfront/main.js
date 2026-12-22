@@ -598,7 +598,7 @@ function updateDom(dt) {
   if (!hudEls || !S.game) return;
   const showB = keys.Tab || S.boardT > 0; if (S.boardT > 0) { S.boardT -= dt; if (S.boardT <= 0) S.boardW = null; }
   hudEls.board.classList.toggle('show', !!showB);
-  if (showB && ((S.t * 4 | 0) !== ((S.t - dt) * 4 | 0))) drawBoard();
+  if (showB) { S.boardRT = (S.boardRT || 0) - dt; if (S.boardRT <= 0) { S.boardRT = 0.25; drawBoard(); } } else S.boardRT = 0;
   const G = S.game;
   let f = false; for (const x of S.feed) { x.t -= dt; if (x.t <= 0) f = true; } if (f) { S.feed = S.feed.filter(x => x.t > 0); hudEls.feed.innerHTML = S.feed.map(x => `<div>${x.html}</div>`).join(''); }
   let main = '', sub = '';
