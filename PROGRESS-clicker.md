@@ -10,7 +10,7 @@ Branch: `claude/clicker-rebuild`. Not merged to master.
 ## Done (and played in a real Chrome on the preview)
 - Star theme kept because the page is about the star life cycle. The star grows Nebula → Protostar → Red Dwarf → Yellow Star → Blue Giant → Red Supergiant → Hypergiant → Quasar
 - 12 buildings, each with its own icon, colour, orbiting ships around the star and a ×2 boost at 10/25/50/100… owned (progress bar on each row)
-- About 150 upgrades: per-building tiers, click upgrades, synergies, global multipliers, trophy boosts, comet and combo upgrades. Quick-buy strip on the Build tab plus a "buy all" button
+- 138 upgrades: per-building tiers, click upgrades, synergies, global multipliers, trophy boosts, comet and combo upgrades. Quick-buy strip on the Build tab plus a "buy all" button
 - Buy ×1 / ×10 / ×100 / To boost / Max
 - Heat combo: clicking fast heats the star up to ×2+ per click, SUPERHEATED at full heat (more crits). 4% chance of a ×10 flare crit
 - Comets fly across the sky: Comet Rush (×7 production), Click Storm (×30 clicks), Cargo (lump of dust) or a Meteor Shower you click
