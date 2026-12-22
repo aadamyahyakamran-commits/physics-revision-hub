@@ -3,12 +3,13 @@
 // Output: src/games/gambit/puzzles.json  [{ id, fen, setup, sol: [uci...], rating, theme }]
 //   fen   = position BEFORE the opponent's mistake; setup = that mistake (shown as an animation)
 //   sol   = the solver's moves interleaved with the forced replies: [me, them, me, ...]
-// Usage: node tools/chess_puzzles.mjs [count=260] [out.json]  (run a few in parallel and merge for speed)
+// Usage: [MULTI=1] node tools/chess_puzzles.mjs [count=260] [out.json]  (run a few in parallel and merge for speed)
 import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { Chess } from 'chess.js';
 
 const TARGET = +(process.argv[2] || 260);
+const MULTI = process.env.MULTI === '1'; // only keep multi-move tactics and mates
 const OUT = process.argv[3] || 'src/games/gambit/puzzles.json';
 const sf = spawn(process.execPath, ['node_modules/stockfish/bin/stockfish-19-lite-single.js']);
 let buf = '', waiters = [];
@@ -90,7 +91,7 @@ while (out.length < TARGET) {
       const ls = await analyse(fen, { multipv: 3, depth: 9 });
       const r = Math.random();
       // a natural-looking slip: a legal move that isn't in the top lines, preferring "active" ones
-      if (r < 0.18 && ply > 8) {
+      if ((MULTI ? r < 0.3 || r > 0.97 : r < 0.18) && ply > 8) {
         const ms = g.moves({ verbose: true }); const active = ms.filter(m => m.captured || m.san.includes('+') || 'qrbn'.includes(m.piece));
         const pool = active.length && Math.random() < .7 ? active : ms; const m = pool[(Math.random() * pool.length) | 0];
         uci = m.from + m.to + (m.promotion || '');
@@ -100,14 +101,28 @@ while (out.length < TARGET) {
           const p = await buildPuzzle(fen, uci).catch(() => null);
           // "take the piece that just moved" is fine now and then, but mostly we want real tactics
           const trivial = p && p.sol.length === 1 && p.sol[0].slice(2, 4) === uci.slice(2, 4) && !p.mate;
-          if (p && p.sol.length && (!trivial || Math.random() < 0.25)) {
+          if (p && p.sol.length && (!trivial || Math.random() < 0.25) && (!MULTI || p.sol.length >= 3 || p.mate)) {
             const rating = rate(new Chess(fen).fen() && (() => { const x = new Chess(fen); play(x, uci); return x.fen(); })(), p.sol, p.mate);
             out.push({ id: out.length + 1, fen, setup: uci, sol: p.sol, rating, theme: p.mate ? (p.sol.length === 1 ? 'mate1' : p.sol.length === 3 ? 'mate2' : 'mate3') : 'material' });
             process.stderr.write(`\r${out.length}/${TARGET} puzzles from ${games} games`);
             writeFileSync(OUT, JSON.stringify(out)); // partial results survive a stop
           }
         }
-      } else uci = ls[Math.random() < .75 ? 0 : (Math.random() * ls.length) | 0].pv[0];
+      } else {
+        uci = ls[Math.random() < .75 ? 0 : (Math.random() * ls.length) | 0].pv[0];
+        // MULTI: also test natural moves, in case they walk into a forced mate or a multi-move combination
+        const key = fen.split(' ').slice(0, 4).join(' ');
+        if (MULTI && ply > 10 && !seen.has(key)) {
+          seen.add(key);
+          const p = await buildPuzzle(fen, uci).catch(() => null);
+          if (p && (p.sol.length >= 3 || (p.mate && Math.random() < 0.5))) {
+            const after = new Chess(fen); play(after, uci);
+            out.push({ id: out.length + 1, fen, setup: uci, sol: p.sol, rating: rate(after.fen(), p.sol, p.mate), theme: p.mate ? (p.sol.length === 1 ? 'mate1' : p.sol.length === 3 ? 'mate2' : 'mate3') : 'material' });
+            process.stderr.write(`\r${out.length}/${TARGET} puzzles from ${games} games`);
+            writeFileSync(OUT, JSON.stringify(out));
+          }
+        }
+      }
     }
     play(g, uci);
   }

@@ -22,6 +22,11 @@ const PIECE = (c, t) => `../pieces/${c}${t.toUpperCase()}.svg`;
 const FILES = 'abcdefgh';
 const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 const FX_KINDS = new Set(['brilliant', 'great', 'best', 'blunder']);
+const THEMES = [['green', 'Green'], ['wood', 'Wood'], ['ocean', 'Ocean'], ['purple', 'Grape'], ['ice', 'Ice'], ['coral', 'Coral']];
+let theme = localStorage.getItem('gambit_theme') || 'green';
+function applyTheme() { THEMES.forEach(([t]) => app.classList.toggle('th-' + t, t === theme)); }
+function nextTheme() { const i = THEMES.findIndex(([t]) => t === theme); theme = THEMES[(i + 1) % THEMES.length][0]; localStorage.setItem('gambit_theme', theme); applyTheme(); renderSide(); }
+const themeName = () => THEMES.find(([t]) => t === theme)?.[1] || 'Green';
 
 // ---------------- state
 const S = {
@@ -32,7 +37,7 @@ const S = {
   pz: null,
   myColor: 'w',
   flipped: false,
-  bot: BOTS[3],
+  bot: BOTS.find(b => b.id === 'sable'),
   colorPick: 'w',
   selected: null,
   over: null,
@@ -75,6 +80,7 @@ const boardEl = app.querySelector('#board');
 const piecesEl = app.querySelector('#pieces');
 const wrapEl = app.querySelector('#bwrap');
 const sideEl = app.querySelector('#side');
+applyTheme();
 
 // squares
 const sqEls = {};
@@ -335,7 +341,8 @@ function renderMenu() {
       <form id="joinF" style="display:flex;gap:8px"><input class="input" id="code" maxlength="5" placeholder="CODE" style="flex:1;text-transform:uppercase;letter-spacing:3px;font-weight:700"><button class="btn">Join</button></form>
       <p class="chat" style="margin-top:14px">Rooms connect your browsers directly. Friend games don't change your rating.</p>`}
     </div>
-    ${S.tab === 'bots' ? `<div class="ft"><button class="btn primary" id="playBot">Play ${esc(S.bot.name)}</button></div>` : ''}`;
+    ${S.tab === 'bots' ? `<div class="ft"><button class="btn primary" id="playBot">Play ${esc(S.bot.name)}</button><button class="btn ghost" id="thb" title="Board colours">🎨 ${themeName()}</button></div>` : ''}`;
+  sideEl.querySelector('#thb')?.addEventListener('click', nextTheme);
   sideEl.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; renderSide(); });
   sideEl.querySelectorAll('[data-bot]').forEach(b => b.onclick = () => { S.bot = BOTS.find(x => x.id === b.dataset.bot); renderSide(); renderBars(); });
   sideEl.querySelectorAll('[data-col]').forEach(b => b.onclick = () => { S.colorPick = b.dataset.col; renderSide(); });
@@ -387,8 +394,11 @@ function renderGamePanel() {
          <button class="btn small danger" id="resign" ${waiting ? 'disabled' : ''}>Resign</button>`}
       <button class="btn small ghost" id="flip" title="Flip board">⇅ Flip</button>
       <button class="btn small ghost" id="fxb" title="Move animations">FX: ${S.fxMode}</button>
+      <button class="btn small ghost" id="thb" title="Board colours">🎨 ${themeName()}</button>
     </div>`;
+  sideEl.querySelector('#thb').onclick = nextTheme;
   sideEl.querySelectorAll('[data-ply]').forEach(m => m.onclick = () => goto(+m.dataset.ply));
+  sideEl.querySelectorAll('[data-retry]').forEach(m => m.onclick = () => startRetry(+m.dataset.retry));
   const mv = sideEl.querySelector('#moves'); const cur = mv.querySelector('.cur'); if (cur) cur.scrollIntoView({ block: 'nearest' }); else mv.parentElement.scrollTop = 1e6;
   sideEl.querySelector('#flip').onclick = () => { S.flipped = !S.flipped; buildSquares(); renderBoard(); renderBars(); };
   sideEl.querySelector('#fxb').onclick = () => { S.fxMode = { all: 'mine', mine: 'off', off: 'all' }[S.fxMode]; localStorage.setItem('gambit_fx', S.fxMode); renderSide(); };
@@ -418,7 +428,58 @@ function reviewHTML() {
       <div style="text-align:center;font-weight:700">${esc(wName)}</div><div></div><div style="text-align:center;font-weight:700">${esc(bName)}</div>
       <div class="acc" style="color:#fff">${avg(acc.w).toFixed(1)}</div><div class="c" style="font-size:11px;color:var(--dim)">ACC</div><div class="acc" style="background:#0d0e13;color:#ddd">${avg(acc.b).toFixed(1)}</div>
       ${ORDER.map(k => `<div class="c" style="color:${KINDS[k].color}">${stats.w[k] || 0}</div><div class="k" title="${KINDS[k].label}">${badgeSVG(k, 22)}</div><div class="c" style="color:${KINDS[k].color}">${stats.b[k] || 0}</div>`).join('')}
-    </div><div class="label">Moves</div>`;
+    </div>${evalGraphHTML()}${momentsHTML(acc[S.myColor])}<div class="label">Moves</div>`;
+}
+
+// eval graph across the game (white's winning chances); click to jump to a move
+const winP = cp => 50 + 50 * (2 / (1 + Math.exp(-0.00368 * cp)) - 1);
+function evalGraphHTML() {
+  const n = S.nodes.length - 1; if (n < 2) return '';
+  let last = 50; const pts = [[0, 50]];
+  for (let i = 1; i <= n; i++) {
+    const c = S.nodes[i].cls;
+    if (c && c.evalCp != null && !c.unrated) last = winP(S.nodes[i].move.color === 'w' ? c.evalCp : -c.evalCp);
+    pts.push([i, last]);
+  }
+  const X = i => (i / n) * 100, Y = w => 40 - w * 0.4;
+  const line = pts.map(([i, w]) => `${X(i).toFixed(2)},${Y(w).toFixed(2)}`).join(' ');
+  const dots = S.nodes.map((nd, i) => nd.cls && nd.move?.color === S.myColor && ['mistake', 'miss', 'blunder', 'brilliant', 'great'].includes(nd.cls.kind)
+    ? `<circle cx="${X(i)}" cy="${Y(pts[i][1])}" r="1.6" fill="${KINDS[nd.cls.kind].color}" stroke="#fff" stroke-width=".4"/>` : '').join('');
+  const hits = S.nodes.slice(1).map((_, k) => `<rect data-ply="${k + 1}" x="${X(k + .5)}" y="0" width="${100 / n}" height="40" fill="transparent"/>`).join('');
+  const cur = S.view ? `<line x1="${X(S.view)}" x2="${X(S.view)}" y1="0" y2="40" stroke="#c6ff2e" stroke-width=".5"/>` : '';
+  return `<div class="label">Advantage</div><svg class="egraph" viewBox="0 0 100 40" preserveAspectRatio="none">
+    <polygon points="0,40 ${line} 100,40" fill="#f1f2f6"/><line x1="0" x2="100" y1="20" y2="20" stroke="#888" stroke-width=".25" stroke-dasharray="1 1"/>${cur}${dots}${hits}</svg>`;
+}
+// your worst moments, each with a "fix it" retry, plus a rough "played like" rating from your accuracy
+function momentsHTML(myAcc) {
+  const a = myAcc.length ? myAcc.reduce((x, y) => x + y, 0) / myAcc.length : 0;
+  const est = myAcc.length >= 5 ? Math.max(100, Math.min(2800, Math.round((200 + (a - 45) * 42) / 50) * 50)) : null;
+  const bad = S.nodes.map((nd, i) => ({ nd, i })).filter(({ nd }) => nd.cls && nd.move?.color === S.myColor && ['mistake', 'miss', 'blunder'].includes(nd.cls.kind) && nd.cls.bestUci)
+    .sort((x, y) => y.nd.cls.loss - x.nd.cls.loss).slice(0, 4).sort((x, y) => x.i - y.i);
+  return `${est ? `<p class="chat" style="text-align:center;margin:8px 0 0">You played like a <b style="color:var(--ink)">~${est}</b> this game</p>` : ''}
+    ${bad.length ? `<div class="label">Key moments</div><div class="moments">${bad.map(({ nd, i }) => `<div class="mom">${badgeSVG(nd.cls.kind, 22)}<span><b>${Math.ceil(i / 2)}${nd.move.color === 'w' ? '.' : '…'} ${esc(nd.san)}</b> ${KINDS[nd.cls.kind].label.toLowerCase()}</span><button class="btn small ghost" data-ply="${i}">Look</button>${S.mode === 'bot' ? `<button class="btn small" data-retry="${i}">Fix it</button>` : ''}</div>`).join('')}</div>`
+    : myAcc.length >= 5 ? `<p class="chat" style="text-align:center">No mistakes worth retrying. Clean game.</p>` : ''}`;
+}
+
+// "Fix it": replay the position before one of your mistakes as a mini puzzle, then come back to the review
+async function startRetry(i) {
+  const nd = S.nodes[i]; if (!nd?.cls?.bestUci) return;
+  const prev = S.nodes[i - 1];
+  const p = { id: 'review', review: true, theme: 'review', rating: 0, sol: [nd.cls.bestUci],
+    fen: prev?.move ? prev.prevFen : nd.prevFen, setup: prev?.move ? prev.uci : null, alts: [] };
+  try { // other moves within ~0.4 pawns of the best also count
+    const an = await analyse(nd.prevFen); const best = scoreToCp(an.lines[0]);
+    p.alts = an.lines.filter(l => l && best - scoreToCp(l) <= 40).map(l => l.move);
+  } catch {}
+  S.back = { game: S.game, nodes: S.nodes, over: S.over, mode: S.mode, myColor: S.myColor, flipped: S.flipped, view: i, clocks: S.clocks };
+  stopClock(); S.clocks = null; S.mode = 'puzzle'; S.pz = {};
+  loadPz(p);
+}
+function backToReview() {
+  const b = S.back; if (!b) return toMenu();
+  S.back = null; S.pz = null; resetGame();
+  Object.assign(S, { game: b.game, nodes: b.nodes, over: b.over, mode: b.mode, myColor: b.myColor, flipped: b.flipped, view: b.view, clocks: b.clocks });
+  buildSquares(); renderBoard(); renderBars(); renderSide();
 }
 
 // ---------------- game flow
@@ -431,7 +492,7 @@ function resetGame() {
 }
 
 function toMenu() {
-  if (S.pz?.rush) clearInterval(S.pz.rush.timer); S.pz = null;
+  if (S.pz?.rush) clearInterval(S.pz.rush.timer); S.pz = null; S.back = null;
   S.room?.close(); S.room = null; S.mode = 'menu'; S.opp = null; S.clocks = null; stopClock();
   resetGame(); S.flipped = false; S.myColor = 'w'; buildSquares(); renderBoard(); renderBars(); renderSide();
 }
@@ -460,7 +521,15 @@ async function botTurn() {
   const t0 = performance.now();
   let uci;
   const moves = legalUci(S.game);
-  if (S.bot.random && Math.random() < S.bot.random) {
+  // Mirror Mia copies your last move (mirrored across the board) whenever it's legal
+  const last = S.nodes[S.nodes.length - 1].move;
+  const mirror = S.bot.mirror && last && Math.random() < S.bot.mirror
+    && moves.find(m => m.from === last.from[0] + (9 - +last.from[1]) && m.to === last.to[0] + (9 - +last.to[1]));
+  // Chaos Carl: sometimes just grabs a capture or a check, sound or not
+  const spicy0 = moves.filter(m => m.captured || m.san.includes('+'));
+  const chaos = S.bot.aggro && spicy0.length && Math.random() < S.bot.aggro && spicy0[(Math.random() * spicy0.length) | 0];
+  if (mirror || chaos) { const m = mirror || chaos; uci = m.from + m.to + (m.promotion || ''); }
+  else if (S.bot.random && Math.random() < S.bot.random) {
     // weak bots: prefer captures and checks a bit, otherwise random
     const spicy = moves.filter(m => m.captured || m.san.includes('+'));
     const pool = spicy.length && Math.random() < 0.5 ? spicy : moves;
@@ -520,9 +589,9 @@ function makeMove(mv, byMe, remote = false) {
   if (S.game.isGameOver()) {
     if (S.game.isCheckmate()) endGame(move.color, 'checkmate');
     else endGame(null, S.game.isStalemate() ? 'stalemate' : S.game.isInsufficientMaterial() ? 'insufficient material' : S.game.isThreefoldRepetition() ? 'repetition' : '50-move rule');
-  } else if (S.mode === 'bot') {
-    if (byMe) botTurn();
-    else if (S.premove) { const pm = S.premove; S.premove = null; setTimeout(() => { if (canMove()) { if (!tryMove(pm.from, pm.to, true)) renderHighlights(); } }, 90); }
+  } else {
+    if (S.mode === 'bot' && byMe) botTurn();
+    else if (!byMe && S.premove) { const pm = S.premove; S.premove = null; setTimeout(() => { if (canMove()) { if (!tryMove(pm.from, pm.to, true)) renderHighlights(); } }, 90); }
   }
   if (S.clocks) startClock();
   return move;
@@ -833,14 +902,18 @@ function nextPuzzle() {
     const i = free.length ? free.reduce((a, b) => Math.abs(b - target) < Math.abs(a - target) ? b : a) : target;
     r.used.add(i); r.idx++; p = PUZZLES[i];
   } else p = pickPuzzle();
+  loadPz(p);
+}
+function loadPz(p) {
   resetGame();
   S.game = new Chess(p.fen); S.nodes = [{ fen: p.fen }]; S.view = 0;
-  S.myColor = S.game.turn() === 'w' ? 'b' : 'w';
+  S.myColor = p.setup ? (S.game.turn() === 'w' ? 'b' : 'w') : S.game.turn();
   S.flipped = S.myColor === 'b';
   Object.assign(S.pz, { p, step: 0, failed: false, done: false, busy: true, msg: 'Watch their move…', hintLvl: 0 });
-  markSeen(p.id);
+  if (!p.review) markSeen(p.id);
+  if (p.review) S.pz.msg = 'Watch their move, then find what you missed';
   buildSquares(); renderBoard(); renderBars(); renderSide();
-  setTimeout(() => { if (S.pz?.p === p) { pzPlay(p.setup); S.pz.busy = false; S.pz.msg = `Find the best move for ${S.myColor === 'w' ? 'White' : 'Black'}`; renderSide(); } }, 700);
+  setTimeout(() => { if (S.pz?.p === p) { if (p.setup) pzPlay(p.setup); S.pz.busy = false; S.pz.msg = `Find the best move for ${S.myColor === 'w' ? 'White' : 'Black'}`; renderSide(); } }, 700);
 }
 
 function pzPlay(uci) {
@@ -860,7 +933,7 @@ function puzzleMove(mv) {
   const test = new Chess(S.game.fen());
   let m; try { m = test.move(mv); } catch { return null; }
   const uci = m.from + m.to + (m.promotion || '');
-  const ok = uci === want || (want.length === 4 && uci === want + 'q') || test.isCheckmate();
+  const ok = uci === want || (want.length === 4 && uci === want + 'q') || test.isCheckmate() || (pz.step === 0 && p.alts?.includes(uci));
   if (!ok) {
     const move = pzPlay(uci);
     pz.busy = true; sfx.check();
@@ -888,7 +961,7 @@ function pzSolved() {
   sqEls[S.nodes[S.view].move.to]?.classList.add('right');
   if (pz.rush) { pz.rush.score++; renderSide(); setTimeout(() => !pz.rush.done && nextPuzzle(), 500); return; }
   if (!pz.failed) pzResult(true);
-  pz.msg = pz.failed ? 'Solved, but it took a retry' : 'Solved!';
+  pz.msg = pz.p.review ? (pz.failed ? 'Got it in the end' : 'Fixed it! That was the move') : pz.failed ? 'Solved, but it took a retry' : 'Solved!';
   if (!pz.failed) playFX('best', wrapEl, { x: 0.5, y: 0.4 });
   sfx.end();
   renderSide();
@@ -896,6 +969,7 @@ function pzSolved() {
 
 function pzResult(win) {
   const p = S.pz.p, d0 = pzData();
+  if (p.review) return; // fixing your own game's mistakes is practice, not rated
   const exp = 1 / (1 + 10 ** ((p.rating - d0.rating) / 400));
   const K = d0.tried < 20 ? 40 : 20;
   const delta = Math.round(K * ((win ? 1 : 0) - exp));
@@ -932,18 +1006,20 @@ function pzSolution() {
 function renderPuzzlePanel() {
   const pz = S.pz, z = pzData(), r = pz.rush;
   sideEl.innerHTML = `
-    <div class="hd"><h2>${r ? 'Puzzle Rush' : 'Puzzles'}</h2><p>${r ? `3 minutes · 3 strikes` : `Puzzle rating ${z.rating}${z.streak > 1 ? ` · <span class="streak">🔥 ${z.streak}</span>` : ''}`}</p></div>
+    <div class="hd"><h2>${r ? 'Puzzle Rush' : pz.p.review ? 'Fix your mistake' : 'Puzzles'}</h2><p>${r ? `3 minutes · 3 strikes` : `Puzzle rating ${z.rating}${z.streak > 1 ? ` · <span class="streak">🔥 ${z.streak}</span>` : ''}`}</p></div>
     <div class="bd">
       ${r ? `<div class="rush"><div><b id="rushT">3:00</b><span>time</span></div><div><b>${r.score}</b><span>solved</span></div><div><b class="x">${'✕'.repeat(r.strikes)}<i>${'✕'.repeat(3 - r.strikes)}</i></b><span>strikes</span></div></div>` : ''}
-      <div class="lastinfo pzmsg ${pz.done && !pz.failed ? 'ok' : pz.failed && !pz.done ? 'bad' : ''}"><div><b>${esc(pz.msg || '')}</b><span>${r ? '' : `${THEME[pz.p.theme] || 'Tactic'} · rated ${pz.p.rating}${pz.done && pz.delta != null ? ` · ${pz.delta >= 0 ? '+' : ''}${pz.delta}` : ''}`}</span></div></div>
-      ${r ? '' : `<p class="chat">Solved ${z.solved} · Rush best ${z.rushBest || 0}</p>`}
+      <div class="lastinfo pzmsg ${pz.done && !pz.failed ? 'ok' : pz.failed && !pz.done ? 'bad' : ''}"><div><b>${esc(pz.msg || '')}</b><span>${r ? '' : pz.p.review ? 'From your game · not rated' : `${THEME[pz.p.theme] || 'Tactic'} · rated ${pz.p.rating}${pz.done && pz.delta != null ? ` · ${pz.delta >= 0 ? '+' : ''}${pz.delta}` : ''}`}</span></div></div>
+      ${r || pz.p.review ? '' : `<p class="chat">Solved ${z.solved} · Rush best ${z.rushBest || 0}</p>`}
     </div>
     <div class="ft">
       ${r ? (r.done ? `<button class="btn primary" id="rAgain2">Again</button><button class="btn" id="pzMenu">Menu</button>` : `<button class="btn" id="pzQuit">Stop</button>`)
+      : pz.p.review ? (pz.done ? `<button class="btn primary" id="pzBack">Back to review</button>` : `<button class="btn small" id="pzHint">${pz.hintLvl ? 'More hint' : 'Hint'}</button><button class="btn small" id="pzSol">Show me</button><button class="btn small" id="pzBack">Back to review</button>`)
       : pz.done ? `<button class="btn primary" id="pzNext">Next puzzle</button><button class="btn" id="pzMenu">Menu</button>`
       : `<button class="btn small" id="pzHint">${pz.hintLvl ? 'More hint' : 'Hint'}</button><button class="btn small" id="pzSol">Solution</button><button class="btn small" id="pzSkip">Skip</button><button class="btn small" id="pzMenu">Menu</button>`}
     </div>`;
   sideEl.querySelector('#pzNext')?.addEventListener('click', nextPuzzle);
+  sideEl.querySelector('#pzBack')?.addEventListener('click', backToReview);
   sideEl.querySelector('#pzSkip')?.addEventListener('click', () => { if (!S.pz.failed && S.pz.step > 0) pzResult(false); nextPuzzle(); });
   sideEl.querySelector('#pzMenu')?.addEventListener('click', () => { S.tab = 'puzzles'; toMenu(); });
   sideEl.querySelector('#pzHint')?.addEventListener('click', pzHint);
@@ -964,8 +1040,8 @@ function squareAt(clientX, clientY) {
 }
 const canMove = () => S.mode !== 'menu' && !S.over && S.game.turn() === S.myColor && S.view === S.nodes.length - 1 && !(S.mode === 'friend' && !S.opp) && !(S.mode === 'puzzle' && (S.pz.busy || S.pz.done));
 
-// premoves: while the bot thinks you can queue one move (like chess.com). It plays the instant the bot moves, if still legal.
-const canPremove = () => S.mode === 'bot' && !S.over && S.game.turn() !== S.myColor && S.view === S.nodes.length - 1;
+// premoves: while the bot (or your friend) thinks you can queue one move (like chess.com). It plays the instant the bot moves, if still legal.
+const canPremove = () => (S.mode === 'bot' || (S.mode === 'friend' && S.opp)) && !S.over && S.game.turn() !== S.myColor && S.view === S.nodes.length - 1;
 function setPremove(from, to) { S.premove = { from, to }; S.preSel = null; renderHighlights(); sfx.move(); }
 
 function tryMove(from, to, auto = false) {
