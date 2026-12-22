@@ -16,6 +16,7 @@ import { Missiles } from './missiles.js';
 import { Pilot } from './ai.js';
 import { Crash } from './crash.js';
 import { Hud } from './hud.js';
+import { Pickups, KINDS } from './pickups.js';
 import { audio } from './audio.js';
 import './style.css';
 guardZoom();
@@ -26,7 +27,14 @@ document.title = 'Aerodynamics · Physics Revision Hub';
 // ---------------------------------------------------------------- renderer
 const stage = document.createElement('div'); stage.id = 'stage'; document.body.appendChild(stage);
 let Q = getQuality();
-const renderer = new THREE.WebGLRenderer({ antialias: Q.antialias, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ antialias: Q.antialias, logarithmicDepthBuffer: true, powerPreference: 'high-performance' }); }
+catch (e) {
+  // no WebGL (turned off by policy, old GPU driver): say so instead of sitting on "Loading…" forever
+  document.getElementById('ld')?.remove();
+  stage.innerHTML = `<div class="nogl"><h2>3D graphics are switched off in this browser</h2><p>This model needs WebGL. Turn on "Use graphics acceleration when available" in Chrome's settings (System), restart Chrome, then reload. On a managed Chromebook, the device check at <a href="../check.html">check.html</a> shows what's blocked.</p></div>`;
+  throw e;
+}
 renderer.setPixelRatio(Math.min(devicePixelRatio * Q.pixelRatio, Q.maxPR));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.42;
@@ -38,6 +46,7 @@ const camera = new THREE.PerspectiveCamera(70, 1, 0.5, 300000);
 const hudC = document.createElement('canvas'); hudC.className = 'hudc'; stage.appendChild(hudC);
 const hud = new Hud(hudC);
 const vign = document.createElement('div'); vign.className = 'vign'; stage.appendChild(vign);
+const speedEl = document.createElement('div'); speedEl.className = 'speedl'; stage.appendChild(speedEl);
 const ui = document.createElement('div'); ui.className = 'ui'; stage.appendChild(ui);
 ui.innerHTML = `<div class="loading">Fuelling up…</div>`;
 function resize() {
@@ -57,13 +66,14 @@ const SET = {
 const saveSet = () => { localStorage.setItem('sky2_inv', SET.invert ? '1' : '0'); localStorage.setItem('sky2_invm', SET.invMouse ? '1' : '0'); localStorage.setItem('sky2_maim', SET.mouseAim ? '1' : '0'); localStorage.setItem('sky2_assist', SET.assist ? '1' : '0'); localStorage.setItem('sky2_sens', SET.sens); };
 
 // ---------------------------------------------------------------- state
-let world, fx, guns, missiles, crash;
+let world, fx, guns, missiles, crash, pickups;
 const S = {
   mode: 'loading', game: null, planes: [], me: null, preview: null, t: 0,
   pick: AIRCRAFT[localStorage.getItem('sky_pick')] ? localStorage.getItem('sky_pick') : 'f16',
   view: 0, zoom: false, hitT: 0, killT: 0, dmgT: 0, shake: 0,
   lockTarget: null, lockT: 0, gunTarget: null, lead: new THREE.Vector3(), leadOk: false,
   aimYaw: 0, aimPitch: 0, manualT: -9, camQ: new THREE.Quaternion(), deadT: 0, feed: [],
+  overdrive: 0, nemesis: null, lonelyT: 0, lonely: {}, boardT: 0, dodges: 0, popT: 0, speedK: 0,
   room: null, online: false, host: true, myId: 'me-' + Math.random().toString(36).slice(2, 7), netT: 0,
 };
 const aimDir = new THREE.Vector3(0, 0, -1);
@@ -92,6 +102,7 @@ function spawn(pl, pos, heading, speed = null) {
 // ---------------------------------------------------------------- damage + kills
 function damage(by, pl, dmg, point, kind = 'gun') {
   if (pl.dead) return;
+  if (by && by === S.me && S.overdrive > 0 && kind === 'gun') dmg *= 2;
   // bots hit real players a bit softer, so a crowd of them doesn't melt you
   if (by?.kind === 'bot' && (pl.kind === 'me' || (pl.kind === 'remote' && !/\(bot\)$/.test(pl.name)))) dmg *= 0.55;
   // online: only the owner of a jet decides its damage; everyone else forwards the hit
@@ -119,17 +130,31 @@ function onKill({ v, k, kind }) {
     audio.boom(camera.position.distanceTo(fl.pos), 1.6);
   }
   if (by) by.kills++;
+  // bounty: anyone on a 3+ kill streak is marked, and shooting them down pays extra
+  const wasBounty = pl.streak >= 3; pl.streak = 0;
+  if (by && by !== pl) { by.streak = (by.streak || 0) + 1; if (by.streak === 3) feed(`<b style="color:${TEAM[by.team].color}">${esc(by.name)}</b> is on a streak · <b style="color:#ff4fd8">BOUNTY</b>`); }
   feed(by ? `<b style="color:${TEAM[by.team].color}">${esc(by.name)}</b> <span class="wk">${kind === 'msl' ? '🚀' : kind === 'crash' ? '💥' : '✹'}</span> <b style="color:${TEAM[pl.team].color}">${esc(pl.name)}</b>` : `<b style="color:${TEAM[pl.team].color}">${esc(pl.name)}</b> crashed`);
   const G = S.game;
   if (by === S.me && pl !== S.me) {
     G.kills++; G.streak++; G.score += 100;
-    const c = 15; G.coins += c; Account.addCoins(c); coinToast(c, 'kill');
-    const names = ['SPLASH ONE', 'DOUBLE KILL', 'TRIPLE KILL', 'MULTI KILL', 'UNSTOPPABLE'];
-    banner(names[Math.min(names.length - 1, G.streak - 1)], '#ffd23a');
+    let c = 15;
+    const revenge = S.nemesis && pl === S.nemesis;
+    if (revenge) { c += 25; G.score += 50; S.nemesis = null; }
+    if (wasBounty) { c += 40; G.score += 100; }
+    if (G.streak === 5) c += 50;
+    G.coins += c; Account.addCoins(c); coinToast(c, revenge ? 'revenge' : 'kill');
+    const names = ['SPLASH ONE', 'DOUBLE KILL', 'TRIPLE KILL', 'MULTI KILL', 'ACE', 'UNSTOPPABLE'];
+    let sub = kind === 'msl' ? 'Missile kill' : kind === 'crash' ? 'Forced them into the ground' : '';
+    // streak rewards: 3 in a row = free rearm + repair, 5 = ace bonus
+    if (G.streak === 3) { S.me.hp = S.me.ac.hp; S.me.msl = S.me.ac.msl.n; S.me.flares = S.me.ac.flares; S.me.vis.missiles.forEach(m => m.visible = true); sub = 'Streak reward: repaired + rearmed'; }
+    if (G.streak === 5) sub = 'Ace! +50 bonus coins';
+    if (wasBounty) sub = 'Bounty claimed · +40 coins';
+    banner(wasBounty ? 'BOUNTY CLAIMED' : revenge ? 'REVENGE' : names[Math.min(names.length - 1, G.streak - 1)], wasBounty ? '#ff4fd8' : revenge ? '#ff7a3a' : '#ffd23a', sub);
+    popup(`+${100 + (revenge ? 50 : 0) + (wasBounty ? 100 : 0)}`, wasBounty ? '#ff4fd8' : revenge ? '#ff7a3a' : '#ffd23a');
   }
   // the host keeps the official score (and sends it round); everyone else counts their own kills until it arrives
   if (G && by && by.team !== pl.team && (S.host || by === S.me)) G.teamScore[by.team]++;
-  if (pl === S.me) { S.deadT = 0; G.deaths++; G.streak = 0; S.mode = 'dead'; S.killer = by; }
+  if (pl === S.me) { S.deadT = 0; G.deaths++; G.streak = 0; S.mode = 'dead'; S.killer = by && by !== pl ? by : null; if (S.killer) S.nemesis = S.killer; S.overdrive = 0; }
 }
 
 // ---------------------------------------------------------------- the world
@@ -166,7 +191,9 @@ function endRun() {
 function onRound({ w }) {
   const G = S.game; if (!G) return;
   G.teamScore = { a: 0, b: 0 };
+  S.boardT = 7; S.boardW = w; drawBoard();
   banner(`${TEAM[w].name.toUpperCase()} WINS THE ROUND`, TEAM[w].color, 'Scores reset · keep flying');
+  for (const p of S.planes) { p.kills = 0; p.deaths = 0; p.streak = 0; }
   if (S.me && S.me.team === w) { Account.update(d => { d.skyfront.wins++; }); Account.addCoins(50); coinToast(50, 'round win'); G.coins += 50; }
 }
 
@@ -214,7 +241,8 @@ function fillBots() {
 }
 function respawnTeam(pl) {
   const side = pl.team === 'a' ? 1 : -1;
-  spawn(pl, new THREE.Vector3((Math.random() - 0.5) * 3000, 2200 + Math.random() * 800, side * 11000), side > 0 ? 0 : Math.PI);
+  // close enough to the middle that you're in the fight within ~20 s, not two minutes
+  spawn(pl, new THREE.Vector3((Math.random() - 0.5) * 3000, 1900 + Math.random() * 700, side * 7000), side > 0 ? 0 : Math.PI);
 }
 const pack = pl => ({ id: pl.id, n: pl.name, a: pl.acId, tm: pl.team, p: pl.fl.pos.toArray().map(v => +v.toFixed(1)), q: pl.fl.q.toArray().map(v => +v.toFixed(4)), v: pl.fl.vel.toArray().map(v => +v.toFixed(1)), b: pl.fl.boost ? 1 : 0, hp: Math.round(pl.hp), f: pl.firing ? 1 : 0, d: pl.dead ? 1 : 0, k: pl.kills, ms: pl.msl });
 function applyState(s) {
@@ -239,6 +267,7 @@ function onMsg(m) {
     case 'flare': { const pl = S.planes.find(p => p.id === m.id); if (pl) missiles.flare(pl); break; }
     case 'score': if (!S.host && S.game) S.game.teamScore = m.s; break;
     case 'round': onRound(m); break;
+    case 'pick': pickups?.take(m.i); break;
   }
 }
 
@@ -263,7 +292,7 @@ addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; mouse.l = mouse.r = false; });
 canvas.addEventListener('mousedown', e => {
   if (S.mode !== 'fly') return;
-  if (!mouse.locked && SET.mouseAim) { lockMouse(); return; }
+  if (!mouse.locked && SET.mouseAim) lockMouse();   // and keep going: the click still fires even if the browser refuses the lock
   if (e.button === 0) mouse.l = true;
   if (e.button === 2) { mouse.r = true; fireMissile(S.me); }
 });
@@ -301,6 +330,19 @@ function dropFlares(pl) {
   pl.flares--; pl.flareRe = 6; missiles.flare(pl);
   if (S.online) S.room.send({ t: 'flare', id: pl.id });
   if (pl === S.me) audio.flare();
+}
+
+function takePickup(kind, it) {
+  if (it) { fx.sparks(it.g.position, 30, 60); if (S.online) S.room.send({ t: 'pick', i: pickups.items.indexOf(it) }); }
+  const me = S.me, K = KINDS[kind];
+  if (kind === 'repair') me.hp = me.ac.hp;
+  if (kind === 'ammo') { me.msl = me.ac.msl.n; me.flares = me.ac.flares; me.heat = 0; me.overheat = 0; me.vis.missiles.forEach(m => m.visible = true); }
+  if (kind === 'overdrive') S.overdrive = 15;
+  banner(K.name, K.color, K.sub); popup(K.name, K.color); audio.pickup(kind);
+}
+function popup(text, color) {
+  const d = document.createElement('div'); d.className = 'pop'; d.textContent = text; d.style.color = color;
+  ui.appendChild(d); setTimeout(() => d.remove(), 1200);
 }
 
 // ---------------------------------------------------------------- simulation
@@ -362,6 +404,21 @@ function simulate(dt) {
   S.t += dt;
   const me = S.me;
   if (me && !me.dead && S.mode === 'fly') { playerControls(dt); targeting(dt); }
+  if (me && !me.dead && S.overdrive > 0) { S.overdrive -= dt; me.heat = 0; me.overheat = 0; if (S.overdrive <= 0) toast('Overdrive ran out'); }
+  // nobody near a real pilot for a while: the host sends a couple of enemy bots their way, so nobody flies around bored.
+  // Runs for every human in the world (the host's own jet and remote players), not only the host.
+  if (S.host && S.mode !== 'menu' && S.mode !== 'paused') {
+    for (const h of S.planes) {
+      if (h.dead || !(h.kind === 'me' || (h.kind === 'remote' && !/\(bot\)$/.test(h.name)))) continue;
+      let nd = 1e9; for (const p of S.planes) if (p.team !== h.team && !p.dead) nd = Math.min(nd, p.fl.pos.distanceTo(h.fl.pos));
+      const lt = S.lonely[h.id] = nd > 3500 ? (S.lonely[h.id] || 0) + dt : 0;
+      if (lt > 10) {
+        S.lonely[h.id] = 0;
+        const hunters = S.planes.filter(p => p.kind === 'bot' && !p.dead && p.team !== h.team).sort((a, b) => a.fl.pos.distanceToSquared(h.fl.pos) - b.fl.pos.distanceToSquared(h.fl.pos)).slice(0, 2);
+        for (const b of hunters) { b.pilot.target = h; b.pilot.think = 9; }
+      }
+    }
+  }
   if (me && !me.dead && S.autopilot) { if (!S.ap) { S.ap = new Pilot(me, 0.95); S.ap.fearless = true; me.fl.speedK = 1; } S.ap.update(dt, { planes: S.planes, world, missiles, flare: dropFlares, canShoot: true }); Object.assign(me.ctrl, S.ap.out); if (S.ap.wantMissile && S.lockT >= 1) fireMissile(me); }
   const G0 = S.game;
   const ctx = { planes: S.planes, world, missiles, flare: dropFlares, canShoot: true, playerBias: 0.85 };
@@ -403,7 +460,7 @@ function simulate(dt) {
     if (pl.flares < pl.ac.flares) { pl.flareRe -= dt; if (pl.flareRe <= 0) { pl.flares++; pl.flareRe = 6; } }
     // ground
     const gh = Math.max(0, world.height(pl.fl.pos.x, pl.fl.pos.z));
-    if (pl.fl.pos.y < gh + 2) { pl.fl.pos.y = gh + 1.5; pl.hp = 0; kill(pl, pl.lastHit, 'crash'); }
+    if (pl.fl.pos.y < gh + 2) { pl.fl.pos.y = gh + 1.5; pl.hp = 0; kill(pl, S.t - (pl.hitAt ?? -99) < 10 ? pl.lastHit : null, 'crash'); }
   }
   guns.update(dt, S.planes, camera, me);
   missiles.update(dt);
@@ -465,6 +522,11 @@ function updateCamera(dt) {
     const p = S.preview.fl.pos, a = S.t * 0.18, d = S.preview.ac.len * 1.6 + 6;
     camera.position.set(p.x + Math.sin(a) * d, p.y + d * 0.28, p.z + Math.cos(a) * d);
     camera.lookAt(p.x - d * 0.25 * Math.cos(a), p.y, p.z + d * 0.25 * Math.sin(a));
+  } else if (me && me.dead && S.killer && !S.killer.dead && S.deadT > 1.3 && S.planes.includes(S.killer)) {
+    // kill cam: chase whoever shot you down
+    const k = S.killer.fl;
+    _a.set(0, 8, 45).applyQuaternion(k.q).add(k.pos);
+    camera.position.lerp(_a, 1 - Math.exp(-dt * 3)); camera.up.set(0, 1, 0); camera.lookAt(k.pos);
   } else if (me && me.dead) {
     // watch your wreck go in, then orbit the crash site
     const p = me.fl.pos, a = S.t * 0.25, d = 110;
@@ -504,10 +566,10 @@ let hudEls = null;
 function flyHud() {
   ui.innerHTML = `
     <div class="topbar"><div class="tb-main"></div><div class="tb-sub"></div></div>
-    <div class="feed"></div><div class="banner"></div>
+    <div class="feed"></div><div class="banner"></div><div class="board"></div>
     <div class="keys">${controlsHTML()}</div>
-    <div class="hint">H = controls · C = camera · Esc = pause</div>`;
-  hudEls = { main: ui.querySelector('.tb-main'), sub: ui.querySelector('.tb-sub'), feed: ui.querySelector('.feed'), banner: ui.querySelector('.banner') };
+    <div class="hint">H = controls · Tab = scores · C = camera · Esc = pause</div>`;
+  hudEls = { main: ui.querySelector('.tb-main'), sub: ui.querySelector('.tb-sub'), feed: ui.querySelector('.feed'), banner: ui.querySelector('.banner'), board: ui.querySelector('.board') };
   if (!localStorage.getItem('sky2_seen')) { ui.querySelector('.keys').classList.add('show'); localStorage.setItem('sky2_seen', '1'); setTimeout(() => ui.querySelector('.keys')?.classList.remove('show'), 9000); }
 }
 function controlsHTML() {
@@ -517,7 +579,7 @@ function controlsHTML() {
     <div><kbd>A</kbd>/<kbd>D</kbd> roll + turn · <kbd>Q</kbd>/<kbd>E</kbd> rudder</div>
     <div><kbd>Shift</kbd> afterburner · <kbd>Z</kbd> airbrake</div>
     <div><kbd>Left click</kbd>/<kbd>Space</kbd> guns · <kbd>Right click</kbd>/<kbd>R</kbd> missile (when LOCK)</div>
-    <div><kbd>F</kbd> flares · <kbd>C</kbd> camera · <kbd>X</kbd>/wheel zoom · <kbd>M</kbd> mute</div>`;
+    <div><kbd>F</kbd> flares · <kbd>Tab</kbd> scores · <kbd>C</kbd> camera · <kbd>X</kbd>/wheel zoom · <kbd>M</kbd> mute</div>`;
 }
 function feed(html) { S.feed.push({ html, t: 6 }); if (S.feed.length > 5) S.feed.shift(); if (hudEls) hudEls.feed.innerHTML = S.feed.map(f => `<div>${f.html}</div>`).join(''); }
 let banTimer = 0;
@@ -526,14 +588,23 @@ function banner(text, color = '#fff', sub = '') {
   b.innerHTML = `${esc(text)}${sub ? `<small>${esc(sub)}</small>` : ''}`; b.style.color = color; b.classList.remove('show'); void b.offsetWidth; b.classList.add('show');
   clearTimeout(banTimer); banTimer = setTimeout(() => b.classList.remove('show'), 2600);
 }
+function drawBoard() {
+  if (!hudEls?.board) return;
+  const col = t => { const l = S.planes.filter(p => p.team === t && p.kind !== 'preview').sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
+    return `<div class="bcol"><h4 style="color:${TEAM[t].color}">${esc(TEAM[t].name)} <span>${S.game?.teamScore[t] ?? 0}</span></h4>${l.map((p, i) => `<div class="brow${p === S.me ? ' me' : ''}"><span>${i === 0 && p.kills > 0 ? '★ ' : ''}${esc(p.name)}${p.streak >= 3 ? ' <b class="bty">BOUNTY</b>' : ''}</span><span>${p.kills}</span><span>${p.deaths}</span></div>`).join('')}</div>`; };
+  hudEls.board.innerHTML = `${S.boardW ? `<h3 style="color:${TEAM[S.boardW].color}">${esc(TEAM[S.boardW].name)} won the round</h3>` : '<h3>Scores</h3>'}<div class="bhead"><span></span><span>K</span><span>D</span></div><div class="bcols">${col('a')}${col('b')}</div>`;
+}
 function updateDom(dt) {
   if (!hudEls || !S.game) return;
+  const showB = keys.Tab || S.boardT > 0; if (S.boardT > 0) { S.boardT -= dt; if (S.boardT <= 0) S.boardW = null; }
+  hudEls.board.classList.toggle('show', !!showB);
+  if (showB) { S.boardRT = (S.boardRT || 0) - dt; if (S.boardRT <= 0) { S.boardRT = 0.25; drawBoard(); } } else S.boardRT = 0;
   const G = S.game;
   let f = false; for (const x of S.feed) { x.t -= dt; if (x.t <= 0) f = true; } if (f) { S.feed = S.feed.filter(x => x.t > 0); hudEls.feed.innerHTML = S.feed.map(x => `<div>${x.html}</div>`).join(''); }
   let main = '', sub = '';
   const n = S.planes.filter(p => p.kind === 'me' || (p.kind === 'remote' && !/\(bot\)$/.test(p.name))).length, nb = S.planes.length - n;
   main = `<span style="color:${TEAM.a.color}">${G.teamScore.a}</span> <small>first to ${ROUND_KILLS}</small> <span style="color:${TEAM.b.color}">${G.teamScore.b}</span>`;
-  sub = S.mode === 'dead' ? `Respawning in ${Math.max(0, Math.ceil(4 - S.deadT))}…` : `${n} pilot${n === 1 ? '' : 's'} + ${nb} bot${nb === 1 ? '' : 's'} in the world${S.online ? '' : ' (offline)'} · you're ${TEAM[S.me.team].name} · ${G.kills} kills`;
+  sub = S.mode === 'dead' ? `${S.killer ? `Shot down by ${S.killer.name} · ` : ''}Respawning in ${Math.max(0, Math.ceil(4 - S.deadT))}…` : `${n} pilot${n === 1 ? '' : 's'} + ${nb} bot${nb === 1 ? '' : 's'} in the world${S.online ? '' : ' (offline)'} · you're ${TEAM[S.me.team].name} · ${G.kills} kills`;
   if (hudEls.main.innerHTML !== main) hudEls.main.innerHTML = main;
   if (hudEls.sub.textContent !== sub) hudEls.sub.textContent = sub;
 }
@@ -621,6 +692,7 @@ function step(dt) {
     if (S.mode === 'dead') { S.deadT += dt; deathScreen(); }
     S.hitT = Math.max(0, S.hitT - dt); S.killT = Math.max(0, S.killT - dt); S.dmgT = Math.max(0, S.dmgT - dt * 0.6);
     fx.update(dt); crash.update(dt);
+    if (pickups) { const got = pickups.update(dt, S.t, S.mode === 'fly' ? S.me : null); if (got) takePickup(got.kind, got); }
     updateVisuals(dt);
     world.update(dt, S.t, camera.position);
     // online: send our state ~15 times a second, the host sends its bots too
@@ -660,9 +732,32 @@ function frame(now) {
   const g = me && !me.dead && flying ? me.fl.g : 1;
   const gv = Math.max(0, (g - 6) / 4), dv = S.dmgT;
   vign.style.opacity = Math.min(1, gv + dv * 0.8);
+  const sk = flying && !me.dead ? Math.max(0, Math.min(1, (me.fl.speed - me.ac.speed.max * 0.95) / (me.ac.speed.boost - me.ac.speed.max * 0.95))) : 0;
+  S.speedK += (sk - S.speedK) * Math.min(1, dt * 4);
+  speedEl.style.opacity = (S.speedK * 0.55).toFixed(3);
+  speedEl.classList.toggle('od', S.overdrive > 0);
   vign.style.background = `radial-gradient(ellipse at center, transparent ${55 - gv * 20}%, rgba(${Math.round(dv * 160)},0,0,${0.55 + dv * 0.3}) 100%)`;
   audio.set({ alive: flying && !me.dead && S.mode !== 'paused', throttle: me?.fl.boost ? 1 : 0.6, speed: me?.fl.speed || 0, boost: me?.fl.boost, g, lock: S.lockTarget && me?.msl > 0 ? (S.lockT >= 1 ? 2 : 1) : 0, warn });
+  if (flying && !me.dead) drawPickupHud();
   updateDom(dt);
+}
+const _pp = {};
+function drawPickupHud() {
+  const g = hud.x;
+  for (const it of pickups.items) {
+    if (it.t > 0) continue;
+    const d = it.g.position.distanceTo(S.me.fl.pos); if (d > 6000) continue;
+    const p = hud.proj(camera, it.g.position, _pp); if (!p) continue;
+    const col = KINDS[it.kind].color, r = 7;
+    g.beginPath(); g.moveTo(p.x, p.y - r); g.lineTo(p.x + r, p.y); g.lineTo(p.x, p.y + r); g.lineTo(p.x - r, p.y); g.closePath();
+    g.strokeStyle = col; g.lineWidth = 2; g.stroke();
+    hud.text(`${KINDS[it.kind].name} ${(d / 1000).toFixed(1)}`, p.x, p.y + 16, col, 10);
+  }
+  if (S.overdrive > 0) hud.text(`OVERDRIVE ${Math.ceil(S.overdrive)}s`, hud.W / 2, hud.H - 70, KINDS.overdrive.color, 16);
+  if (S.nemesis && !S.nemesis.dead && S.planes.includes(S.nemesis)) {
+    const p = hud.proj(camera, S.nemesis.fl.pos, _pp); if (p) hud.text('REVENGE', p.x, p.y - 34, '#ff7a3a', 11);
+  }
+  for (const b of S.planes) if (b.streak >= 3 && !b.dead && b.team !== S.me.team && b !== S.nemesis) { const p = hud.proj(camera, b.fl.pos, _pp); if (p) hud.text('BOUNTY', p.x, p.y - 34, '#ff4fd8', 11); }
 }
 
 // ---------------------------------------------------------------- boot
@@ -674,6 +769,12 @@ function frame(now) {
   guns = new Guns(scene, fx, world); guns.onHit = (by, pl, dmg, p) => damage(by, pl, dmg, p, 'gun');
   missiles = new Missiles(scene, fx, world, crash);
   missiles.onHit = (by, pl, dmg, p) => damage(by, pl, dmg, p, 'msl');
+  pickups = new Pickups(scene, world);
+  missiles.onMiss = m => {
+    if (m.target !== S.me || S.me.dead || S.mode !== 'fly') return;
+    S.dodges++; audio.whoosh(); popup('MISSILE DODGED', '#7ee0ff');
+    if (S.game) { S.game.coins += 5; S.game.score += 25; } Account.addCoins(5);
+  };
   missiles.onBoom = p => { audio.boom(camera.position.distanceTo(p), 1); crash.addShake(p, 0.5); };
   await loadJets();
   showHangar();

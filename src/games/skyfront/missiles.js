@@ -21,7 +21,7 @@ function missileMesh() {
 export class Missiles {
   constructor(scene, fx, world, crash) {
     this.scene = scene; this.fx = fx; this.world = world; this.crash = crash;
-    this.list = []; this.flares = []; this.onHit = null; this.onBoom = null;
+    this.list = []; this.flares = []; this.onHit = null; this.onBoom = null; this.onMiss = null;
     this.proto = missileMesh();
   }
   fire(owner, target, real = true) {
@@ -93,9 +93,10 @@ export class Missiles {
     this.list.splice(i, 1); this.scene.remove(m.mesh);
     this.fx.explosion(m.pos, ground ? 0.9 : 1.2, null);
     this.onBoom?.(m.pos);
-    if (m.real && m.target && !m.decoy && !m.target.dead) {
-      const d = m.pos.distanceTo(m.target.fl.pos);
-      if (d < MSL.prox * 2.2) this.onHit?.(m.owner, m.target, MSL.dmg * (d < MSL.prox ? 1 : 0.5), m.pos.clone());
+    if (m.target && !m.target.dead) {
+      const d = m.pos.distanceTo(m.target.fl.pos), hit = !m.decoy && d < MSL.prox * 2.2;
+      if (hit && m.real) this.onHit?.(m.owner, m.target, MSL.dmg * (d < MSL.prox ? 1 : 0.5), m.pos.clone());
+      else if (!hit) this.onMiss?.(m);   // flared off, outrun or out of fuel
     }
   }
   clear() { for (const m of this.list) this.scene.remove(m.mesh); this.list.length = 0; this.flares.length = 0; }
