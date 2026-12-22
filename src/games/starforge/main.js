@@ -489,4 +489,4 @@ Account.ready.then(() => {
 });
 
 // for testing from the console
-window.__sf = { get S() { return S; }, E, gain: n => E.gain(S, n), comet: () => { nextCometAt = 0; }, setHeat: h => { heat = h; lastClickAt = performance.now(); }, save: () => save(true) };
+window.__sf = { get S() { return S; }, E, sky, gain: n => E.gain(S, n), comet: () => { nextCometAt = 0; }, setHeat: h => { heat = h; lastClickAt = performance.now(); }, save: () => save(true) };
