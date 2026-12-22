@@ -27,6 +27,11 @@ Branch: `claude/clicker-rebuild`. Not merged to master.
 - Signing in with Google mid-game could overwrite the cloud save with the guest one. Now it loads that account's star
 - Saved every 5 s (lots of Firestore writes). Now every 20 s, after purchases, and when the tab is hidden or closed
 - Meteors moved per frame, so on fast monitors showers were over instantly. Now time based
+- Supernova explosion, shake, rings, particles, floating numbers and flash also ran per frame (shorter on 144 Hz). Now all time based; the explosion lasts 2.8 s on any screen
+
+## Second pass (pacing and layout)
+- Dark Matter no longer jumps to millions around 10 h. Past 1e15 lifetime stardust it grows with the 6th root, and its bonus is softened past 100 and 1000. Sim (30 h, 4 clicks/s): ~900 DM at 10 h, ~10k at 14 h, ~31k at 30 h, novas every 1 to 2 h
+- Layout checked at 375x667 (phone), 740x360 (landscape phone), 820x1180 (tablet), 1024x576 and 1366x768 (Chromebooks). Landscape phones and short windows now keep the shop beside the sky instead of squashing it to a sliver; portrait phones show the first building row without scrolling and the counter no longer overlaps the star
 
 ## Save migration
 - Saves now have `v: 2`. Old saves (no version) start a fresh run, but keep lifetime stardust, supernova count and clicks, and get Dark Matter = max(old Dark Matter × 3, what their lifetime stardust is worth). Trophies they already earned are granted quietly
@@ -37,7 +42,6 @@ Branch: `claude/clicker-rebuild`. Not merged to master.
 
 ## Known limitations
 - I couldn't see the screen while testing: your Chrome window was minimised, so screenshots failed. Everything above was tested by driving the page with scripts (clicks, buys, supernova, perks, save, reload, offline, migration, comets, meteors, no console errors), but how it *looks* is unchecked by eye
-- Mobile layout (sky on top, shop below) and touch were not tested on a real phone or Chromebook
-- Late game pacing: around 10 to 12 hours in, Dark Matter shoots up very fast, then the last few buildings take a long time. Content runs out around 1e30+ stardust
-- The supernova explosion animation runs per frame, so it's shorter on 144 Hz screens
+- Layout was checked with fixed-size frames in your Chrome, not on a real phone or Chromebook, and touch was not tested on a touchscreen
+- Very late game (20 h+) still has gaps of 15 to 30 min between buys of the last buildings. Content runs out around 1e30+ stardust
 - No leaderboard or cloud-only features added
