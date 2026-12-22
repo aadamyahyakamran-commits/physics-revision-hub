@@ -23,3 +23,41 @@ export const pick = a => a[(Math.random() * a.length) | 0];
 export function botAvatar(bot, size = 44) {
   return `<span class="bav" style="width:${size}px;height:${size}px;background:${bot.bg}"><img src="../pieces/${bot.piece}.svg" alt=""></span>`;
 }
+
+// Things bots say mid-game. `you` = reacting to the player's move, `me` = bragging about their own.
+export const REACT = {
+  you: {
+    brilliant: ['Wait. WHAT.', 'Okay that was actually insane.', 'I did not see that coming at all.', 'Who taught you that?!'],
+    great: ['Ooh, nice find.', 'Hm. Strong move.', 'You saw that? Respect.', 'Okay, I felt that one.'],
+    blunder: ['Thank you very much 😭', 'Are you sure about that?', 'I\'ll take that, cheers.', 'Oops. That\'s a gift.', 'You might want a takeback…'],
+    mistake: ['Hmm, not your best.', 'I think I can work with that.', 'Interesting choice…'],
+    miss: ['You had something there!', 'Missed your chance.', 'Phew. You let me off.'],
+  },
+  me: {
+    brilliant: ['Did you see that? 😎', 'Brilliant, if I say so myself.', 'Bow.'],
+    great: ['Bet you didn\'t see that.', 'Calculated.', 'Your move. Good luck.'],
+    blunder: ['Wait, no, I meant the other square.', 'Ugh. Pretend you didn\'t see that.', 'My finger slipped!'],
+    check: ['Check!', 'Watch your king.', 'Knock knock.'],
+    capture: ['Yoink.', 'Mine now.', 'Thanks for that one.'],
+  },
+};
+// a few bots have their own voice; anything missing falls back to REACT
+export const VOICE = {
+  pip: { you: { blunder: ['Ooh can I take that? Am I allowed?'], brilliant: ['Is that how the horse moves??'] }, me: { capture: ['I got one! I got one!'] } },
+  rook: { me: { capture: ['Rook power!'], check: ['Castled AND attacking. Classic Ray.'] } },
+  knox: { me: { great: ['Fork incoming. Probably.'], capture: ['Forked. Told you.'] } },
+  vera: { you: { blunder: ['Hanging piece. You know what I do with those.'] } },
+  duchess: { you: { blunder: ['How… unfortunate, darling.'], great: ['Elegant. I approve.'] }, me: { capture: ['Patience pays.'] } },
+  titan: { me: { capture: ['One fewer. The endgame gets closer.'] } },
+  oracle: { you: { blunder: ['I saw that coming eleven moves ago.'], brilliant: ['…I did not see that. That has never happened.'] } },
+  sing: { you: { blunder: ['Calculating mate.'], brilliant: ['Recalculating.'] }, me: { capture: ['Material advantage: acquired.'], check: ['Check. Resistance is futile.'] } },
+};
+export function botLine(bot, who, kind) {
+  const own = VOICE[bot.id]?.[who]?.[kind];
+  const pool = own && Math.random() < 0.7 ? own : REACT[who][kind];
+  return pool ? pick(pool) : null;
+}
+
+// rating → title, shown under your name and on the bot menu
+export const TITLES = [[0, 'Novice'], [700, 'Apprentice'], [1000, 'Club player'], [1300, 'Tactician'], [1600, 'Expert'], [1900, 'Candidate Master'], [2200, 'Master'], [2500, 'Grandmaster']];
+export const titleFor = r => TITLES.filter(([min]) => r >= min).pop()[1];

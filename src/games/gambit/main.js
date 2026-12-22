@@ -11,7 +11,7 @@ import { startMove } from './moveanim.js';
 import { playGreatScene } from './greatscene.js';
 import { playMate } from './matescene.js';
 const brilliant3d = () => import('./brilliant3d.js');
-import { BOTS, QUIPS, pick, botAvatar } from './bots.js';
+import { BOTS, QUIPS, pick, botAvatar, botLine, titleFor } from './bots.js';
 import './style.css';
 guardZoom();
 
@@ -40,11 +40,17 @@ const S = {
   room: null,
   opp: null,          // {name, rating, photo}
   tc: { base: 300, inc: 0 },
+  botTc: { base: 0, inc: 0 },
   clocks: null,
   tab: 'bots',
   hintSq: null,
   rated: true,
+  premove: null,      // {from, to} queued while the bot thinks
+  preSel: null,
 };
+// pieces used to pop in one by one on a slow connection: fetch all 12 up front
+for (const c of 'wb') for (const t of 'pnbrqk') { const i = new Image(); i.src = PIECE(c, t); }
+
 const analysisEngine = new Engine();
 let botEngine = null;
 const cache = new Map();
@@ -79,6 +85,7 @@ function buildSquares() {
     const d = document.createElement('div');
     d.className = 'sq ' + ((file + rank) % 2 ? 'l' : 'd');
     d.dataset.sq = sq;
+    d.setAttribute('role', 'button'); d.setAttribute('aria-label', sq);
     if (f === 0) d.innerHTML += `<span class="co r">${rank}</span>`;
     if (r === 7) d.innerHTML += `<span class="co f">${FILES[file]}</span>`;
     boardEl.appendChild(d);
@@ -161,6 +168,24 @@ function renderHighlights() {
     }
   }
   if (S.hintSq) S.hintSq.forEach(s => sqEls[s]?.classList.add('hint'));
+  for (const el of Object.values(sqEls)) el.classList.remove('pre', 'presel');
+  if (S.premove) { sqEls[S.premove.from]?.classList.add('pre'); sqEls[S.premove.to]?.classList.add('pre'); }
+  if (S.preSel) sqEls[S.preSel]?.classList.add('presel');
+  drawArrow();
+}
+
+// green arrow showing the better move whenever you look at an inaccuracy, mistake, miss or blunder
+function drawArrow() {
+  wrapEl.querySelector('.arrows')?.remove();
+  const node = S.nodes[S.view];
+  if (!node?.cls || node.animating || !['inaccuracy', 'mistake', 'miss', 'blunder'].includes(node.cls.kind) || !node.cls.bestUci) return;
+  const [fx, fy] = sqXY(node.cls.bestUci.slice(0, 2)), [tx, ty] = sqXY(node.cls.bestUci.slice(2, 4));
+  const a = [fx + .5, fy + .5], b = [tx + .5, ty + .5];
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / len, uy = (b[1] - a[1]) / len;
+  const end = [b[0] - ux * .32, b[1] - uy * .32];
+  const svg = `<svg class="arrows" viewBox="0 0 8 8"><defs><marker id="ah" markerWidth="3.2" markerHeight="3.2" refX="1.2" refY="1.6" orient="auto"><path d="M0,0 L3.2,1.6 L0,3.2z" fill="#81b64c"/></marker></defs>
+    <line x1="${a[0] + ux * .2}" y1="${a[1] + uy * .2}" x2="${end[0]}" y2="${end[1]}" stroke="#81b64c" stroke-width=".2" stroke-linecap="round" marker-end="url(#ah)" opacity=".88"/></svg>`;
+  wrapEl.insertAdjacentHTML('beforeend', svg);
 }
 
 function renderBoard(anim, styl) {
@@ -207,6 +232,39 @@ function material(fen) {
   return { score, takenW: captured('w'), takenB: captured('b') };
 }
 
+// ---------------- bot chat bubble
+let bubbleTimer = null, lastBubble = 0;
+function hideBubble() { clearTimeout(bubbleTimer); app.querySelector('.bubble')?.remove(); }
+function say(text, force = false) {
+  if (!text || S.mode !== 'bot') return;
+  if (!force && performance.now() - lastBubble < 4000) return; // don't chatter every move
+  lastBubble = performance.now();
+  hideBubble();
+  const bar = S.flipped !== (S.myColor === 'b') ? app.querySelector('#pBot') : app.querySelector('#pTop');
+  const b = document.createElement('div');
+  b.className = 'bubble'; b.textContent = text;
+  bar.appendChild(b);
+  bubbleTimer = setTimeout(() => b.classList.add('out'), 3200);
+  setTimeout(() => b.remove(), 3700);
+}
+function botReact(node, mine) {
+  const k = node.cls.kind;
+  if (mine) {
+    if (['brilliant', 'great', 'blunder', 'mistake', 'miss'].includes(k)) {
+      // wait for the cutscene so the line lands after it
+      const t = k === 'brilliant' || k === 'great' ? 2600 : 900;
+      if (k === 'mistake' && Math.random() < .5) return;
+      setTimeout(() => say(botLine(S.bot, 'you', k), k !== 'mistake'), t);
+    }
+  } else {
+    let line = null;
+    if (['brilliant', 'great', 'blunder'].includes(k)) line = botLine(S.bot, 'me', k);
+    else if (node.san.includes('+') && Math.random() < .5) line = botLine(S.bot, 'me', 'check');
+    else if (node.move.captured && 'qr'.includes(node.move.captured) && Math.random() < .7) line = botLine(S.bot, 'me', 'capture');
+    if (line) setTimeout(() => say(line), 300);
+  }
+}
+
 function fmtClock(s) {
   s = Math.max(0, s);
   const m = Math.floor(s / 60), sec = s % 60;
@@ -216,7 +274,7 @@ function fmtClock(s) {
 function renderBars() {
   const me = Account.user;
   const meHTML = `<span class="uav">${me?.photo ? `<img src="${esc(me.photo)}" referrerpolicy="no-referrer">` : esc((me?.name || 'G')[0])}</span>
-    <div class="who"><b>${esc(me?.name || 'Guest')}</b><span>${S.mode === 'friend' ? 'Friend game' : Account.data.chess.rating}</span></div>`;
+    <div class="who"><b>${esc(me?.name || 'Guest')}</b><span>${S.mode === 'friend' ? 'Friend game' : `${Account.data.chess.rating} · ${titleFor(Account.data.chess.rating)}`}</span></div>`;
   let oppHTML;
   if (S.mode === 'friend' && S.opp) oppHTML = `<span class="uav" style="background:var(--cyan)">${S.opp.photo ? `<img src="${esc(S.opp.photo)}" referrerpolicy="no-referrer">` : esc((S.opp.name || '?')[0])}</span><div class="who"><b>${esc(S.opp.name)}</b><span>${esc(S.opp.rating ?? '')}</span></div>`;
   else if (S.mode === 'friend') oppHTML = `<span class="uav" style="background:#333;color:#aaa">?</span><div class="who"><b>Waiting for friend…</b><span>Share the room code</span></div>`;
@@ -247,7 +305,7 @@ function renderSide() {
 function renderMenu() {
   const beaten = new Set(Account.data.chess.beaten);
   sideEl.innerHTML = `
-    <div class="hd"><h2>Play chess</h2><p>Every move gets rated as you play.</p>
+    <div class="hd"><h2>Play chess</h2><p>${Account.data.chess.rating} · ${titleFor(Account.data.chess.rating)}${(Account.data.chess.streak || 0) > 1 ? ` · <span class="streak">🔥 ${Account.data.chess.streak} win streak</span>` : ''}</p>
       <div class="tabs"><button data-tab="bots" class="${S.tab === 'bots' ? 'on' : ''}">Bots</button><button data-tab="friend" class="${S.tab === 'friend' ? 'on' : ''}">Friend</button></div></div>
     <div class="bd">${S.tab === 'bots' ? `
       <div class="botlist">${BOTS.map(b => `
@@ -255,6 +313,8 @@ function renderMenu() {
           <span class="t"><b>${esc(b.name)} ${beaten.has(b.id) ? '<span class="won">★ beaten</span>' : ''}</b><span>${esc(b.blurb)}</span></span>
           <span class="rt">${b.rating}</span></button>`).join('')}</div>
       <div class="label">Play as</div>
+      <div class="label">Clock</div>
+      <div class="seg" id="btcSeg">${[[0, 0, 'Relaxed'], [600, 0, '10 min'], [300, 3, '5 | 3'], [180, 2, '3 | 2'], [60, 1, '1 | 1']].map(([b, i, l]) => `<button data-btc="${b},${i}" class="${S.botTc.base === b && S.botTc.inc === i ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div class="colors">${['w', 'r', 'b'].map(c => `<button data-col="${c}" class="${S.colorPick === c ? 'on' : ''}" aria-label="${c}">${c === 'r' ? '<img src="../pieces/wK.svg" style="clip-path:inset(0 50% 0 0)"><img src="../pieces/bK.svg" style="clip-path:inset(0 0 0 50%);margin-left:-30px">' : `<img src="../pieces/${c}K.svg">`}</button>`).join('')}</div>` : `
       <div class="label" style="margin-top:0">Create a room</div>
       <div class="seg" id="tcSeg">${[[60, 0, '1 min'], [180, 2, '3 | 2'], [300, 0, '5 min'], [600, 0, '10 min'], [0, 0, 'No clock']].map(([b, i, l]) => `<button data-tc="${b},${i}" class="${S.tc.base === b && S.tc.inc === i ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -269,6 +329,7 @@ function renderMenu() {
   sideEl.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; renderSide(); });
   sideEl.querySelectorAll('[data-bot]').forEach(b => b.onclick = () => { S.bot = BOTS.find(x => x.id === b.dataset.bot); renderSide(); renderBars(); });
   sideEl.querySelectorAll('[data-col]').forEach(b => b.onclick = () => { S.colorPick = b.dataset.col; renderSide(); });
+  sideEl.querySelectorAll('[data-btc]').forEach(b => b.onclick = () => { const [x, y] = b.dataset.btc.split(',').map(Number); S.botTc = { base: x, inc: y }; renderSide(); });
   sideEl.querySelectorAll('[data-tc]').forEach(b => b.onclick = () => { const [x, y] = b.dataset.tc.split(',').map(Number); S.tc = { base: x, inc: y }; renderSide(); });
   sideEl.querySelector('#playBot')?.addEventListener('click', startBotGame);
   sideEl.querySelector('#host')?.addEventListener('click', hostFriend);
@@ -301,7 +362,7 @@ function renderGamePanel() {
   const vsName = S.mode === 'bot' ? S.bot.name : (S.opp?.name || 'friend');
   const waiting = S.mode === 'friend' && !S.opp;
   sideEl.innerHTML = `
-    <div class="hd"><h2>${S.over ? 'Game review' : `vs ${esc(vsName)}`}</h2><p>${S.mode === 'friend' ? `Room ${esc(S.room?.code || '')}${S.room?.isHost ? ' · you host' : ''}` : `${S.myColor === 'w' ? 'White' : 'Black'} · rated`}</p></div>
+    <div class="hd"><h2>${S.over ? 'Game review' : `vs ${esc(vsName)}`}</h2><p>${S.mode === 'friend' ? `Room ${esc(S.room?.code || '')}${S.room?.isHost ? ' · you host' : ''}` : `${S.myColor === 'w' ? 'White' : 'Black'} · rated${S.clocks ? ` · ${S.tc.base / 60} | ${S.tc.inc}` : ''}`}</p></div>
     <div class="bd">
       ${waiting ? `<div class="label" style="margin-top:0">Room code</div><div class="code">${esc(S.room?.code || '…')}</div><p class="chat">Send this code to your friend. They open Gambit → Friend → Join.</p>` : ''}
       ${S.over ? reviewHTML() : ''}
@@ -352,7 +413,8 @@ function reviewHTML() {
 function resetGame() {
   S.game = new Chess();
   S.nodes = [{ fen: S.game.fen() }];
-  S.view = 0; S.selected = null; S.over = null; S.hintSq = null;
+  S.view = 0; S.selected = null; S.over = null; S.hintSq = null; S.premove = null; S.preSel = null;
+  hideBubble();
   wrapEl.querySelectorAll('.banner,.promo,.fx-layer').forEach(x => x.remove());
 }
 
@@ -364,12 +426,15 @@ function toMenu() {
 async function startBotGame() {
   resetGame();
   S.mode = 'bot';
-  S.clocks = null;
+  stopClock();
+  S.tc = { ...S.botTc };
+  S.clocks = S.botTc.base ? { w: S.botTc.base, b: S.botTc.base } : null;
   S.myColor = S.colorPick === 'r' ? (Math.random() < .5 ? 'w' : 'b') : S.colorPick;
   S.flipped = S.myColor === 'b';
   if (!botEngine) botEngine = new Engine();
   botEngine.newGame();
   buildSquares(); renderBoard(); renderBars(); renderSide();
+  setTimeout(() => say(pick(QUIPS.start), true), 350);
   if (S.myColor === 'b') setTimeout(botTurn, 500);
 }
 
@@ -393,11 +458,14 @@ async function botTurn() {
   }
   // rate the bot's move while it "thinks", so its piece can fly in its rating's style with no wait
   try { const g2 = new Chess(fen); g2.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] || 'q' }); if (!g2.isGameOver()) analyse(g2.fen()); } catch {}
-  const minDelay = 450 + Math.random() * 500;
+  const lowTime = S.clocks && S.clocks[S.game.turn()] < 30;
+  const minDelay = lowTime ? 80 : 450 + Math.random() * 500;
   const wait = Math.max(minDelay - (performance.now() - t0), 0);
   await new Promise(r => setTimeout(r, wait));
   // let the player's own move get rated (and any walkout finish) before replying
-  for (let k = 0; k < 600 && (performance.now() < S.fxBusyUntil || !S.nodes[S.nodes.length - 1].cls); k++) await new Promise(r => setTimeout(r, 100));
+  // (rating can be slow on a Chromebook: give it up to 3 s, never the old 60 s freeze)
+  const tWait = performance.now();
+  for (let k = 0; k < 600 && (performance.now() < S.fxBusyUntil || (!S.nodes[S.nodes.length - 1].cls && performance.now() - tWait < 3000)); k++) await new Promise(r => setTimeout(r, 100));
   if (S.nodes !== gameRef || S.game.fen() !== fen || S.over) return;
   makeMove({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] || 'q' }, false);
 }
@@ -411,7 +479,7 @@ function makeMove(mv, byMe, remote = false) {
   S.nodes.push(node);
   const atLive = S.view === S.nodes.length - 2;
   if (atLive) S.view = S.nodes.length - 1;
-  S.selected = null; S.hintSq = null;
+  S.selected = null; S.hintSq = null; S.preSel = null;
   if (S.clocks && S.nodes.length > 2) S.clocks[move.color] += S.tc.inc;
   if (move.captured) sfx.capture(); else if (move.flags.includes('k') || move.flags.includes('q')) sfx.castle(); else sfx.move();
   if (S.game.inCheck()) setTimeout(() => sfx.check(), 60);
@@ -438,7 +506,10 @@ function makeMove(mv, byMe, remote = false) {
   if (S.game.isGameOver()) {
     if (S.game.isCheckmate()) endGame(move.color, 'checkmate');
     else endGame(null, S.game.isStalemate() ? 'stalemate' : S.game.isInsufficientMaterial() ? 'insufficient material' : S.game.isThreefoldRepetition() ? 'repetition' : '50-move rule');
-  } else if (S.mode === 'bot') botTurn();
+  } else if (S.mode === 'bot') {
+    if (byMe) botTurn();
+    else if (S.premove) { const pm = S.premove; S.premove = null; setTimeout(() => { if (canMove()) { if (!tryMove(pm.from, pm.to, true)) renderHighlights(); } }, 90); }
+  }
   if (S.clocks) startClock();
   return move;
 }
@@ -446,15 +517,24 @@ function makeMove(mv, byMe, remote = false) {
 async function classifyNode(i) {
   const nodes = S.nodes;
   const node = nodes[i];
-  const before = await analyse(node.prevFen);
   const g = new Chess(node.fen);
   const over = g.isCheckmate() ? 'mate' : g.isGameOver() ? 'draw' : null;
-  const after = over ? null : await analyse(node.fen);
+  let before, after;
+  try {
+    before = await analyse(node.prevFen);
+    after = over ? null : await analyse(node.fen);
+  } catch (e) {
+    // engine died: don't leave the move stuck on "Analysing…" (that used to freeze the bot too)
+    cache.delete(node.prevFen); cache.delete(node.fen);
+    if (S.nodes === nodes) { node.cls = { kind: 'good', acc: 90, loss: 0, unrated: true }; renderSide(); }
+    return;
+  }
   if (S.nodes !== nodes) return;
   const sanHistory = nodes.slice(1, i + 1).map(n => n.san);
   node.cls = classify({ fenBefore: node.prevFen, fenAfter: node.fen, move: node.move, uci: node.uci, before, after, sanHistory, prevKind: nodes[i - 1]?.cls?.kind, gameOver: over, legalCount: node.legalCount });
   const mine = node.move.color === S.myColor;
   if (mine && node.cls.kind === 'brilliant') { Account.addCoins(25); coinToast(25, 'Brilliant move'); }
+  if (S.mode === 'bot') botReact(node, mine);
   if (S.view === i && !node.animating) { renderHighlights(); renderEval(); }
   renderSide();
 }
@@ -528,6 +608,7 @@ function takeback() {
   const undoN = S.game.turn() === S.myColor ? 2 : 1;
   for (let i = 0; i < undoN && S.nodes.length > 1; i++) { S.game.undo(); S.nodes.pop(); }
   S.nodes = [...S.nodes]; // invalidates pending bot move
+  S.premove = null; S.preSel = null;
   S.view = S.nodes.length - 1;
   renderBoard(); renderBars(); renderSide();
   if (S.game.turn() !== S.myColor) botTurn();
@@ -562,10 +643,15 @@ function endGame(winner, reason) {
     Account.update(d => {
       d.chess.rating = Math.max(100, d.chess.rating + delta);
       if (draw) d.chess.draws++; else if (iWon) d.chess.wins++; else d.chess.losses++;
+      d.chess.streak = iWon ? (d.chess.streak || 0) + 1 : draw ? (d.chess.streak || 0) : 0;
+      d.chess.bestStreak = Math.max(d.chess.bestStreak || 0, d.chess.streak);
       if (firstWin) d.chess.beaten.push(S.bot.id);
       d.chess.recent = [{ vs: S.bot.name, res: draw ? 'D' : iWon ? 'W' : 'L', at: Date.now() }, ...d.chess.recent].slice(0, 20);
     });
-    ratingNote = `Rating ${delta >= 0 ? '+' : ''}${delta} → ${Account.data.chess.rating}${firstWin ? ' · first win bonus!' : ''}`;
+    const streak = Account.data.chess.streak;
+    if (iWon && streak >= 3) { const bonus = Math.min(streak, 10) * 5; coins += bonus; }
+    const oldTitle = titleFor(Account.data.chess.rating - delta), newTitle = titleFor(Account.data.chess.rating);
+    ratingNote = `Rating ${delta >= 0 ? '+' : ''}${delta} → ${Account.data.chess.rating}${firstWin ? ' · first win bonus!' : ''}${iWon && streak >= 3 ? ` · 🔥 ${streak} in a row` : ''}${newTitle !== oldTitle && delta > 0 ? ` · new title: ${newTitle}!` : ''}`;
   } else {
     coins = draw ? 20 : iWon ? 40 : 10;
     Account.update(d => { if (draw) d.chess.draws++; else if (iWon) d.chess.wins++; else d.chess.losses++; });
@@ -581,7 +667,7 @@ function endGame(winner, reason) {
 }
 
 // ---------------- clocks (friend games)
-let clockTimer = null, lastTick = 0;
+let clockTimer = null, lastTick = 0, flagGrace = 0;
 function startClock() {
   if (!S.clocks || S.over || S.nodes.length < 3) return; // clock starts after both have moved once
   if (clockTimer) return;
@@ -589,13 +675,18 @@ function startClock() {
   clockTimer = setInterval(() => {
     const now = performance.now(), dt = (now - lastTick) / 1000; lastTick = now;
     const c = S.game.turn();
+    // in bot games nobody's clock runs while a rating cutscene plays
+    if (S.mode === 'bot' && now < S.fxBusyUntil) return;
     S.clocks[c] -= dt;
     const el = app.querySelector(`[data-clock="${c}"]`);
     if (el) { el.textContent = fmtClock(S.clocks[c]); el.classList.toggle('low', S.clocks[c] < 20); }
     if (S.clocks[c] <= 0) {
       S.clocks[c] = 0;
       if (c === S.myColor) { S.room?.send({ t: 'flag' }); endGame(c === 'w' ? 'b' : 'w', 'timeout'); }
-    }
+      else if (S.mode === 'bot') endGame(S.myColor, 'timeout');
+      // friend's clock ran out on our screen but their flag never came (tab closed, sleeping Chromebook): claim after 3 s
+      else if ((flagGrace += dt) > 3) endGame(S.myColor, 'timeout');
+    } else flagGrace = 0;
   }, 100);
 }
 function stopClock() { clearInterval(clockTimer); clockTimer = null; }
@@ -678,10 +769,14 @@ function squareAt(clientX, clientY) {
 }
 const canMove = () => S.mode !== 'menu' && !S.over && S.game.turn() === S.myColor && S.view === S.nodes.length - 1 && !(S.mode === 'friend' && !S.opp);
 
-function tryMove(from, to) {
+// premoves: while the bot thinks you can queue one move (like chess.com). It plays the instant the bot moves, if still legal.
+const canPremove = () => S.mode === 'bot' && !S.over && S.game.turn() !== S.myColor && S.view === S.nodes.length - 1;
+function setPremove(from, to) { S.premove = { from, to }; S.preSel = null; renderHighlights(); sfx.move(); }
+
+function tryMove(from, to, auto = false) {
   const legal = S.game.moves({ square: from, verbose: true }).filter(m => m.to === to);
   if (!legal.length) return false;
-  if (legal.some(m => m.promotion)) { askPromotion(from, to); return true; }
+  if (legal.some(m => m.promotion)) { if (auto) makeMove({ from, to, promotion: 'q' }, true); else askPromotion(from, to); return true; }
   makeMove({ from, to }, true);
   return true;
 }
@@ -698,20 +793,30 @@ function askPromotion(from, to) {
   p.querySelectorAll('button').forEach(b => b.onclick = () => { p.remove(); makeMove({ from, to, promotion: b.dataset.p }, true); });
 }
 
+boardEl.addEventListener('contextmenu', e => { if (S.premove || S.preSel) { e.preventDefault(); S.premove = null; S.preSel = null; renderHighlights(); } });
 boardEl.addEventListener('pointerdown', e => {
   const sq = squareAt(e.clientX, e.clientY);
   if (!sq) return;
-  if (!canMove()) return;
+  if (e.button === 2) return;
+  if (!canMove()) {
+    if (!canPremove()) return;
+    const p = S.game.get(sq);
+    if (S.preSel && S.preSel !== sq && !(p && p.color === S.myColor)) { setPremove(S.preSel, sq); return; }
+    if (p && p.color === S.myColor && S.preSel !== sq) { S.premove = null; S.preSel = sq; renderHighlights(); }
+    else { S.premove = null; S.preSel = null; renderHighlights(); }
+    return;
+  }
   const piece = S.game.get(sq);
   if (S.selected && S.selected !== sq && (!piece || piece.color !== S.myColor)) {
     if (tryMove(S.selected, sq)) return;
     S.selected = null; renderHighlights(); return;
   }
   if (piece && piece.color === S.myColor) {
+    const wasSel = S.selected === sq;
     S.selected = sq; renderHighlights();
     const el = pieceEls.find(p => p.dataset.sq === sq);
     if (el) {
-      drag = { from: sq, el, moved: false, x0: e.clientX, y0: e.clientY };
+      drag = { from: sq, el, moved: false, x0: e.clientX, y0: e.clientY, wasSel };
       boardEl.setPointerCapture(e.pointerId);
     }
   }
@@ -734,7 +839,7 @@ boardEl.addEventListener('pointerup', e => {
     d.el.classList.remove('drag');
     if (to && to !== d.from && tryMove(d.from, to)) return;
     d.el.style.transform = xyTransform(sqXY(d.from));
-  }
+  } else if (d.wasSel) { S.selected = null; renderHighlights(); } // tap a selected piece again to put it down
 });
 
 // ---------------- boot

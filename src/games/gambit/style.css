@@ -101,3 +101,14 @@ body { background: #12131a; }
   .gm { grid-template-columns: minmax(0, 1fr); --bs: min(calc(100vw - 54px), 640px); justify-items: center; }
   .side { width: 100%; max-width: 680px; max-height: none; }
 }
+
+/* premoves, best-move arrow, bot chat */
+.sq.pre::after { content: ''; position: absolute; inset: 0; background: rgba(214, 79, 79, .55); }
+.sq.presel::after { content: ''; position: absolute; inset: 0; background: rgba(214, 79, 79, .35); }
+.arrows { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 24; }
+.pbar { position: relative; }
+.bubble { position: absolute; left: 170px; top: 50%; transform: translateY(-50%); z-index: 50; max-width: min(320px, 70%); background: #f4f5f8; color: #15161c; font: 600 13.5px/1.3 var(--body); padding: 8px 12px; border-radius: 14px 14px 14px 4px; box-shadow: 0 8px 24px #0007; animation: bubIn .3s cubic-bezier(.2,1.6,.4,1); pointer-events: none; }
+.bubble.out { animation: bubOut .4s ease-in forwards; }
+@keyframes bubIn { from { transform: translateY(-50%) scale(.4); opacity: 0; } }
+@keyframes bubOut { to { transform: translateY(-70%) scale(.9); opacity: 0; } }
+.streak { color: #ffb347; font-weight: 700; }
