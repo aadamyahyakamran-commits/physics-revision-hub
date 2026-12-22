@@ -1,5 +1,5 @@
 // Sky pickups: glowing orbs floating over the middle of the map. Fly through one for a reward.
-// Each player has their own set (nothing to sync online), they come back 25 s after being taken.
+// Online, a grab is sent to everyone so the orb vanishes for them too. They come back 25 s after being taken.
 import * as THREE from 'three';
 
 export const KINDS = {
@@ -41,5 +41,7 @@ export class Pickups {
     }
     return got;
   }
+  // someone else grabbed orb i (online message)
+  take(i) { const it = this.items[i]; if (it && it.t <= 0) { it.t = RESPAWN; it.g.visible = false; } }
   reset() { for (const it of this.items) { it.t = 0; it.g.visible = true; } }
 }

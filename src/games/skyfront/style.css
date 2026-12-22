@@ -83,3 +83,14 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 6px; border-radius: 5
   animation: spd 0.25s linear infinite; }
 .speedl.od { background: repeating-conic-gradient(from 0deg at 50% 50%, #c77dff00 0deg, #c77dff00 3deg, #c77dff88 3.3deg, #c77dff00 3.6deg, #c77dff00 7.5deg); opacity: 0.35 !important; }
 @keyframes spd { 50% { transform: rotate(1.8deg) scale(1.02); } }
+/* scoreboard: hold Tab, and shown by itself for a few seconds when a round ends */
+.board { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(.96); min-width: min(560px, 92vw); padding: 14px 18px; border-radius: 12px; background: rgba(8, 12, 20, .82); border: 1px solid rgba(255,255,255,.14); color: #e8eef7; font: 13px/1.4 system-ui, sans-serif; opacity: 0; pointer-events: none; transition: opacity .15s, transform .15s; z-index: 6; }
+.board.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+.board h3 { margin: 0 0 8px; text-align: center; font-size: 16px; letter-spacing: .08em; text-transform: uppercase; }
+.board .bcols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.board h4 { margin: 0 0 4px; display: flex; justify-content: space-between; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; }
+.board .bhead { display: none; }
+.board .brow { display: grid; grid-template-columns: 1fr 28px 28px; gap: 4px; padding: 2px 4px; border-radius: 4px; }
+.board .brow span:not(:first-child) { text-align: right; opacity: .85; }
+.board .brow.me { background: rgba(255, 210, 58, .16); }
+.board .bty { color: #ff4fd8; font-size: 10px; }

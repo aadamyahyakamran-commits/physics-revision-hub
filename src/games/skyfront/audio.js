@@ -66,6 +66,11 @@ export const audio = {
   hurt() { this.burst(0.18, 600, 200, 0.6, 'noise', 1.5); this.burst(0.12, 180, 90, 0.4, 'square'); },       // something hit you
   launch() { this.burst(1.4, 300, 2000, 0.5, 'noise', 0.8); this.burst(0.5, 120, 60, 0.4, 'sawtooth'); },
   flare() { for (let i = 0; i < 4; i++) setTimeout(() => this.burst(0.12, 1800, 700, 0.18, 'noise', 2), i * 60); },
+  pickup(kind) {   // a bright little arpeggio, different per pickup
+    const notes = kind === 'overdrive' ? [392, 523, 659, 1046] : kind === 'repair' ? [523, 659, 784] : [659, 880, 1175];
+    notes.forEach((f, i) => setTimeout(() => { this.burst(0.22, f, f * 1.01, 0.13, 'triangle', 1); this.burst(0.15, f * 2, f * 2, 0.04, 'sine', 1); }, i * 70));
+  },
+  whoosh() { this.burst(0.7, 2600, 300, 0.4, 'noise', 1.2); },
   blip(f = 1200, d = 0.07, v = 0.12) { this.burst(d, f, f, v, 'sine', 1); },
   set(st) {
     if (!this.ctx) return;
