@@ -74,9 +74,10 @@ export class BotBrain {
       inp.fwd = hd > 28 ? 1 : hd < 9 ? -0.6 : 0;
       if (inp.fwd) { const f = inp.fwd > 0 ? 1 : -1; const pr = [mv.p[0] - sy * f * 1.4, mv.p[1] + 0.3, mv.p[2] - cy * f * 1.4]; if (!this.m.world.ray(pr, [0, -1, 0], 3.5)) inp.fwd = 0; }
       if (w.id === 'sniper') inp.fwd = hd < 18 ? -1 : 0;
+      if (w.melee) inp.fwd = hd > 1.6 ? 1 : 0;   // knife only (Gun Game final round): run them down
       else if (w.pellets || w.id === 'smg' || w.id === 'hornet') inp.fwd = hd > 7 ? 1 : hd < 3 ? -0.5 : 0;   // close-range guns push in
       // hurt bots back off and wiggle harder instead of standing in the open trading to the death
-      if (a.hp < 35 && hd > 4 && !w.pellets) {
+      if (a.hp < 35 && hd > 4 && !w.pellets && !w.melee) {
         inp.fwd = -1; inp.crouch = false;
         const back = [mv.p[0] + sy * 1.4, mv.p[1] + 0.3, mv.p[2] + cy * 1.4];
         if (!this.m.world.ray(back, [0, -1, 0], 3.5)) inp.fwd = 0;

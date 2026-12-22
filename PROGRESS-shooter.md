@@ -21,6 +21,7 @@ Run it: `npm install` then `npm run dev`, open http://localhost:5180/topics/fiel
 - Bots on low HP back off and strafe harder; bots sometimes flank the spot they last saw you from the side. In a 2 min bot sim this went from 41 to 55 kills, so fights happen more often
 - First blood pays +10 coins
 - End-of-match medals: Top fragger, Most damage, Sharpshooter, Untouchable, Dominator
+- New mode, Gun Game (vs bots): every kill moves you to the next gun (SMG, rifle, Triad, shotgun, LMG, DMR, sniper, revolver, Hornet, pistol), last step is the knife and a knife kill wins. Weapon switching is locked, the objective panel shows your next gun, bots climb the ladder too and charge in when they're on the knife
 
 ## Creative choices
 - Damage numbers white, headshots gold (not red, so it doesn't clash with the red kill X and hurt arcs)
@@ -31,6 +32,7 @@ Run it: `npm install` then `npm run dev`, open http://localhost:5180/topics/fiel
 
 ## Known limitations
 - Tested in a headless Chrome with a software renderer, so not on a real GPU or a Chromebook trackpad; the mouse fix is a filter, so a real flick faster than 400px in one event would also get dropped (very unlikely at normal sens)
+- Gun Game is offline only for now (not in the friends room lobby)
 - Killcam isn't a replay, it just looks at your killer if it can see them
 - No new map this round, and abilities and crates were left as they were (the crate reel was already solid)
 - Checked the Cloudflare preview in a real Chrome on an RTX GPU (loads, plays, killcam and banners work, no errors), but the window was minimised so I couldn't look at it, only check it from code

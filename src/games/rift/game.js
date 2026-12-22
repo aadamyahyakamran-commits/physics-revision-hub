@@ -7,6 +7,8 @@ import * as R3 from './rig3d.js';
 import { BotBrain } from './bot.js';
 import { snd } from './fx.js';
 
+export const GUN_LADDER = ['smg', 'rifle', 'burst', 'shotgun', 'lmg', 'dmr', 'sniper', 'revolver', 'hornet', 'pistol', 'melee'];
+
 const rand = (a, b) => a + Math.random() * (b - a);
 
 export class Actor {
@@ -40,7 +42,7 @@ export class Actor {
     if (this.rig.glb) R3.setGun(this.rig, w.id, sk?.look); else setRigGun(this.rig, w.id, sk?.look);
     this.rig.root.visible = !this.local || this.m.thirdPerson;
   }
-  switchTo(slot) { if (this.slot === slot || this.dead) return; this.slot = slot; this.reloadT = 0; this.fireCd = 0.35; this.scoped = false; this.refreshGun(); this.m.onSwitch?.(this); }
+  switchTo(slot) { if (this.slot === slot || this.dead || this.m.cfg.gun) return; this.slot = slot; this.reloadT = 0; this.fireCd = 0.35; this.scoped = false; this.refreshGun(); this.m.onSwitch?.(this); }
   startReload() {
     const w = this.weapon();
     if (w.melee || this.reloadT > 0 || this.ammo[w.id] >= w.mag) return;
@@ -74,7 +76,7 @@ export class Match {
     this.thirdPerson = false;
     for (const r of roster) this.addActor(r);
     this.me = this.actors.find(a => a.id === myId);
-    this.limit = cfg.mode === 'ffa' ? 20 : 40;
+    this.limit = cfg.gun ? GUN_LADDER.length : cfg.mode === 'ffa' ? 20 : 40;
     this.duration = cfg.duration || 480;
     for (const a of this.actors) if (a.local || (a.isBot && isAuthority)) this.respawn(a, true);
   }
@@ -107,6 +109,15 @@ export class Match {
     const p = this.spawnPoint(a);
     const yaw = Math.atan2(p[0], p[2]); // face map centre
     a.spawn([p[0] + rand(-0.5, 0.5), p[1] + 0.05, p[2] + rand(-0.5, 0.5)], yaw);
+    if (this.cfg.gun) this.applyGun(a);
+  }
+  // Gun Game: everyone climbs the same weapon ladder, one step per kill; the last step is the knife
+  applyGun(a) {
+    const step = GUN_LADDER[Math.min(a.kills, GUN_LADDER.length - 1)];
+    a.reloadT = 0; a.scoped = false; a.burstLeft = 0; a.shots = 0;
+    if (step === 'melee') { a.slot = 3; }
+    else { a.primary = step; a.ammo[step] = WEAPONS[step].mag; a.slot = 1; }
+    a.refreshGun(); this.onSwitch?.(a);
   }
 
   // ---------- shooting
@@ -277,6 +288,7 @@ export class Match {
     if (k && k !== v) {
       k.kills++; k.streak++; if (head) k.headshots++; k.med = Math.min(3, (k.med || 0) + 1);
       if (this.cfg.mode === 'tdm') this.score[k.team]++;
+      if (this.cfg.gun && !k.dead && k.kills < GUN_LADDER.length) this.applyGun(k);
     } else if (this.cfg.mode === 'tdm') this.score[v.team === 'a' ? 'b' : 'a']++;
     this.feed.unshift({ k: k?.name || '', kt: k?.team, v: v.name, vt: v.team, head, w: weapon, t: this.time, mine: k?.local || v.local });
     this.feed = this.feed.slice(0, 6);

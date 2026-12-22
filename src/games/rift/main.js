@@ -7,7 +7,7 @@ import { getQuality, getQualityName, setQuality, dropQuality, fpsWatch } from '.
 import { AGENTS, WEAPONS, PRIMARIES, SECONDARIES, MELEES, SKINS, skinById, RARITY, CRATES, rollSkin, DUPE_REFUND, MAPS, DIFFS } from './data.js';
 import { buildMap } from './maps.js';
 import { World } from './world.js';
-import { Match, makeBots } from './game.js';
+import { Match, makeBots, GUN_LADDER } from './game.js';
 import { FX, Casings, snd, audioCtx } from './fx.js';
 import { makeCharacter, setRigGun, animateRig, makeGun, makeViewmodel, tickSkins } from './models.js';
 import { skinTexture } from './textures.js';
@@ -340,7 +340,7 @@ function buildHUD() {
     <div class="tpanel comms"><span class="tag">COMMS</span><div class="nocomms">NO TRANSMISSIONS</div></div>
     <div class="compass"><div class="tape">${ticks.join('')}</div><div class="caret"></div><div class="hdg">000° N</div></div>
     <div class="top"></div>
-    <div class="tpanel obj"><span class="tag">OBJECTIVE</span><div class="oname">${tdm ? 'TEAM DEATHMATCH' : 'FREE FOR ALL'}</div><div class="orow"><span class="otext"></span><span class="oval"></span></div><div class="obar"><i></i></div></div>
+    <div class="tpanel obj"><span class="tag">OBJECTIVE</span><div class="oname">${tdm ? 'TEAM DEATHMATCH' : G.match.cfg.gun ? 'GUN GAME' : 'FREE FOR ALL'}</div><div class="orow"><span class="otext"></span><span class="oval"></span></div><div class="obar"><i></i></div></div>
     <div class="feed"></div>
     <div class="marks"></div>
     <div class="killban"><b></b><span></span></div>
@@ -476,7 +476,7 @@ function updateHUD(dt) {
       ? `<span class="tn ta">ALPHA</span><span class="sc ta">${String(m.score.a).padStart(2, '0')}</span><span class="clock">${fmtClock(left)}</span><span class="sc tb">${String(m.score.b).padStart(2, '0')}</span><span class="tn tb">BRAVO</span>`
       : `<span class="clock">${fmtClock(left)}</span>`;
     { const tdmMode = m.cfg.mode === 'tdm', mine = tdmMode ? m.score[me.team] : me.kills, best = tdmMode ? Math.max(m.score.a, m.score.b) : Math.max(...m.actors.map(a => a.kills));
-      h.querySelector('.otext').textContent = tdmMode ? 'Eliminate hostiles' : (mine >= best && mine > 0 ? 'Hold the lead' : 'Top the board');
+      h.querySelector('.otext').textContent = m.cfg.gun ? (GUN_LADDER[me.kills + 1] ? `Next: ${GUN_LADDER[me.kills + 1] === 'melee' ? 'Knife (final)' : WEAPONS[GUN_LADDER[me.kills + 1]].name}` : 'Get a knife kill to win') : tdmMode ? 'Eliminate hostiles' : (mine >= best && mine > 0 ? 'Hold the lead' : 'Top the board');
       h.querySelector('.oval').textContent = `${String(mine).padStart(2, '0')}/${m.limit}`;
       h.querySelector('.obar i').style.width = Math.min(100, mine / m.limit * 100) + '%';
       h.querySelector('.perf').textContent = `FPS ${Math.round(perfFps)}  ·  ${m.actors.length} SIGNALS  ·  ${G.room ? (G.room.transport === 'relay' ? 'LINK RELAY' : 'LINK P2P') : 'LINK LOCAL'}`; }
@@ -551,7 +551,7 @@ function showEnd() {
   won ? snd.win() : snd.lose();
   const p = document.createElement('div'); p.className = 'endscr';
   p.innerHTML = `<div class="pbox" style="width:min(780px,100%)"><h2 style="color:${won ? 'var(--lime)' : 'var(--pink)'}">${won ? 'VICTORY' : 'DEFEAT'}</h2>
-    <p style="margin:0;color:var(--dim)">${m.cfg.mode === 'tdm' ? `${m.score.a} – ${m.score.b}` : 'Free for all'} · ${me.kills} kills · ${me.deaths} deaths · <span style="color:var(--gold)">+${coins} coins</span></p>
+    <p style="margin:0;color:var(--dim)">${m.cfg.mode === 'tdm' ? `${m.score.a} – ${m.score.b}` : m.cfg.gun ? 'Gun Game' : 'Free for all'} · ${me.kills} kills · ${me.deaths} deaths · <span style="color:var(--gold)">+${coins} coins</span></p>
     ${medalsHTML(m, me)}<div class="xpbox"><div class="xprow"><b>LEVEL <span class="xplv">${lvA.lv}</span></b><span>+${xpGain} XP</span></div><div class="xpbar"><i style="width:${(lvA.into / lvA.need * 100).toFixed(1)}%"></i></div>${ups ? `<div class="lvup">LEVEL UP! Now level ${lvB.lv} · +${ups * LEVEL_COINS} coins</div>` : ''}</div>
     <div style="position:relative;min-height:220px">${scoreboardHTML().replace('class="sb"', 'class="sb" style="position:static;transform:none;width:100%"')}</div>
     <div style="display:flex;gap:8px">${G.room ? (G.room.isHost ? '<button class="btn go" id="again" style="flex:1">Back to lobby</button>' : '<span style="color:var(--dim)">Waiting for host…</span>') : '<button class="btn go" id="again" style="flex:1">Play again</button>'}<button class="btn" id="menu">Main menu</button></div></div>`;
@@ -744,7 +744,7 @@ function showMenu(tab = menu.tab) {
   const navs = [['play', 'Play', 'vs bots'], ['friends', 'Friends', 'room codes'], ['agents', 'Agents', agent.name], ['loadout', 'Loadout', WEAPONS[d.primary || 'rifle'].name], ['crates', 'Crates', `${fmt(Account.data.coins)} coins`], ['settings', 'Settings', '']];
   let body = '';
   if (tab === 'play') body = `<div class="card2">
-      <span class="lbl">Mode</span><div class="seg" data-g="mode">${[['tdm', 'Team Deathmatch'], ['ffa', 'Free for all']].map(([k, l]) => `<button data-v="${k}" class="${menu.mode === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <span class="lbl">Mode</span><div class="seg" data-g="mode">${[['tdm', 'Team Deathmatch'], ['ffa', 'Free for all'], ['gun', 'Gun Game']].map(([k, l]) => `<button data-v="${k}" class="${menu.mode === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <span class="lbl" style="margin-top:10px">Map</span><div class="seg" data-g="map">${MAPS.map(mp => `<button data-v="${mp.id}" class="${menu.map === mp.id ? 'on' : ''}">${mp.name}</button>`).join('')}</div>
       <span class="lbl" style="margin-top:10px">Bot difficulty</span><div class="seg" data-g="diff">${Object.entries(DIFFS).map(([k, v]) => `<button data-v="${k}" class="${menu.diff === k ? 'on' : ''}">${v.name}</button>`).join('')}</div>
       <span class="lbl" style="margin-top:10px">${menu.mode === 'tdm' ? 'Team size' : 'Players'}</span><div class="seg" data-g="size">${(menu.mode === 'tdm' ? [2, 3, 4, 5] : [4, 6, 8]).map(n => `<button data-v="${n}" class="${menu.size === n ? 'on' : ''}">${menu.mode === 'tdm' ? n + 'v' + n : n}</button>`).join('')}</div>
@@ -814,11 +814,12 @@ function netReload(a, on) { const w = a.weapon(); if (on && a.reloadT <= 0 && !w
 function myRosterEntry(id, team) { const d = sd(); return { id, name: Account.user?.name || 'Guest', team, agent: d.agent, primary: d.primary || 'rifle', secondary: d.secondary || 'pistol', melee: d.melee || 'knife', skins: d.equipped }; }
 function wstat(w) { return w.pellets ? `${w.pellets} pellets x ${w.dmg}, ${w.mag} shells` : `${w.dmg} dmg, ${w.burst ? w.burst + '-round burst' : w.auto ? w.rpm + ' rpm' : 'semi-auto'}, ${w.mag} rounds`; }
 function quickPlay() {
-  const cfg = { mode: menu.mode, map: menu.map, diff: menu.diff };
+  const gun = menu.mode === 'gun';
+  const cfg = { mode: gun ? 'ffa' : menu.mode, gun, map: menu.map, diff: menu.diff };
   const me = myRosterEntry('me', 'a');
   const n = menu.mode === 'tdm' ? menu.size * 2 - 1 : menu.size - 1;
   const bots = makeBots(n, i => menu.mode === 'tdm' ? (i < menu.size - 1 ? 'a' : 'b') : 'f' + i);
-  if (menu.mode === 'ffa') me.team = 'me';
+  if (menu.mode !== 'tdm') me.team = 'me';
   startMatch(cfg, [me, ...bots], 'me', true);
 }
 
