@@ -458,7 +458,7 @@ function updateHUD(dt) {
   }
   h.querySelector('.scope').style.display = me.scoped ? 'block' : 'none';
   const holoAds = (G.vmAds || 0) > 0.7 && G.vmGun?.getObjectByName('holo') && G.vm?.visible;
-  h.querySelector('.xh').style.display = me.scoped || holoAds ? 'none' : 'block';
+  h.querySelector('.xh').style.display = me.scoped || holoAds || me.dead ? 'none' : 'block';
   // dynamic crosshair gap
   const mv = me.mover;
   const gap = 4 + Math.min(14, mv.hspeed() * 0.8 + (mv.grounded ? 0 : 8) + me.shots * 0.8);
