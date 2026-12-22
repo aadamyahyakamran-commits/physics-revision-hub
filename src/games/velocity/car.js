@@ -107,6 +107,7 @@ export class CarPhysics {
     this.f = new THREE.Vector3(0, 0, 1); this.n = new THREE.Vector3(0, 1, 0);
     this.i = 0; this.grounded = true; this.airTime = 0; this.drift = 0; this.lastBoost = -9; this.time = 0;
     this.steerVis = 0; this.wheelSpin = 0; this.offTrack = false;
+    this.charge = 0; this.boostT = 0; // drift-boost: charge 0..3 while sliding, released as a speed kick
     this.place(6);
   }
   place(idx, speed = 0) {
@@ -117,7 +118,9 @@ export class CarPhysics {
     this.f.copy(t.tan[idx]);
     this.v.copy(t.tan[idx]).multiplyScalar(speed);
     this.grounded = true; this.airTime = 0; this.fallDepth = 0; this.drift = 0;
+    this.charge = 0; this.boostT = 0; this.wasDrift = false; this.slip = 0; this.slipAngle = 0;
   }
+  chargeLevel() { return this.charge >= 3 ? 3 : this.charge >= 2 ? 2 : this.charge >= 1 ? 1 : 0; }
   speed() { return this.v.length(); }
 
   nearest(from, to) {
@@ -178,13 +181,33 @@ export class CarPhysics {
       this.slip = Math.abs(lat);
       this.slipAngle = Math.atan2(lat, Math.max(1, Math.abs(fwdSpeed)));
       this.understeer = Math.min(1, Math.max(0, (this.slip - 4) / 14));
+      // drift boost: hold a real slide (button held, steering, nose angled to the travel) to charge it,
+      // let go of drift to cash it in. 3 levels like a kart mini-turbo.
+      if (drifting && input.steer && Math.abs(this.slipAngle) > 0.04 && fwdSpeed > 20) {
+        this.charge = Math.min(3.2, this.charge + dt * 1.7 * (1.1 + Math.min(1.6, Math.abs(this.slipAngle) * 4)));
+      } else if (!input.drift && this.wasDrift) {
+        const lvl = this.chargeLevel();
+        if (lvl > 0) {
+          const kick = [0, 9, 16, 25][lvl];
+          const vh = tmp.copy(this.v).addScaledVector(this.n, -this.v.dot(this.n));
+          // straighten the car out a bit and push it along its nose
+          this.v.copy(vh).lerp(tmp2.copy(this.f).multiplyScalar(vh.length()), 0.5);
+          this.v.addScaledVector(this.f, Math.min(kick, Math.max(0, 175 - Math.max(0, this.v.dot(this.f)))));
+          this.boostT = 0.5 + lvl * 0.35;
+          this.onDriftBoost?.(lvl);
+        }
+        this.charge = 0;
+      } else if (!input.drift) this.charge = Math.max(0, this.charge - dt * 4);
+      this.wasDrift = !!input.drift;
+      if (this.boostT > 0) { this.boostT -= dt; if (input.throttle) this.v.addScaledVector(this.f, 14 * dt); }
       // rolling resistance, drag and the speed you burn sliding sideways
-      this.v.multiplyScalar(1 - (0.08 + (input.throttle ? 0 : 0.3) + Math.min(0.5, Math.abs(this.slipAngle) * 0.55)) * dt * (sp < 3 && !input.throttle ? 4 : 1) - 0.00006 * sp * dt);
+      this.v.multiplyScalar(1 - (0.08 + (input.throttle ? 0 : 0.3) + Math.min(0.5, Math.abs(this.slipAngle) * 0.55) * (1 - this.drift * 0.45)) * dt * (sp < 3 && !input.throttle ? 4 : 1) - 0.00006 * sp * dt);
       // boost pads
       if (t.flags[k].boost && this.time - this.lastBoost > 0.6) {
         this.lastBoost = this.time;
         const fs = Math.max(this.v.dot(this.f), 0);
         this.v.addScaledVector(this.f, Math.min(34, Math.max(0, 158 - fs)));
+        this.boostT = Math.max(this.boostT, 0.8);
         this.onBoost?.();
       }
       // gravity along the surface + normal force check
@@ -217,7 +240,7 @@ export class CarPhysics {
       }
     } else {
       this.airTime += dt;
-      this.understeer = 0; this.slip = 0;
+      this.understeer = 0; this.slip = 0; this.charge = 0; this.wasDrift = !!input.drift;
       // air control: a little yaw, level out gently
       this.f.applyAxisAngle(this.n, -input.steer * 1.6 * dt);
       this.v.addScaledVector(G, dt);

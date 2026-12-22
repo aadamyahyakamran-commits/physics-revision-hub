@@ -13,6 +13,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { createCarFX } from './carfx.js';
+import { recordBotLap } from './autopilot.js';
 import './style.css';
 guardZoom();
 
@@ -23,6 +24,15 @@ const stage = document.createElement('div');
 stage.id = 'stage';
 document.body.appendChild(stage);
 
+// No WebGL (GPU blocked by policy, old driver): say so instead of hanging on "Loading…" forever.
+{
+  let ok = false;
+  try { const c = document.createElement('canvas'); ok = !!(c.getContext('webgl2') || c.getContext('webgl')); } catch {}
+  if (!ok) {
+    document.body.insertAdjacentHTML('beforeend', '<div style="position:fixed;inset:0;z-index:99;display:grid;place-items:center;background:#0b0c11;color:#c9cdd9;font:16px/1.6 system-ui;text-align:center;padding:24px"><div><b style="font-size:20px;color:#fff">3D graphics are turned off in this browser</b><br>This model needs WebGL. Try turning on hardware acceleration in the browser settings, or open <a style="color:#36dcff" href="../check.html">the device check</a> to see what is blocked.</div></div>');
+    throw new Error('WebGL not available');
+  }
+}
 let Q = getQuality();
 const renderer = new THREE.WebGLRenderer({ antialias: Q.antialias, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio * Q.pixelRatio, Q.maxPR));
@@ -67,6 +77,13 @@ const ov = document.createElement('div'); ov.className = 'ov dim'; stage.appendC
 
 const fmtT = ms => { if (ms == null) return '--:--.---'; const m = Math.floor(ms / 60000), s = Math.floor(ms / 1000) % 60, x = Math.floor(ms % 1000); return `${m}:${String(s).padStart(2, '0')}.${String(x).padStart(3, '0')}`; };
 
+const DRIFT_COL = ['#ffffff', '#36dcff', '#ff9a2b', '#ff2bd6'];
+function flash(color, strength = 1) {
+  const b = hud.querySelector('.boostflash'); if (!b) return;
+  b.style.boxShadow = `inset 0 0 160px 40px ${color}`; b.style.opacity = strength;
+  b.classList.add('on'); setTimeout(() => { b.classList.remove('on'); b.style.opacity = ''; }, 60);
+}
+
 // ---------------- state
 const st = {
   trackIdx: +(localStorage.getItem('vel_track') || 0),
@@ -86,7 +103,7 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
   if (e.code === 'KeyR' && st.mode === 'race') respawn();
-  if ((e.code === 'Enter' || e.code === 'Backspace') && (st.mode === 'race' || st.mode === 'done' || st.mode === 'countdown') && !st.multi) startRace();
+  if (e.code === 'Enter' && (st.mode === 'race' || st.mode === 'done' || st.mode === 'countdown') && !st.multi) startRace();
   if (e.code === 'Escape' && st.mode !== 'menu' && !st.multi) showMenu();
   if (e.code === 'KeyM') { audio.muted = !audio.muted; toast(audio.muted ? 'Sound off' : 'Sound on'); }
 });
@@ -108,16 +125,43 @@ const audio = { ctx: null, osc: null, gain: null, muted: localStorage.getItem('v
     if (this.ctx) return;
     try {
       this.ctx = new AudioContext();
+      // two detuned oscillators an octave apart through a filter that opens with the throttle
       this.osc = this.ctx.createOscillator(); this.osc.type = 'sawtooth';
-      const f = this.ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 900;
+      this.osc2 = this.ctx.createOscillator(); this.osc2.type = 'square';
+      this.filt = this.ctx.createBiquadFilter(); this.filt.type = 'lowpass'; this.filt.frequency.value = 900; this.filt.Q.value = 3;
       this.gain = this.ctx.createGain(); this.gain.gain.value = 0;
-      this.osc.connect(f).connect(this.gain).connect(this.ctx.destination); this.osc.start();
+      const g2 = this.ctx.createGain(); g2.gain.value = 0.5;
+      this.osc.connect(this.filt); this.osc2.connect(g2).connect(this.filt);
+      this.filt.connect(this.gain).connect(this.ctx.destination); this.osc.start(); this.osc2.start();
+      // wind rush that grows with speed
+      const len = this.ctx.sampleRate * 2, buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate), d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      this.noise = buf;
+      const src = this.ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+      this.windF = this.ctx.createBiquadFilter(); this.windF.type = 'bandpass'; this.windF.frequency.value = 500; this.windF.Q.value = 0.7;
+      this.wind = this.ctx.createGain(); this.wind.gain.value = 0;
+      src.connect(this.windF).connect(this.wind).connect(this.ctx.destination); src.start();
     } catch {}
   },
-  set(speed, on) {
+  set(speed, on, throttle = 1) {
     if (!this.ctx) return;
-    this.osc.frequency.setTargetAtTime(48 + speed * 2.6, this.ctx.currentTime, 0.05);
-    this.gain.gain.setTargetAtTime(this.muted || !on ? 0 : 0.045, this.ctx.currentTime, 0.1);
+    const t = this.ctx.currentTime;
+    // fake gearbox: revs climb through each gear then drop at the shift
+    const span = 26, gear = Math.min(6, Math.floor(speed / span)), frac = Math.min(1, (speed - gear * span) / span);
+    const f = 55 + gear * 9 + frac * 115 + (speed > 6 * span ? (speed - 6 * span) * 1.2 : 0);
+    if (gear !== this.gear) { this.gear = gear; this.gain.gain.setValueAtTime(this.muted || !on ? 0 : 0.02, t); }
+    this.osc.frequency.setTargetAtTime(f, t, 0.03); this.osc2.frequency.setTargetAtTime(f * 0.501, t, 0.03);
+    this.filt.frequency.setTargetAtTime(500 + throttle * 1400 + speed * 4, t, 0.08);
+    this.gain.gain.setTargetAtTime(this.muted || !on ? 0 : 0.032 + throttle * 0.02, t, 0.08);
+    this.windF.frequency.setTargetAtTime(300 + speed * 9, t, 0.1);
+    this.wind.gain.setTargetAtTime(this.muted || !on ? 0 : Math.min(0.09, Math.max(0, speed - 30) * 0.0009), t, 0.15);
+  },
+  whoosh(vol = 0.25, dur = 0.7) {
+    if (!this.ctx || this.muted || !this.noise) return;
+    const t = this.ctx.currentTime, src = this.ctx.createBufferSource(); src.buffer = this.noise;
+    const f = this.ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.2; f.frequency.setValueAtTime(400, t); f.frequency.exponentialRampToValueAtTime(3200, t + dur * 0.6);
+    const g = this.ctx.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    src.connect(f).connect(g).connect(this.ctx.destination); src.start(t); src.stop(t + dur);
   },
   squeal(level) {
     if (!this.ctx) return;
@@ -207,7 +251,12 @@ function loadTrack() {
   st.ghostModel.visible = false;
   scene.add(st.ghostModel);
   st.phys = new CarPhysics(st.track);
-  st.phys.onBoost = () => { audio.blip(520, 0.25, 0.1, 'sawtooth'); const b = hud.querySelector('.boostflash'); if (b) { b.classList.add('on'); setTimeout(() => b.classList.remove('on'), 60); } };
+  st.phys.onBoost = () => { audio.blip(520, 0.25, 0.1, 'sawtooth'); audio.whoosh(0.2, 0.6); flash('#ff9a00aa'); st.fovKick = 8; };
+  st.phys.onDriftBoost = lvl => {
+    audio.whoosh(0.12 + lvl * 0.08, 0.5 + lvl * 0.2); audio.blip([0, 520, 660, 880][lvl], 0.18, 0.1, 'square');
+    flash(DRIFT_COL[lvl] + 'aa', 0.5 + lvl * 0.2); st.fovKick = 4 + lvl * 3;
+    const el = hud.querySelector('#dpop'); if (el) { el.textContent = ['', 'BOOST', 'SUPER BOOST', 'ULTRA BOOST'][lvl]; el.style.color = DRIFT_COL[lvl]; el.classList.remove('show'); void el.offsetWidth; el.classList.add('show'); }
+  };
   st.phys.onLand = v => { if (v > 6) audio.blip(90, 0.2, 0.25, 'sine'); };
   st.phys.onWall = v => { if (v > 4) audio.blip(140, 0.12, 0.12, 'square'); };
   // remote players
@@ -216,9 +265,42 @@ function loadTrack() {
   placeCamera(true);
 }
 
+const rivalCache = {};
 function ghostKey() { return `vel_ghost_${Account.user?.uid}_${st.track.def.id}`; }
 function loadGhost() {
-  try { const g = JSON.parse(localStorage.getItem(ghostKey()) || 'null'); st.ghost = g; } catch { st.ghost = null; }
+  try { const g = JSON.parse(localStorage.getItem(ghostKey()) || 'null'); st.ghost = Array.isArray(g) && g.length > 2 ? g : null; } catch { st.ghost = null; }
+  st.ghostProg = null; st.ghostIsRival = false;
+  // no PB yet: race the autopilot's lap instead, so the first run on a track has someone to chase
+  if (!st.ghost) {
+    const id = st.track.def.id;
+    if (!(id in rivalCache)) { try { rivalCache[id] = recordBotLap(st.track, { drift: false })?.rec || null; } catch { rivalCache[id] = null; } }
+    st.ghost = rivalCache[id]; st.ghostIsRival = !!st.ghost;
+  }
+  if (!st.ghost) return;
+  // where along the track the PB ghost was at each sample (monotonic, so respawns don't go backwards)
+  const t = st.track, idx = [], ms = [];
+  let k = 6, best = 0;
+  for (const s of st.ghost) {
+    let bi = k, bd = Infinity;
+    for (let j = Math.max(0, k - 40); j <= Math.min(t.N, k + 600); j += 2) {
+      const p = t.pos[j], d = (p.x - s[1]) ** 2 + (p.y - s[2]) ** 2 + (p.z - s[3]) ** 2;
+      if (d < bd) { bd = d; bi = j; }
+    }
+    if (bd < 400) k = bi;
+    best = Math.max(best, k);
+    idx.push(best); ms.push(s[0]);
+  }
+  st.ghostProg = { idx, ms };
+}
+function ghostMsAt(i) {
+  const g = st.ghostProg; if (!g) return null;
+  const { idx, ms } = g;
+  if (i <= idx[0]) return ms[0];
+  if (i >= idx[idx.length - 1]) return null;
+  let lo = 0, hi = idx.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (idx[m] < i) lo = m; else hi = m; }
+  const f = idx[hi] > idx[lo] ? (i - idx[lo]) / (idx[hi] - idx[lo]) : 0;
+  return ms[lo] + (ms[hi] - ms[lo]) * f;
 }
 
 // ---------------- race flow
@@ -232,9 +314,9 @@ function startRace() {
   loadGhost();
   st.ghostModel.visible = !!st.ghost && !st.multi;
   const touchUI = ('ontouchstart' in window) ? `<div class="touch" style="left:18px"><button data-t="l">◀</button><button data-t="r">▶</button></div><div class="touch" style="right:18px;bottom:110px"><button data-t="b">▼</button><button data-t="g">▲</button></div>` : '';
-  hud.innerHTML = `<div class="speedlines"></div><div class="boostflash"></div><div class="timer" id="tm">0:00.000</div><div class="target" id="tgt"></div><div class="cpinfo" id="cp"></div><div class="split" id="split"></div>
-    <div class="speedo"><b id="spd">0</b><span>km/h</span></div><div class="count" id="cd"></div>
-    <div class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> drive · <kbd>Space</kbd> drift · <kbd>R</kbd> checkpoint${st.multi ? '' : ' · <kbd>Enter</kbd> restart · <kbd>Esc</kbd> menu'}</div>
+  hud.innerHTML = `<div class="speedlines"></div><div class="boostflash"></div><div class="timer" id="tm">0:00.000</div><div class="delta" id="dl"></div><div class="dpop" id="dpop"></div><div class="target" id="tgt"></div><div class="cpinfo" id="cp"></div><div class="split" id="split"></div>
+    <div class="speedo"><div class="dmeter" id="dm"><i></i><i></i><i></i></div><b id="spd">0</b><span>km/h</span></div><div class="count" id="cd"></div>
+    <div class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> drive ·  <kbd>Space</kbd> hold to drift, let go to boost · <kbd>R</kbd> checkpoint${st.multi ? '' : ' · <kbd>Enter</kbd> restart · <kbd>Esc</kbd> menu'}</div>
     ${st.multi ? '<div class="standings" id="stnd"></div>' : ''}${touchUI}`;
   hud.querySelectorAll('[data-t]').forEach(b => {
     const k = b.dataset.t;
@@ -256,6 +338,8 @@ function respawn() {
   const idx = st.lastCp;
   st.phys.place(idx, st.cpSpeed);
   st.carFX?.reset();
+  syncCarModel(0); placeCamera(true);
+  flash('#ffffff', 0.35);
   audio.blip(300, 0.15, 0.1);
 }
 
@@ -426,9 +510,15 @@ function placeCamera(snap, dt = 0.016) {
   camPos.copy(ph.p).add(camOff); camLook.copy(ph.p).add(lookOff);
   camera.position.copy(camPos); camera.up.copy(camUp); camera.lookAt(camLook);
   // above ~300 km/h the camera starts to shake
-  const shake = Math.max(0, sp - 80) * 0.0016;
-  if (shake > 0 && st.mode === 'race') { camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; camera.rotation.z += (Math.random() - 0.5) * shake * 0.05; }
-  const fov = 70 + Math.min(32, sp * 0.26);
+  // high-speed rumble: smooth layered sines instead of per-frame random jitter (which looked like a glitch)
+  const shake = (Math.max(0, sp - 90) * 0.0011 + (ph.boostT > 0 ? 0.03 : 0)) * (ph.grounded ? 1 : 0.3);
+  if (shake > 0 && st.mode === 'race') {
+    const t = performance.now() / 1000;
+    camera.position.addScaledVector(camUp, (Math.sin(t * 31) + Math.sin(t * 47.3) * 0.6) * shake);
+    camera.rotateZ((Math.sin(t * 23.7) + Math.sin(t * 41.1) * 0.5) * shake * 0.04);
+  }
+  st.fovKick = Math.max(0, (st.fovKick || 0) - dt * 18);
+  const fov = 70 + Math.min(32, sp * 0.24) + (ph.boostT > 0 ? 6 : 0) + st.fovKick;
   if (Math.abs(camera.fov - fov) > 0.1) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 5); camera.updateProjectionMatrix(); }
   // shadow follows car
   const sun = st.world?.sun;
@@ -438,7 +528,7 @@ function placeCamera(snap, dt = 0.016) {
 // ---------------- main loop
 let last = performance.now(), acc = 0, netT = 0;
 const STEP = 1 / 120;
-const watch = fpsWatch(Q, () => { dropQuality(); toast('Switched graphics to Low for smoother play'); Q = getQuality(); renderer.setPixelRatio(Math.min(devicePixelRatio * Q.pixelRatio, Q.maxPR)); });
+const watch = fpsWatch(Q, () => { dropQuality(); toast('Switched graphics to Low for smoother play'); Q = getQuality(); renderer.setPixelRatio(Math.min(devicePixelRatio * Q.pixelRatio, Q.maxPR)); composer = null; speedPass = null; renderer.shadowMap.enabled = false; });
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
@@ -496,7 +586,18 @@ function frame(now) {
     }
     const tm = hud.querySelector('#tm'); if (tm) tm.textContent = fmtT(st.raceMs);
     const spd = hud.querySelector('#spd'); if (spd) spd.textContent = Math.round(st.phys.speed() * 3.6);
-    audio.set(st.phys.speed(), st.mode === 'race');
+    const dm = hud.querySelector('#dm');
+    if (dm) {
+      const c = st.phys.charge, lvl = st.phys.chargeLevel();
+      dm.classList.toggle('on', c > 0.05);
+      dm.querySelectorAll('i').forEach((el, n) => { const f = Math.max(0, Math.min(1, c - n)); el.style.setProperty('--f', f); el.style.setProperty('--c', DRIFT_COL[Math.max(1, lvl)]); });
+    }
+    const dl = hud.querySelector('#dl');
+    if (dl && st.mode === 'race' && st.ghostProg) {
+      const gm = ghostMsAt(st.phys.i);
+      if (gm != null && st.raceMs > 1500) { const d = st.raceMs - gm; dl.textContent = `${st.ghostIsRival ? 'RIVAL' : 'PB'} ${d <= 0 ? '−' : '+'}${(Math.abs(d) / 1000).toFixed(2)}`; dl.style.color = d <= 0 ? '#7dff8a' : '#ff6b6b'; }
+    } else if (dl && st.mode !== 'race') dl.textContent = '';
+    audio.set(st.phys.speed(), st.mode === 'race', st.mode === 'race' ? inp.throttle : 0);
     audio.squeal(st.mode === 'race' && st.phys.grounded ? Math.max(st.phys.understeer || 0, Math.min(1, ((st.phys.slip || 0) - 3) / 8), st.phys.drift > 0.5 ? 0.6 : 0) : 0);
   } else audio.set(0, false);
   syncCarModel(dt);
