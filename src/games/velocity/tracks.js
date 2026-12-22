@@ -121,7 +121,7 @@ export const nextMedal = (def, ms) => { const have = medalFor(def, ms); const i 
 // ---- dense sampling with frames
 export function buildTrack(def) {
   const t = new Turtle(def.width || 12, def.scale || 1.8);
-  def.build(t);
+  def.build(t); t.straight(130, 0, { run: true });   // run-off past the line, so finishing isn't a cliff edge
   const ctrl = t.pts;
   const curve = new THREE.CatmullRomCurve3(ctrl.map(c => c.p), false, 'centripetal');
   curve.arcLengthDivisions = ctrl.length * 10;
@@ -169,14 +169,19 @@ export function buildTrack(def) {
     const ds = SP * (Math.min(tan.length - 1, i + 2) - Math.max(0, i - 2));
     return b.clone().sub(a).dot(up[i]) / ds;
   });
+  // signed sideways curvature (+ = bends right), for corner signs, rails and the rivals' racing line
+  const kh = new Float32Array(N + 1); for (let i = 0; i <= N; i++) { const a = Math.max(0, i - 8), b = Math.min(N, i + 8); kh[i] = flags[i].loop || flags[i].gap ? 0 : tan[b].clone().sub(tan[a]).dot(right[i]) / ((b - a) * SP); }
+  // guard rails round the corners on everything but the Hard tracks, and all along the run-off
+  { const w = new Uint8Array(N + 1); if (def.diff !== 'Hard') for (let i = 0; i <= N; i++) if (Math.abs(kh[i]) > 0.004) for (let k = Math.max(0, i - 14); k <= Math.min(N, i + 14); k++) w[k] = 1; for (let i = 0; i <= N; i++) if ((w[i] || flags[i].run) && !flags[i].gap) flags[i] = { ...flags[i], wall: true }; }
+  let NF = flags.findIndex(f => f.run); if (NF < 0) NF = N; const raceLen = NF * SP;
   // checkpoints every ~1/5 of the track, finish at the end
   const cps = [];
-  const nCp = Math.max(3, Math.round(length / 220));
+  const nCp = Math.max(3, Math.round(raceLen / 220));
   for (let k = 1; k < nCp; k++) {
-    let idx = Math.round((k / nCp) * N);
+    let idx = Math.round((k / nCp) * NF);
     while (idx < N && (flags[idx].gap || flags[idx].loop)) idx++;
     cps.push(idx);
   }
   let minY = Infinity; for (const p of pos) minY = Math.min(minY, p.y);
-  return { def, pos, tan, right, up, width, flags, dist, kappa, length, N, SP, cps, finish: N - 8, minY };
+  return { def, pos, tan, right, up, width, flags, dist, kappa, length: raceLen, N, SP, cps, finish: NF - 8, minY, kh };
 }

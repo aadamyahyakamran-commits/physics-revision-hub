@@ -14,7 +14,7 @@ import { AIRCRAFT, ORDER, TEAM, MSL, WORLD_SEATS, WORLD_HUMANS, ROUND_KILLS } fr
 import { Flight, steerTo } from './flight.js';
 import { buildWorld } from './world.js';
 import { loadJets, makePlane, animatePlane } from './planes.js';
-import { Particles } from './fxgpu.js';
+import { Particles } from '../../core/fxgpu.js';
 import { Guns, solveLead } from './guns.js';
 import { Missiles } from './missiles.js';
 import { Pilot } from './ai.js';

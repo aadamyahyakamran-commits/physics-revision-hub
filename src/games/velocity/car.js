@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeParts, mergedMaterial } from '../../core/merge.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 let carGLTF = null;
@@ -7,31 +8,27 @@ export async function loadCar() {
   try { carGLTF = await new GLTFLoader().loadAsync(new URL('../models/car.glb', location.href).href); return true; }
   catch (e) { console.warn('car model failed, using fallback', e); return false; }
 }
-function makeGLBCar(color, ghost) {
-  const root = carGLTF.scene.clone(true);
-  const car = new THREE.Group();
-  root.traverse(o => {
-    if (!o.isMesh) return;
-    const mats = (Array.isArray(o.material) ? o.material : [o.material]).map(m => {
-      const c = m.clone();
-      if (m.name === 'CarPaint') { c.color.set(color); c.metalness = 0.55; c.roughness = 0.28; c.envMapIntensity = 1.4; }
-      if (m.name === 'CarHead' || m.name === 'CarTail') { c.toneMapped = false; c.emissiveIntensity = 3; }
-      if (ghost) { c.transparent = true; c.opacity = 0.4; c.depthWrite = false; }
-      return c;
+// Every car is one merged body mesh plus four wheels: five draw calls instead of thirty-odd.
+const rigCache = new Map(); let rigMat = null;
+export function makeCarModel(color = 0xc6ff2e, { ghost = false } = {}) {
+  let R = rigCache.get(color);
+  if (!R) {
+    const src = carGLTF ? carGLTF.scene.clone(true) : fallbackCar(color), body = [], wheels = []; src.updateMatrixWorld(true);
+    const hub = o => { let r = null; for (; o; o = o.parent) if (/wheel/i.test(o.name)) r = o; return r; };
+    const surf = m => ({ color: m.name === 'CarPaint' ? new THREE.Color(color) : m.color, rough: m.name === 'CarPaint' ? 0.24 : Math.max(0.08, m.roughness ?? 0.6), metal: m.name === 'CarPaint' ? 0.35 : m.metalness ?? 0, glow: m.name === 'CarHead' ? 5 : m.name === 'CarTail' ? 3.2 : m.emissive?.getHex() ? 1.5 : 0 });
+    src.traverse(o => {
+      if (!o.isMesh) return; const h = hub(o), ms = Array.isArray(o.material) ? o.material : [o.material], part = { geometry: o.geometry, matrix: o.matrixWorld.clone(), multi: ms.length > 1, surf: i => surf(ms[i] || ms[0]) };
+      if (!h) { body.push(part); return; }
+      let w = wheels.find(q => q.h === h); if (!w) { const c = new THREE.Vector3().setFromMatrixPosition(h.matrixWorld); wheels.push(w = { h, c, front: /F[LR]$/.test(h.name), parts: [] }); }
+      part.matrix.premultiply(new THREE.Matrix4().makeTranslation(-w.c.x, -w.c.y, -w.c.z)); w.parts.push(part);
     });
-    o.material = Array.isArray(o.material) ? mats : mats[0];
-    o.castShadow = !ghost;
-  });
-  car.add(root);
-  const wheels = [];
-  for (const n of ['FL', 'FR', 'RL', 'RR']) {
-    const w = root.getObjectByName('CAR_wheel' + n);
-    if (!w) continue;
-    const pivot = new THREE.Group(); pivot.position.copy(w.position);
-    root.add(pivot); w.position.set(0, 0, 0); pivot.add(w);
-    wheels.push({ pivot, spin: w, front: n[0] === 'F' });
+    R = { body: mergeParts(body), wheels: wheels.map(w => ({ g: mergeParts(w.parts), c: w.c, front: w.front })) }; rigCache.set(color, R);
   }
-  car.userData.wheels = wheels;
+  let mat = rigMat ||= mergedMaterial(0);
+  if (ghost) { mat = mergedMaterial(0); mat.transparent = true; mat.opacity = 0.35; mat.depthWrite = false; }
+  const car = new THREE.Group(), hull = new THREE.Group(); car.add(hull); const mk = g => { const m = new THREE.Mesh(g, mat); m.frustumCulled = false; if (!ghost) m.layers.enable(1); return m; };
+  hull.add(mk(R.body)); car.userData.hull = hull;
+  car.userData.wheels = R.wheels.map(w => { const pivot = new THREE.Group(), spin = mk(w.g); pivot.position.copy(w.c); pivot.add(spin); car.add(pivot); return { pivot, spin, front: w.front }; });
   return car;
 }
 
@@ -45,8 +42,7 @@ export const CAR_COLORS = [
 ];
 
 // Stylised low-poly racer built from extruded profiles.
-export function makeCarModel(color = 0xc6ff2e, { ghost = false } = {}) {
-  if (carGLTF) return makeGLBCar(color, ghost);
+function fallbackCar(color, ghost = false) {
   const car = new THREE.Group();
   const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.35, transparent: ghost, opacity: ghost ? 0.45 : 1 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x15171d, roughness: 0.6, transparent: ghost, opacity: ghost ? 0.4 : 1 });
@@ -86,7 +82,7 @@ export function makeCarModel(color = 0xc6ff2e, { ghost = false } = {}) {
   const rimMat = new THREE.MeshStandardMaterial({ color: 0xd9dde6, metalness: 0.8, roughness: 0.3, transparent: ghost, opacity: ghost ? 0.4 : 1 });
   const wheels = [];
   for (const [x, z, front] of [[-0.98, 1.35, 1], [0.98, 1.35, 1], [-0.98, -1.4, 0], [0.98, -1.4, 0]]) {
-    const pivot = new THREE.Group(); pivot.position.set(x, 0.42, z);
+    const pivot = new THREE.Group(); pivot.name = 'wheel' + (front ? 'F' : 'R') + (x < 0 ? 'L' : 'R'); pivot.position.set(x, 0.42, z);
     const spin = new THREE.Group();
     spin.add(new THREE.Mesh(tyre, dark), new THREE.Mesh(rim, rimMat));
     pivot.add(spin); car.add(pivot);
@@ -164,7 +160,8 @@ export class CarPhysics {
       }
       this.steerVis += (input.steer - this.steerVis) * Math.min(1, dt * 10);
       // engine / brakes
-      const vmax = 122;
+      const vmax = input.nitro ? 142 : 122;
+      if (input.nitro || this.tow > 0) this.v.addScaledVector(this.f, ((input.nitro ? 30 : 0) + (this.tow || 0) * 9) * Math.max(0, 1 - fwdSpeed / 150) * dt);
       if (input.throttle > 0) this.v.addScaledVector(this.f, input.throttle * 34 * Math.max(0.05, 1 - fwdSpeed / vmax) * dt);
       if (input.brake > 0) {
         if (fwdSpeed > 1) this.v.addScaledVector(this.f, -72 * dt);
@@ -203,7 +200,7 @@ export class CarPhysics {
         const s = Math.sign(L.d), R = t.right[k2];
         this.p.addScaledVector(R, -(Math.abs(L.d) - (hw - 1.0)) * s);
         const vl = this.v.dot(R);
-        if (vl * s > 0) { this.v.addScaledVector(R, -vl * 1.5); this.v.multiplyScalar(0.95); this.onWall?.(Math.abs(vl)); }
+        if (vl * s > 0) { this.v.addScaledVector(R, -vl * 1.5); this.v.multiplyScalar(0.95); this.onWall?.(Math.abs(vl), s); }
       }
       const onRoad = Math.abs(this.local(k2).d) <= hw + 0.35 && !t.flags[k2].gap;
       if (!onRoad || normalForce < -2 || L.h > 0.9) {

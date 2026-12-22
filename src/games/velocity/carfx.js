@@ -1,92 +1,43 @@
-// Per-car effects for the night city: neon underglow, headlights, tail-light trails and tyre smoke.
+// What cars leave behind: tail-light ribbons, tyre smoke, wet-road spray, sparks and nitro flame, for the
+// player and every rival through one shared GPU particle system and one shared set of light halos.
 import * as THREE from 'three';
+import { Particles } from '../../core/fxgpu.js';
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _v = new THREE.Vector3();
+const halo = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), q = g.createRadialGradient(32, 32, 0, 32, 32, 32); q.addColorStop(0, '#fff'); q.addColorStop(0.15, 'rgba(255,255,255,.5)'); q.addColorStop(0.5, 'rgba(255,255,255,.09)'); q.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = q; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+const flameG = new THREE.ConeGeometry(0.16, 1, 10, 1, true); flameG.translate(0, 0.5, 0); flameG.rotateX(-Math.PI / 2);
+const flameM = () => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { t: { value: 0 } }, vertexShader: 'varying float l; void main(){ l = -position.z; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: 'uniform float t; varying float l; void main(){ float d = 0.7 + 0.3 * sin(l * 26.0 - t * 60.0); vec3 c = mix(vec3(0.7, 0.9, 1.0), vec3(0.15, 0.35, 1.0), l) * d * 4.0 * (1.0 - l); gl_FragColor = vec4(c, 1.0); }' });
 
-function glowTex() {
-  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
-  const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.4, 'rgba(255,255,255,0.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
-  const t = new THREE.CanvasTexture(c); return t;
-}
-const GLOW = glowTex();
-
-export function createCarFX(scene, model, color, quality) {
-  const col = new THREE.Color(color);
-  const root = new THREE.Group(); scene.add(root);
-  const lvl = quality.level;
-
-  // underglow pad (child of the car so it follows exactly)
-  const pad = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 5.6), new THREE.MeshBasicMaterial({ map: GLOW, color: col.clone().multiplyScalar(0.9), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
-  pad.rotation.x = -Math.PI / 2; pad.position.y = 0.06; model.add(pad);
-  let under = null, head = null;
-  if (lvl !== 'low') {
-    under = new THREE.PointLight(col, 14, 10, 2); under.position.set(0, 0.4, 0); model.add(under);
-    head = new THREE.SpotLight(0xdfe8ff, 500, 110, 0.42, 0.65, 1.6); head.position.set(0, 0.8, 2.0);
-    head.target.position.set(0, -1.5, 30); model.add(head, head.target);
+export class CarFX {
+  constructor(scene, low, wet) {
+    this.scene = scene; this.low = low; this.wet = wet; this.P = new Particles(scene, low ? 1800 : 5000); this.cars = []; this.root = new THREE.Group(); scene.add(this.root);
+    const n = 32, g = this.hg = new THREE.BufferGeometry(); this.hp = new Float32Array(n * 3); this.hc = new Float32Array(n * 3); g.setAttribute('position', new THREE.BufferAttribute(this.hp, 3)); g.setAttribute('color', new THREE.BufferAttribute(this.hc, 3));
+    this.halos = new THREE.Points(g, new THREE.PointsMaterial({ map: halo, size: 1.9, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); this.halos.frustumCulled = false; this.halos.renderOrder = 6; this.halos.layers.enable(1); this.root.add(this.halos);
   }
-
-  // tail-light trails: two ribbons that remember where the tail lights were
-  const TN = lvl === 'low' ? 8 : 14;
-  const trails = [-0.7, 0.7].map(x => {
-    const pos = new Float32Array(TN * 2 * 3), colr = new Float32Array(TN * 2 * 3), idx = [];
-    for (let i = 0; i < TN - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(colr, 3)); g.setIndex(idx);
-    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false }));
-    m.frustumCulled = false; root.add(m);
-    return { x, pts: [], m, pos, colr };
-  });
-
-  // tyre smoke: points with per-particle size and alpha
-  const SN = lvl === 'low' ? 60 : 220;
-  const sp = new Float32Array(SN * 3), sa = new Float32Array(SN), ss = new Float32Array(SN);
-  const parts = Array.from({ length: SN }, () => ({ life: 0, v: new THREE.Vector3(), p: new THREE.Vector3(), size: 1 }));
-  const sg = new THREE.BufferGeometry();
-  sg.setAttribute('position', new THREE.BufferAttribute(sp, 3)); sg.setAttribute('aAlpha', new THREE.BufferAttribute(sa, 1)); sg.setAttribute('aSize', new THREE.BufferAttribute(ss, 1));
-  const smokeMat = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false,
-    uniforms: { map: { value: GLOW }, tint: { value: new THREE.Color(0x8c86a8).lerp(col, 0.2) }, scale: { value: 170 } },
-    vertexShader: 'attribute float aAlpha; attribute float aSize; varying float vA; uniform float scale; void main(){ vA = aAlpha; vec4 mv = modelViewMatrix * vec4(position,1.); gl_PointSize = aSize * scale / -mv.z; gl_Position = projectionMatrix * mv; }',
-    fragmentShader: 'uniform sampler2D map; uniform vec3 tint; varying float vA; void main(){ float a = texture2D(map, gl_PointCoord).a * vA; if (a < 0.01) discard; gl_FragColor = vec4(tint, a * 0.22); }',
-  });
-  const smoke = new THREE.Points(sg, smokeMat); smoke.frustumCulled = false; root.add(smoke);
-  let si = 0;
-
-  const tmp = new THREE.Vector3(), up = new THREE.Vector3();
-  function update(ph, dt, racing) {
-    model.updateMatrixWorld();
-    const sp2 = ph.speed();
-    // trails
-    up.set(0, 1, 0).applyQuaternion(model.quaternion);
-    for (const tr of trails) {
-      tmp.set(tr.x, 0.72, -2.25).applyMatrix4(model.matrixWorld);
-      tr.pts.unshift(tmp.clone()); if (tr.pts.length > TN) tr.pts.pop();
-      const k = Math.min(1, Math.max(0, (sp2 - 25) / 45));
-      for (let i = 0; i < TN; i++) {
-        const p = tr.pts[Math.min(i, tr.pts.length - 1)];
-        const w = 0.09 * (1 - i / TN);
-        tr.pos.set([p.x + up.x * w, p.y + up.y * w, p.z + up.z * w, p.x - up.x * w, p.y - up.y * w, p.z - up.z * w], i * 6);
-        const f = (1 - i / TN) * k * 2.6;
-        tr.colr.set([f, f * 0.08, f * 0.15, f, f * 0.08, f * 0.15], i * 6);
-      }
-      tr.m.geometry.attributes.position.needsUpdate = tr.m.geometry.attributes.color.needsUpdate = true;
-    }
-    // smoke when sliding or drifting
-    const slide = racing && ph.grounded ? Math.max(0, ((ph.slip || 0) - 5) / 10) + (ph.drift > 0.5 ? 0.6 : 0) : 0;
-    const emit = Math.min(1.5, slide) * (lvl === 'low' ? 40 : 160) * dt;
-    for (let e = 0; e < emit; e++) {
-      const P = parts[si]; si = (si + 1) % SN;
-      tmp.set(Math.random() < 0.5 ? -0.95 : 0.95, 0.35, -1.4).applyMatrix4(model.matrixWorld);
-      P.p.copy(tmp); P.v.set((Math.random() - 0.5) * 3, 1 + Math.random() * 2, (Math.random() - 0.5) * 3).addScaledVector(ph.v, 0.15);
-      P.life = 1; P.size = 0.8 + Math.random() * 0.8;
-    }
-    for (let i = 0; i < SN; i++) {
-      const P = parts[i];
-      if (P.life > 0) { P.life -= dt * 0.9; P.p.addScaledVector(P.v, dt); P.v.multiplyScalar(1 - dt * 1.5); P.size += dt * 3.5; }
-      sp[i * 3] = P.p.x; sp[i * 3 + 1] = P.p.y; sp[i * 3 + 2] = P.p.z; sa[i] = Math.max(0, P.life); ss[i] = P.size;
-    }
-    sg.attributes.position.needsUpdate = sg.attributes.aAlpha.needsUpdate = sg.attributes.aSize.needsUpdate = true;
-    if (under) under.intensity = 14 + Math.sin(performance.now() / 90) * 1.5;
+  // c: { model, pos, fwd, up, vel(), speed, slide 0-1, nitro, brake, main }
+  add(c) {
+    const TN = this.low ? 10 : 16, pos = new Float32Array(TN * 12), col = new Float32Array(TN * 12), idx = [], flames = []; for (let r = 0; r < 2; r++) for (let i = 0; i < TN - 1; i++) { const a = (r * TN + i) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(idx);
+    c.TN = TN; c.trail = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide })); c.trail.frustumCulled = false; c.fresh = true; this.root.add(c.trail);
+    const m = flameM(); for (const x of [-0.22, 0.22]) { const f = new THREE.Mesh(flameG, m); f.position.set(x, 0.435, -2.28); f.visible = false; f.frustumCulled = false; c.model.add(f); flames.push(f); } c.flames = flames; this.cars.push(c); return c;
   }
-  function reset() { for (const tr of trails) tr.pts.length = 0; for (const P of parts) P.life = 0; }
-  function dispose() { scene.remove(root); model.remove(pad); if (under) model.remove(under); if (head) model.remove(head, head.target); }
-  return { update, reset, dispose };
+  clear() { for (const c of this.cars) { this.root.remove(c.trail); c.trail.geometry.dispose(); c.trail.material.dispose(); for (const f of c.flames) c.model.remove(f); } this.cars.length = 0; }
+  update(dt, t, camera, sc) {
+    let h = 0; const HP = this.hp, HC = this.hc;
+    for (const c of this.cars) {
+      const M = c.model.matrixWorld; c.model.updateMatrixWorld(); const far = camera.position.distanceToSquared(c.model.position) > 120 * 120, sp = c.speed, k = Math.min(1, Math.max(0, (sp - 18) / 50)) * (c.brake ? 1.5 : 1), TN = c.TN, A = c.trail.geometry.attributes, p = A.position.array, q = A.color.array; c.trail.visible = c.model.visible && k > 0.02;
+      if (c.trail.visible) for (let r = 0; r < 2; r++) {
+        const o = r * TN * 6; _a.set(r ? 0.74 : -0.74, 0.66, -2.25).applyMatrix4(M); if (c.fresh) for (let i = 0; i < TN; i++) for (let z = 0; z < 6; z += 3) p.set([_a.x, _a.y, _a.z], o + i * 6 + z);
+        p.copyWithin(o + 6, o, o + (TN - 1) * 6); const w = 0.05; p[o] = _a.x + c.up.x * w; p[o + 1] = _a.y + c.up.y * w; p[o + 2] = _a.z + c.up.z * w; p[o + 3] = _a.x - c.up.x * w; p[o + 4] = _a.y - c.up.y * w; p[o + 5] = _a.z - c.up.z * w;
+        for (let i = 0; i < TN; i++) { const f = (1 - i / (TN - 1)) ** 2 * k * 1.7; for (let z = 0; z < 6; z += 3) { q[o + i * 6 + z] = f; q[o + i * 6 + z + 1] = f * 0.05; q[o + i * 6 + z + 2] = f * 0.09; } }
+      } c.fresh = !c.trail.visible; A.position.needsUpdate = A.color.needsUpdate = true;
+      if (c.model.visible) for (const [x, y, z, r, g, b] of [[-0.72, 0.66, -2.3, 1, 0.05, 0.06], [0.72, 0.66, -2.3, 1, 0.05, 0.06], [-0.66, 0.51, 2.16, 0.9, 0.95, 1], [0.66, 0.51, 2.16, 0.9, 0.95, 1]]) { if (h >= 32) break; _a.set(x, y, z).applyMatrix4(M); const f = z < 0 ? (c.brake ? 0.9 : 0.32) : 0.8; HP[h * 3] = _a.x; HP[h * 3 + 1] = _a.y; HP[h * 3 + 2] = _a.z; HC[h * 3] = r * f; HC[h * 3 + 1] = g * f; HC[h * 3 + 2] = b * f; h++; }
+      const nit = c.nitro && c.model.visible; for (const f of c.flames) { f.visible = !!nit; if (nit) { f.scale.set(1, 1, 1.3 + Math.random() * 0.7); f.material.uniforms.t.value = t; } }
+      if (far || !c.model.visible) continue; c.vel(_v);
+      const slide = c.slide || 0; if (slide > 0.05) { c.sm = (c.sm || 0) + dt * (this.low ? 34 : 90) * Math.min(1, slide + 0.25); while (c.sm > 1) { c.sm--; _a.set(Math.random() < 0.5 ? -0.95 : 0.95, 0.18, -1.45).applyMatrix4(M).addScaledVector(_v, -dt * Math.random()); this.P.emit(_a, _b.copy(_v).multiplyScalar(0.25).add({ x: (Math.random() - 0.5) * 2, y: 1.2, z: (Math.random() - 0.5) * 2 }), { size: 0.9 + Math.random() * 0.6, life: 0.9 + Math.random() * 0.6, grow: 4.2, r: 0.42, g: 0.42, b: 0.47, a: 0.20 + slide * 0.18 }); } }
+      if (this.wet > 0.8 && sp > 25 && c.ground !== false) { c.sp = (c.sp || 0) + dt * (this.low ? 26 : 70) * Math.min(1, sp / 80); while (c.sp > 1) { c.sp--; _a.set(Math.random() < 0.5 ? -0.9 : 0.9, 0.15, -1.9).applyMatrix4(M).addScaledVector(_v, -dt * Math.random()); this.P.emit(_a, _b.copy(_v).multiplyScalar(0.55).add({ x: (Math.random() - 0.5) * 3, y: 2.5 + Math.random() * 2.5, z: (Math.random() - 0.5) * 3 }), { size: 0.4, life: 0.5, grow: 5, r: 0.55, g: 0.56, b: 0.64, a: 0.14 }); } }
+    }
+    this.hg.setDrawRange(0, h); this.hg.attributes.position.needsUpdate = this.hg.attributes.color.needsUpdate = true; this.P.mat.uniforms.sc.value = sc; this.P.update(dt);
+  }
+  sparks(p, v, n = 14) { for (let i = 0; i < n; i++) this.P.emit(p, _b.copy(v).multiplyScalar(0.5 + Math.random() * 0.4).add({ x: (Math.random() - 0.5) * 12, y: Math.random() * 7, z: (Math.random() - 0.5) * 12 }), { size: 0.09 + Math.random() * 0.08, life: 0.25 + Math.random() * 0.4, grow: 0, r: 5, g: 2.6, b: 0.9, a: 1, kind: 2 }); }
+  dispose() { this.clear(); this.scene.remove(this.root, this.P.points); this.P.g.dispose(); this.P.mat.dispose(); }
 }
