@@ -308,9 +308,10 @@ function renderBars() {
 
 // ---------------- side panel
 function renderSide() {
-  if (S.mode === 'menu') return renderMenu();
-  if (S.mode === 'puzzle') return renderPuzzlePanel();
-  return renderGamePanel();
+  // re-rendering the panel briefly changes the page height, which made phones jump back to the top
+  const y = window.scrollY;
+  if (S.mode === 'menu') renderMenu(); else if (S.mode === 'puzzle') renderPuzzlePanel(); else renderGamePanel();
+  if (window.scrollY !== y) window.scrollTo(0, y);
 }
 
 function renderMenu() {
@@ -473,7 +474,7 @@ async function startRetry(i) {
   } catch {}
   S.back = { game: S.game, nodes: S.nodes, over: S.over, mode: S.mode, myColor: S.myColor, flipped: S.flipped, view: i, clocks: S.clocks };
   stopClock(); S.clocks = null; S.mode = 'puzzle'; S.pz = {};
-  loadPz(p);
+  loadPz(p); boardIntoView();
 }
 function backToReview() {
   const b = S.back; if (!b) return toMenu();
@@ -491,6 +492,8 @@ function resetGame() {
   wrapEl.querySelectorAll('.banner,.promo,.fx-layer').forEach(x => x.remove());
 }
 
+// on a phone the board sits above the panel, so jump up to it when play starts
+function boardIntoView() { if (innerWidth <= 560) requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'smooth' })); }
 function toMenu() {
   if (S.pz?.rush) clearInterval(S.pz.rush.timer); S.pz = null; S.back = null;
   S.room?.close(); S.room = null; S.mode = 'menu'; S.opp = null; S.clocks = null; stopClock();
@@ -507,7 +510,7 @@ async function startBotGame() {
   S.flipped = S.myColor === 'b';
   if (!botEngine) botEngine = new Engine();
   botEngine.newGame();
-  buildSquares(); renderBoard(); renderBars(); renderSide();
+  buildSquares(); renderBoard(); renderBars(); renderSide(); boardIntoView();
   setTimeout(() => say(pick(QUIPS.start), true), 350);
   if (S.myColor === 'b') setTimeout(botTurn, 500);
 }
@@ -866,7 +869,7 @@ async function startPuzzles(rush = false) {
   S.mode = 'puzzle';
   S.pz = rush ? { rush: { score: 0, strikes: 0, end: performance.now() + 180000, idx: 0, timer: null } } : {};
   if (rush) S.pz.rush.timer = setInterval(rushTick, 200);
-  nextPuzzle();
+  nextPuzzle(); boardIntoView();
 }
 function rushTick() {
   const r = S.pz?.rush; if (!r || r.done || S.mode !== 'puzzle') return;
