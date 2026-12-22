@@ -2,15 +2,19 @@
 // same sky (one well-known PeerJS room); bots fill the empty seats. Two teams, rounds to 40 kills. Mouse aim or direct keyboard control,
 // inverted pitch by default (pull back / S = nose up).
 import * as THREE from 'three';
-import { mountHeader, esc, toast, coinToast, fmt } from '../../core/ui.js';
+import { esc, toast, coinToast, fmt } from '../../core/ui.js';
+import { mountShell, Pad, Music } from '../../core/shell.js';
+import { addXP, track } from '../../core/progress.js';
+import { Post } from '../../core/post.js';
 import { Account } from '../../core/account.js';
 import { Room } from '../../core/net.js';
-import { getQuality, getQualityName, setQuality, dropQuality, fpsWatch } from '../../core/quality.js';
+import { getQuality, getQualityName, setQuality } from '../../core/quality.js';
 import { guardZoom, isTrackpad } from '../../core/input.js';
 import { AIRCRAFT, ORDER, TEAM, MSL, WORLD_SEATS, WORLD_HUMANS, ROUND_KILLS } from './data.js';
 import { Flight, steerTo } from './flight.js';
 import { buildWorld } from './world.js';
-import { loadJets, makePlane, animatePlane, Particles } from './planes.js';
+import { loadJets, makePlane, animatePlane } from './planes.js';
+import { Particles } from './fxgpu.js';
 import { Guns, solveLead } from './guns.js';
 import { Missiles } from './missiles.js';
 import { Pilot } from './ai.js';
@@ -20,29 +24,28 @@ import { audio } from './audio.js';
 import './style.css';
 guardZoom();
 
-mountHeader({ crumb: 'Aerodynamics', home: '../index.html' });
+const shell = mountShell({ topic: 'Aerodynamics', accent: '#4ab0ff' });
 document.title = 'Aerodynamics · Physics Revision Hub';
 
 // ---------------------------------------------------------------- renderer
 const stage = document.createElement('div'); stage.id = 'stage'; document.body.appendChild(stage);
 let Q = getQuality();
-const renderer = new THREE.WebGLRenderer({ antialias: Q.antialias, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio * Q.pixelRatio, Q.maxPR));
+const renderer = new THREE.WebGLRenderer({ antialias: false, stencil: false, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, Q.level === 'high' ? 1.5 : 1));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.42;
-renderer.shadowMap.enabled = Q.shadows; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.enabled = Q.shadows; renderer.shadowMap.type = THREE.PCFShadowMap;
+const post = new Post(renderer, { level: Q.level, bloom: 0.32, threshold: 1.25, exposure: 0.6, sat: 1.16, contrast: 0.26, vignette: 0.2, grain: 0.012, ca: 0.15, shadows: [0.96, 1, 1.05], lights: [1.03, 1, 0.96] });
 stage.appendChild(renderer.domElement);
 const canvas = renderer.domElement;
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(70, 1, 0.5, 300000);
+const camera = new THREE.PerspectiveCamera(70, 1, 1.2, 90000);
 const hudC = document.createElement('canvas'); hudC.className = 'hudc'; stage.appendChild(hudC);
 const hud = new Hud(hudC);
-const vign = document.createElement('div'); vign.className = 'vign'; stage.appendChild(vign);
 const ui = document.createElement('div'); ui.className = 'ui'; stage.appendChild(ui);
 ui.innerHTML = `<div class="loading">Fuelling up…</div>`;
 function resize() {
   const w = stage.clientWidth, h = stage.clientHeight;
-  renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); hud.resize(w, h);
+  renderer.setSize(w, h, false); const d = renderer.getPixelRatio(); post.setSize(Math.round(w * d), Math.round(h * d)); camera.aspect = w / h; camera.updateProjectionMatrix(); hud.resize(w, h);
 }
 addEventListener('resize', resize); resize();
 
@@ -67,6 +70,8 @@ const S = {
   room: null, online: false, host: true, myId: 'me-' + Math.random().toString(36).slice(2, 7), netT: 0,
 };
 const aimDir = new THREE.Vector3(0, 0, -1);
+const wk = d => `<svg class="wk" viewBox="0 0 26 14"><path d="${d}" fill="currentColor"/></svg>`;
+const WK = { gun: wk('M1 5h8v4H1zM11 6h7v2h-7zM20 6.3h5v1.4h-5z'), msl: wk('M1 3l4 2h13c3 0 5 1 7 2-2 1-4 2-7 2H5l-4 2 2-4z'), crash: wk('M13 0l2 4 5-2-2 4 6 1-6 1 2 4-5-2-2 4-2-4-5 2 2-4-6-1 6-1-2-4 5 2z') };
 const BOT_NAMES = ['Viper', 'Ghost', 'Talon', 'Raven', 'Saber', 'Havoc', 'Nomad', 'Falcon', 'Wraith', 'Comet', 'Blaze', 'Kestrel', 'Rogue', 'Specter', 'Bandit', 'Orca', 'Jester', 'Iceman', 'Hornet', 'Cobra'];
 
 // ---------------------------------------------------------------- planes
@@ -119,17 +124,20 @@ function onKill({ v, k, kind }) {
     audio.boom(camera.position.distanceTo(fl.pos), 1.6);
   }
   if (by) by.kills++;
-  feed(by ? `<b style="color:${TEAM[by.team].color}">${esc(by.name)}</b> <span class="wk">${kind === 'msl' ? '🚀' : kind === 'crash' ? '💥' : '✹'}</span> <b style="color:${TEAM[pl.team].color}">${esc(pl.name)}</b>` : `<b style="color:${TEAM[pl.team].color}">${esc(pl.name)}</b> crashed`);
+  feed(by ? `<b style="color:${TEAM[by.team].color}">${esc(by.name)}</b> ${WK[kind] || WK.gun} <b style="color:${TEAM[pl.team].color}">${esc(pl.name)}</b>` : `<b style="color:${TEAM[pl.team].color}">${esc(pl.name)}</b> crashed`);
   const G = S.game;
   if (by === S.me && pl !== S.me) {
+    const ace = pl.ace, quick = S.t - (S.lastKillT ?? -99) < 9; S.combo = quick ? (S.combo || 1) + 1 : 1; S.lastKillT = S.t;
     G.kills++; G.streak++; G.score += 100;
-    const c = 15; G.coins += c; Account.addCoins(c); coinToast(c, 'kill');
-    const names = ['SPLASH ONE', 'DOUBLE KILL', 'TRIPLE KILL', 'MULTI KILL', 'UNSTOPPABLE'];
-    banner(names[Math.min(names.length - 1, G.streak - 1)], '#ffd23a');
+    const c = ace ? 60 : 15, x = (ace ? 400 : 120) + (S.combo - 1) * 60; G.coins += c; Account.addCoins(c); addXP(x);
+    track('skyfront', 'kills'); if (kind === 'gun') track('skyfront', 'gunkills'); if (kind === 'msl') track('skyfront', 'missiles');
+    const names = ['', '', 'DOUBLE KILL', 'TRIPLE KILL', 'MULTI KILL', 'UNSTOPPABLE'];
+    banner(ace ? 'ACE DOWN' : names[Math.min(5, S.combo)] || (G.streak >= 5 ? 'ACE STREAK ' + G.streak : 'SPLASH ONE'), '#ffd23a', `${pl.name.replace(' (bot)', '')}  +${x} XP`);
+    S.slow = 0.35; audio.kill(S.combo);
   }
   // the host keeps the official score (and sends it round); everyone else counts their own kills until it arrives
   if (G && by && by.team !== pl.team && (S.host || by === S.me)) G.teamScore[by.team]++;
-  if (pl === S.me) { S.deadT = 0; G.deaths++; G.streak = 0; S.mode = 'dead'; S.killer = by; }
+  if (pl === S.me) { if (S.mode === 'paused') { ui.querySelector('.pause')?.remove(); document.body.classList.remove('sky-paused'); shell.hide(true); } S.deadT = 0; G.deaths++; G.streak = 0; S.mode = 'dead'; S.killer = by && by !== pl ? by : null; }
 }
 
 // ---------------------------------------------------------------- the world
@@ -154,6 +162,7 @@ async function joinWorld() {
   respawnTeam(S.me);
   S.mode = 'fly'; S.view = 0; S.deadT = 0;
   Account.update(d => { d.skyfront.sorties++; d.skyfront.plane = S.pick; });
+  shell.hide(true); Music.play('skyfront', 0.5);
   flyHud();
   banner(`YOU'RE ON ${TEAM[team].name.toUpperCase()}`, TEAM[team].color, S.online ? (S.host ? 'You opened the world · bots are flying with you' : 'Joined the world') : 'Offline · flying with bots');
   if (S.host) fillBots();
@@ -165,9 +174,11 @@ function endRun() {
 }
 function onRound({ w }) {
   const G = S.game; if (!G) return;
-  G.teamScore = { a: 0, b: 0 };
-  banner(`${TEAM[w].name.toUpperCase()} WINS THE ROUND`, TEAM[w].color, 'Scores reset · keep flying');
-  if (S.me && S.me.team === w) { Account.update(d => { d.skyfront.wins++; }); Account.addCoins(50); coinToast(50, 'round win'); G.coins += 50; }
+  G.won = w; G.boardTill = S.t + 7; const won = S.me && S.me.team === w;
+  banner(won ? 'ROUND WON' : 'ROUND LOST', TEAM[w].color, won ? '+400 XP · +50 coins' : 'New round starting');
+  if (won) { Account.update(d => { d.skyfront.wins++; }); Account.addCoins(50); addXP(400); G.coins += 50; } else addXP(120);
+  audio.kill(won ? 5 : 1);
+  G.teamScore = { a: 0, b: 0 }; setTimeout(() => { G.won = null; for (const p of S.planes) { p.kills = 0; p.deaths = 0; } }, 7000);
 }
 
 // ---------------------------------------------------------------- online
@@ -203,6 +214,8 @@ function fillBots() {
     const team = c.a <= c.b ? 'a' : 'b';
     const pl = createPlane({ id: 'bot-' + S.myId.slice(-4) + '-' + Math.random().toString(36).slice(2, 6), name: BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)] + ' (bot)', acId: ORDER[Math.floor(Math.random() * 4)], team, kind: 'bot', skill: 0.35 + Math.random() * 0.35 });
     respawnTeam(pl); bots.push(pl);
+    // one bot per side is an ace: sharper, tougher, worth a bounty
+    if (!S.planes.some(q => q.ace && q.team === team)) { pl.ace = true; pl.name = 'ACE ' + pl.name; pl.pilot.skill = 0.86; pl.fl.speedK = 0.99; }
   }
   while (bots.length > want) {
     // step a bot aside from whichever team is bigger, so the sides stay even
@@ -214,7 +227,7 @@ function fillBots() {
 }
 function respawnTeam(pl) {
   const side = pl.team === 'a' ? 1 : -1;
-  spawn(pl, new THREE.Vector3((Math.random() - 0.5) * 3000, 2200 + Math.random() * 800, side * 11000), side > 0 ? 0 : Math.PI);
+  spawn(pl, new THREE.Vector3((Math.random() - 0.5) * 3000, 2200 + Math.random() * 800, side * 7000), side > 0 ? 0 : Math.PI);
 }
 const pack = pl => ({ id: pl.id, n: pl.name, a: pl.acId, tm: pl.team, p: pl.fl.pos.toArray().map(v => +v.toFixed(1)), q: pl.fl.q.toArray().map(v => +v.toFixed(4)), v: pl.fl.vel.toArray().map(v => +v.toFixed(1)), b: pl.fl.boost ? 1 : 0, hp: Math.round(pl.hp), f: pl.firing ? 1 : 0, d: pl.dead ? 1 : 0, k: pl.kills, ms: pl.msl });
 function applyState(s) {
@@ -222,7 +235,7 @@ function applyState(s) {
   let pl = S.planes.find(p => p.id === s.id);
   if (pl && pl.acId !== s.a) { removePlane(pl); pl = null; }
   if (!pl) pl = createPlane({ id: s.id, name: s.n, acId: s.a, team: s.tm, kind: 'remote' });
-  pl.team = s.tm; pl.name = s.n; pl.kills = s.k; pl.hp = s.hp; pl.firing = !!s.f; pl.fl.boost = !!s.b;
+  pl.team = s.tm; pl.name = s.n; pl.ace = s.n.startsWith('ACE '); pl.kills = s.k; pl.hp = s.hp; pl.firing = !!s.f; pl.fl.boost = !!s.b;
   pl.net = { p: new THREE.Vector3().fromArray(s.p), q: new THREE.Quaternion().fromArray(s.q), v: new THREE.Vector3().fromArray(s.v), at: performance.now() };
   if (!pl.seen) { pl.fl.pos.copy(pl.net.p); pl.fl.q.copy(pl.net.q); }
   if (!s.d && pl.dead) { pl.dead = false; pl.fl.pos.copy(pl.net.p); pl.vis.root.visible = true; pl.vis.missiles.forEach(m => m.visible = true); crash.restore(pl.vis); }
@@ -257,7 +270,7 @@ addEventListener('keydown', e => {
     if (e.code === 'KeyM') { audio.setMuted(!audio.muted); toast(audio.muted ? 'Sound off' : 'Sound on'); }
     if ((e.code === 'Escape' || e.code === 'KeyP') && S.mode === 'fly') pause();
   } else if (S.mode === 'paused' && (e.code === 'Escape' || e.code === 'KeyP')) resume();
-  else if (S.mode === 'menu' && e.code === 'Enter') joinWorld();
+  else if (S.mode === 'menu') { if (e.code === 'Enter') joinWorld(); if (e.code === 'ArrowLeft') S.cycle(-1); if (e.code === 'ArrowRight') S.cycle(1); }
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; mouse.l = mouse.r = false; });
@@ -304,7 +317,7 @@ function dropFlares(pl) {
 }
 
 // ---------------------------------------------------------------- simulation
-const STEP = 1 / 120;
+const STEP = 1 / 60;
 let acc = 0;
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _q = new THREE.Quaternion();
 const lead = { point: new THREE.Vector3(), t: 0, ok: false };
@@ -318,7 +331,13 @@ function playerControls(dt) {
   const manual = kp !== 0 || kr !== 0;
   if (manual) S.manualT = S.t;
   const c = me.ctrl;
-  if (SET.mouseAim && mouse.locked && S.t - S.manualT > 0.35) {
+  const pd = Pad;
+  if (pd.on && (pd.lx || pd.ly || !mouse.locked)) {
+    // stick: left stick flies, pull back = nose up unless pitch isn't inverted
+    const k = 1 - Math.exp(-dt * 10), cv = v => Math.sign(v) * Math.pow(Math.abs(v), 1.5), bank = fl.bank(), kr2 = cv(pd.lx);
+    let roll = kr2, pull = 0; if (Math.abs(kr2) > 0.05) { roll = THREE.MathUtils.clamp((kr2 * 1.3 - bank) * 2.4, -1, 1); if (Math.abs(bank) < 1.6) pull = Math.abs(Math.sin(bank)) * 0.6 * Math.abs(kr2); }
+    c.pitch += (THREE.MathUtils.clamp(cv(pd.ly) * (SET.invert ? 1 : -1) + pull, -1, 1) - c.pitch) * k; c.roll += (roll - c.roll) * k; c.yaw += (pd.rx * 0.8 - c.yaw) * k; setAimFromNose(); updateAimDir();
+  } else if (SET.mouseAim && mouse.locked && S.t - S.manualT > 0.35) {
     updateAimDir();
     steerTo(fl, aimDir, c, 1);
     c.yaw = THREE.MathUtils.clamp(c.yaw + ky, -1, 1);
@@ -332,8 +351,8 @@ function playerControls(dt) {
     c.pitch += (THREE.MathUtils.clamp(kp + pull, -1, 1) - c.pitch) * k; c.roll += (roll - c.roll) * k; c.yaw += (ky - c.yaw) * k;
     setAimFromNose(); updateAimDir();
   }
-  fl.boost = !!(keys.ShiftLeft || keys.ShiftRight);
-  fl.brake = !!(keys.KeyZ || keys.ControlLeft) && !fl.boost;
+  fl.boost = !!(keys.ShiftLeft || keys.ShiftRight || pd.b[0]);
+  fl.brake = !!(keys.KeyZ || keys.ControlLeft || pd.b[1]) && !fl.boost;
   fl.throttle = 0.62;
   // keep the player inside the arena: past the edge the jet steers itself back in
   const R = Math.hypot(fl.pos.x, fl.pos.z);
@@ -362,6 +381,7 @@ function simulate(dt) {
   S.t += dt;
   const me = S.me;
   if (me && !me.dead && S.mode === 'fly') { playerControls(dt); targeting(dt); }
+  else if (me && !me.dead && S.mode === 'paused') { me.fl.boost = me.fl.brake = false; Object.assign(me.ctrl, { pitch: THREE.MathUtils.clamp(-me.fl.pitchAngle() * 2 + (me.fl.pos.y < 1800 ? 0.3 : 0), -0.6, 0.6), roll: THREE.MathUtils.clamp(-me.fl.bank() * 1.5, -1, 1), yaw: 0 }); }
   if (me && !me.dead && S.autopilot) { if (!S.ap) { S.ap = new Pilot(me, 0.95); S.ap.fearless = true; me.fl.speedK = 1; } S.ap.update(dt, { planes: S.planes, world, missiles, flare: dropFlares, canShoot: true }); Object.assign(me.ctrl, S.ap.out); if (S.ap.wantMissile && S.lockT >= 1) fireMissile(me); }
   const G0 = S.game;
   const ctx = { planes: S.planes, world, missiles, flare: dropFlares, canShoot: true, playerBias: 0.85 };
@@ -389,7 +409,7 @@ function simulate(dt) {
     }
     pl.fl.step(dt, pl.ctrl);
     // firing
-    const shooting = pl === me ? (keys.Space || mouse.l || (S.autopilot && S.ap?.firing)) && S.mode === 'fly' : pl.pilot?.firing;
+    const shooting = pl === me ? (keys.Space || mouse.l || Pad.rt > 0.4 || (S.autopilot && S.ap?.firing)) && S.mode === 'fly' : pl.pilot?.firing;
     pl.firing = !!shooting && pl.overheat <= 0;
     if (pl.firing) {
       const auto = pl === me && S.autopilot && S.ap?.firing;
@@ -425,6 +445,7 @@ function updateVisuals(dt) {
   for (const pl of S.planes) {
     const v = pl.vis, fl = pl.fl;
     v.root.position.copy(fl.pos); v.root.quaternion.copy(fl.q);
+    if (!v.broken.length) { const d2 = camera.position.distanceToSquared(fl.pos), z = 70 / camera.fov; v.show(pl.kind === 'me' || pl.kind === 'preview' || d2 < 240 * 240 * z * z ? 'near' : 'far'); }
     if (pl.dead) {
       if (pl.deadT > 0.05 && v.root.visible && pl.impactV) {
         const hit = crash.impact(fl.pos, pl.impactV, pl.ac.radius > 9 ? 1.3 : 1);
@@ -433,7 +454,7 @@ function updateVisuals(dt) {
       }
       // burning wreck on the way down
       pl.smokeT -= dt;
-      if (v.root.visible && pl.smokeT <= 0) { pl.smokeT = 0.02; const p = _a.set((Math.random() - 0.5) * 2, 0, pl.ac.len * 0.3).applyQuaternion(fl.q).add(fl.pos).addScaledVector(fl.vel, -Math.random() * 0.02); fx.emit(p, null, { size: 6, life: 3, grow: 9, r: 0.12, g: 0.11, b: 0.1, a: 0.8 }); fx.emit(p, null, { size: 4, life: 0.6, grow: 6, r: 2.4, g: 1.1, b: 0.3, a: 0.9, fire: true }); }
+      if (v.root.visible) { const q = _a.set(0, 0, pl.ac.len * 0.3).applyQuaternion(fl.q).add(fl.pos), n = 4; for (let i = 0; i < n; i++) { _b.copy(q).addScaledVector(fl.vel, -dt * (i + Math.random()) / n); fx.emit(_b, null, { size: 5 + Math.random() * 3, life: 3, grow: 8, r: 0.13, g: 0.12, b: 0.11, a: 0.5 }); if (i & 1) fx.emit(_b, null, { size: 4, life: 0.5, grow: 6, r: 2.4, g: 1.1, b: 0.3, a: 0.8, fire: true }); } }
       continue;
     }
     animatePlane(v, { pitch: pl.ctrl.pitch, roll: pl.ctrl.roll, yaw: pl.ctrl.yaw, throttle: fl.boost ? 1.1 : fl.brake ? 0.2 : 0.75, t: S.t, dt });
@@ -449,8 +470,9 @@ function updateVisuals(dt) {
     // wingtip vapour in hard pulls
     pl.tipT -= dt;
     if (fl.g > 4.2 && pl.tipT <= 0 && camera.position.distanceToSquared(fl.pos) < 2500 * 2500) {
-      pl.tipT = 0.016;
-      for (const t of v.tips) { const p = _b.copy(t).applyMatrix4(v.root.matrixWorld); fx.emit(p, null, { size: 0.8 + (fl.g - 4) * 0.25, life: 0.7, grow: 1.6, r: 0.95, g: 0.97, b: 1, a: Math.min(0.75, (fl.g - 4) * 0.2) }); }
+      pl.tipT = 0;
+      const n = camera.position.distanceToSquared(fl.pos) < 700 * 700 ? 4 : 1;   // several puffs per frame so the trail is a line, not beads
+      for (const t of v.tips) { _c.copy(t).applyMatrix4(v.root.matrixWorld); for (let i = 0; i < n; i++) fx.emit(_b.copy(_c).addScaledVector(fl.vel, -dt * i / n), null, { size: 0.7 + (fl.g - 4) * 0.16, life: 0.55, grow: 1.5, r: 0.95, g: 0.97, b: 1, a: Math.min(0.5, (fl.g - 4) * 0.12) }); }
       if (fl.g > 6.5 && fl.speed > 200) { const p = _b.set((Math.random() - 0.5) * v.span * 0.6, 0.6, (Math.random() - 0.5) * 3).applyQuaternion(fl.q).add(fl.pos); fx.emit(p, null, { size: 3, life: 0.25, grow: 6, r: 1, g: 1, b: 1, a: 0.35 }); }
     }
   }
@@ -462,14 +484,15 @@ function updateCamera(dt) {
   const me = S.me;
   let fov = 70;
   if (S.mode === 'menu' && S.preview) {
-    const p = S.preview.fl.pos, a = S.t * 0.18, d = S.preview.ac.len * 1.6 + 6;
-    camera.position.set(p.x + Math.sin(a) * d, p.y + d * 0.28, p.z + Math.cos(a) * d);
-    camera.lookAt(p.x - d * 0.25 * Math.cos(a), p.y, p.z + d * 0.25 * Math.sin(a));
+    const p = S.preview.fl.pos, a = 3.75 + Math.sin(S.t * 0.12) * 0.55, d = S.preview.ac.len * 1.15 + 4;
+    camera.up.set(0, 1, 0); camera.position.set(p.x + Math.sin(a) * d, p.y + d * 0.2, p.z + Math.cos(a) * d);
+    camera.lookAt(p.x - d * 0.3 * Math.cos(a), p.y - 0.5, p.z + d * 0.3 * Math.sin(a)); fov = 50;
   } else if (me && me.dead) {
     // watch your wreck go in, then orbit the crash site
-    const p = me.fl.pos, a = S.t * 0.25, d = 110;
-    _a.set(p.x + Math.sin(a) * d, p.y + 45, p.z + Math.cos(a) * d);
-    camera.position.lerp(_a, 1 - Math.exp(-dt * 2)); camera.lookAt(p);
+    // your wreck first, then whoever got you
+    const p = me.fl.pos, a = S.t * 0.25, d = 90, kl = S.killer && !S.killer.dead && S.deadT > 1.9 ? S.killer : null;
+    if (kl) { const f = kl.fl.fwd(_b); _a.copy(kl.fl.pos).addScaledVector(f, -kl.ac.len * 1.5).add(_c.set(0, 6, 0)); if (camera.position.distanceTo(kl.fl.pos) > 150) camera.position.copy(_a); else camera.position.lerp(_a, 1 - Math.exp(-dt * 8)); camera.up.set(0, 1, 0); camera.lookAt(_c.copy(kl.fl.pos).addScaledVector(f, 30)); }
+    else { _a.set(p.x + Math.sin(a) * d, Math.max(p.y + 35, Math.max(0, world.height(p.x + Math.sin(a) * d, p.z + Math.cos(a) * d)) + 25), p.z + Math.cos(a) * d); camera.up.set(0, 1, 0); if (camera.position.distanceTo(p) > 400) camera.position.copy(_a); else camera.position.lerp(_a, 1 - Math.exp(-dt * 2)); camera.lookAt(p); }
   } else if (me) {
     const fl = me.fl, len = me.ac.len;
     const aiming = SET.mouseAim && mouse.locked && S.t - S.manualT > 0.35;
@@ -503,11 +526,11 @@ function updateCamera(dt) {
 let hudEls = null;
 function flyHud() {
   ui.innerHTML = `
-    <div class="topbar"><div class="tb-main"></div><div class="tb-sub"></div></div>
-    <div class="feed"></div><div class="banner"></div>
+    <div class="sbar"><b class="ta">0</b><div class="lane a"><i></i></div><span class="goal">${ROUND_KILLS}</span><div class="lane b"><i></i></div><b class="tb">0</b></div><div class="tb-sub"></div>
+    <div class="feed"></div><div class="banner"></div><div class="kcam"></div><div class="board"></div>
     <div class="keys">${controlsHTML()}</div>
-    <div class="hint">H = controls · C = camera · Esc = pause</div>`;
-  hudEls = { main: ui.querySelector('.tb-main'), sub: ui.querySelector('.tb-sub'), feed: ui.querySelector('.feed'), banner: ui.querySelector('.banner') };
+    <div class="hint">H controls · Tab scores · Esc pause</div>`;
+  hudEls = { sa: ui.querySelector('.ta'), sb: ui.querySelector('.tb'), la: ui.querySelector('.lane.a i'), lb: ui.querySelector('.lane.b i'), kcam: ui.querySelector('.kcam'), board: ui.querySelector('.board'), sub: ui.querySelector('.tb-sub'), feed: ui.querySelector('.feed'), banner: ui.querySelector('.banner') };
   if (!localStorage.getItem('sky2_seen')) { ui.querySelector('.keys').classList.add('show'); localStorage.setItem('sky2_seen', '1'); setTimeout(() => ui.querySelector('.keys')?.classList.remove('show'), 9000); }
 }
 function controlsHTML() {
@@ -517,9 +540,10 @@ function controlsHTML() {
     <div><kbd>A</kbd>/<kbd>D</kbd> roll + turn · <kbd>Q</kbd>/<kbd>E</kbd> rudder</div>
     <div><kbd>Shift</kbd> afterburner · <kbd>Z</kbd> airbrake</div>
     <div><kbd>Left click</kbd>/<kbd>Space</kbd> guns · <kbd>Right click</kbd>/<kbd>R</kbd> missile (when LOCK)</div>
-    <div><kbd>F</kbd> flares · <kbd>C</kbd> camera · <kbd>X</kbd>/wheel zoom · <kbd>M</kbd> mute</div>`;
+    <div><kbd>F</kbd> flares · <kbd>C</kbd> camera · <kbd>X</kbd>/wheel zoom · <kbd>M</kbd> mute</div>
+    <div>Controller: left stick fly · <kbd>RT</kbd> guns · <kbd>RB</kbd> missile · <kbd>LB</kbd> flares · <kbd>A</kbd> burner</div>`;
 }
-function feed(html) { S.feed.push({ html, t: 6 }); if (S.feed.length > 5) S.feed.shift(); if (hudEls) hudEls.feed.innerHTML = S.feed.map(f => `<div>${f.html}</div>`).join(''); }
+function feed(html) { html = html.replace(/ \(bot\)/g, ''); S.feed.push({ html, t: 6 }); if (S.feed.length > 5) S.feed.shift(); if (hudEls) hudEls.feed.innerHTML = S.feed.map(f => `<div>${f.html}</div>`).join(''); }
 let banTimer = 0;
 function banner(text, color = '#fff', sub = '') {
   if (!hudEls) return; const b = hudEls.banner;
@@ -530,91 +554,94 @@ function updateDom(dt) {
   if (!hudEls || !S.game) return;
   const G = S.game;
   let f = false; for (const x of S.feed) { x.t -= dt; if (x.t <= 0) f = true; } if (f) { S.feed = S.feed.filter(x => x.t > 0); hudEls.feed.innerHTML = S.feed.map(x => `<div>${x.html}</div>`).join(''); }
-  let main = '', sub = '';
-  const n = S.planes.filter(p => p.kind === 'me' || (p.kind === 'remote' && !/\(bot\)$/.test(p.name))).length, nb = S.planes.length - n;
-  main = `<span style="color:${TEAM.a.color}">${G.teamScore.a}</span> <small>first to ${ROUND_KILLS}</small> <span style="color:${TEAM.b.color}">${G.teamScore.b}</span>`;
-  sub = S.mode === 'dead' ? `Respawning in ${Math.max(0, Math.ceil(4 - S.deadT))}…` : `${n} pilot${n === 1 ? '' : 's'} + ${nb} bot${nb === 1 ? '' : 's'} in the world${S.online ? '' : ' (offline)'} · you're ${TEAM[S.me.team].name} · ${G.kills} kills`;
-  if (hudEls.main.innerHTML !== main) hudEls.main.innerHTML = main;
-  if (hudEls.sub.textContent !== sub) hudEls.sub.textContent = sub;
+  const T = G.teamScore, me = S.me;
+  if (G.sig !== T.a + '|' + T.b) { G.sig = T.a + '|' + T.b; hudEls.sa.textContent = T.a; hudEls.sb.textContent = T.b; hudEls.la.style.width = T.a / ROUND_KILLS * 100 + '%'; hudEls.lb.style.width = T.b / ROUND_KILLS * 100 + '%'; }
+  const n = S.planes.reduce((c, p) => c + (p.kind === 'me' || (p.kind === 'remote' && !/\(bot\)$/.test(p.name)) ? 1 : 0), 0);
+  const sub = S.outOfBounds ? '' : `${n > 1 ? n + ' pilots online · ' : ''}${G.kills} kill${G.kills === 1 ? '' : 's'}${G.streak > 2 ? ' · streak ' + G.streak : ''}`;
+  if (hudEls.subT !== sub) hudEls.sub.textContent = hudEls.subT = sub;
+  const kc = me?.dead ? `${S.killer ? `<small>SHOT DOWN BY</small><b style="color:${TEAM[S.killer.team].color}">${esc(S.killer.name)}</b><span>${esc(S.killer.ac.name)} · ${Math.max(1, Math.round(S.killer.hp / S.killer.ac.hp * 100))}% hull left</span>` : '<small>YOU WENT DOWN</small><b>Watch the ground</b>'}<em>Back in ${Math.max(1, Math.ceil(4.6 - S.deadT))}</em>` : '';
+  if (hudEls.kcT !== kc) { hudEls.kcam.innerHTML = hudEls.kcT = kc; hudEls.kcam.classList.toggle('on', !!kc); }
+  const show = !!keys.Tab || Pad.b[8] || S.t < (G.boardTill || 0); if (show !== hudEls.bOn) { hudEls.bOn = show; hudEls.board.classList.toggle('on', show); hudEls.bT = 0; }
+  if (show && (hudEls.bT -= dt) <= 0) { hudEls.bT = 0.5; hudEls.board.innerHTML = boardHTML(); }
+}
+function boardHTML() {
+  const col = t => `<div class="bc"><h3 style="color:${TEAM[t].color}">${TEAM[t].name} <span>${S.game.teamScore[t]}</span></h3>${S.planes.filter(p => p.team === t).sort((x, y) => y.kills - x.kills).map(p => `<div class="br ${p === S.me ? 'me' : ''}"><span>${esc(p.name.replace(' (bot)', ''))}${/\(bot\)$/.test(p.name) ? '<small>bot</small>' : ''}</span><i>${p.ac.short}</i><b>${p.kills}</b><u>${p.deaths}</u></div>`).join('')}</div>`;
+  return `<div class="bh"><b>${S.game.won ? `${TEAM[S.game.won].name.toUpperCase()} TAKES THE ROUND` : 'SCORES'}</b><span>First side to ${ROUND_KILLS} takes the round · kills / losses</span></div><div class="bcs">${col('a')}${col('b')}</div>`;
 }
 
 // ---------------------------------------------------------------- screens
+const SETTINGS = () => `
+  <label>Mouse aim<input type="checkbox" data-s="mouseAim" ${SET.mouseAim ? 'checked' : ''}></label>
+  <label>Aim assist<input type="checkbox" data-s="assist" ${SET.assist ? 'checked' : ''}></label>
+  <label>Pull back (S) to climb<input type="checkbox" data-s="invert" ${SET.invert ? 'checked' : ''}></label>
+  <label>Invert mouse<input type="checkbox" data-s="invMouse" ${SET.invMouse ? 'checked' : ''}></label>
+  <label>Mouse speed<input type="range" data-s="sens" min="0.4" max="2.5" step="0.1" value="${SET.sens}"></label>
+  <label>Graphics<select data-s="q">${['auto', 'low', 'medium', 'high'].map(q => `<option ${getQualityName() === q ? 'selected' : ''}>${q}</option>`).join('')}</select></label>`;
+function wireSettings(el) {
+  el.querySelectorAll('[data-s]').forEach(i => i.oninput = () => {
+    const k = i.dataset.s; if (k === 'q') { setQuality(i.value); location.reload(); return; }
+    SET[k] = i.type === 'checkbox' ? i.checked : +i.value; saveSet(); ui.querySelectorAll('.keys').forEach(x => x.innerHTML = controlsHTML());
+  });
+}
 function showHangar() {
-  S.mode = 'menu'; clearPlanes(); S.game = null;
+  document.body.classList.remove('sky-paused');
+  S.mode = 'menu'; clearPlanes(); S.game = null; hudEls = null; shell.hide(false); Music.play('skyfront', 0.1);
   if (S.room) { S.room.close(); S.room = null; S.online = false; S.host = true; }
   if (document.pointerLockElement) document.exitPointerLock();
   setPreview(S.pick);
   const sd = Account.data.skyfront;
   ui.innerHTML = `
-  <div class="hangar"><div class="hl">
-    <h1>SKY<span>FRONT</span></h1>
-    <p class="sub">One sky for everyone. Every player who opens Skyfront flies in the same world, with bots filling the empty seats. Two teams, first to ${ROUND_KILLS} kills takes the round.</p>
-    <div class="acs">${ORDER.map(id => `<button class="ac ${id === S.pick ? 'on' : ''}" data-ac="${id}"><b>${AIRCRAFT[id].short}</b><span>${AIRCRAFT[id].role}</span></button>`).join('')}</div>
+  <div class="hangar">
+    <div class="ht"><h1>SKYFRONT</h1><p>Two sides, one sky, everyone in it.</p></div>
     <div class="acinfo"></div>
-    <button class="mode go fly" id="fly"><b>FLY</b><span>Join the world · real players + bots</span></button>
-    <div class="setts">
-      <label><input type="checkbox" id="s-inv" ${SET.invert ? 'checked' : ''}> Inverted pitch keys (S = nose up)</label>
-      <label><input type="checkbox" id="s-maim" ${SET.mouseAim ? 'checked' : ''}> Mouse aim</label>
-      <label><input type="checkbox" id="s-assist" ${SET.assist ? 'checked' : ''}> Aim assist</label>
-      <label><input type="checkbox" id="s-invm" ${SET.invMouse ? 'checked' : ''}> Invert mouse</label>
-      <label class="sl">Mouse speed <input type="range" id="s-sens" min="0.4" max="2.5" step="0.1" value="${SET.sens}"></label>
-      <label class="sl">Graphics <select id="s-q">${['auto', 'low', 'medium', 'high'].map(q => `<option ${getQualityName() === q ? 'selected' : ''}>${q}</option>`).join('')}</select></label>
+    <div class="side"><button class="lnk" data-p="set">Settings</button><button class="lnk" data-p="ctl">Controls</button>
+      <div class="hpop set">${SETTINGS()}</div><div class="hpop ctl"><div class="keys inline">${controlsHTML()}</div></div></div>
+    <div class="dock">
+      <div class="acs">${ORDER.map(id => `<button class="ac ${id === S.pick ? 'on' : ''}" data-ac="${id}"><b>${AIRCRAFT[id].short}</b><span>${AIRCRAFT[id].role}</span></button>`).join('')}</div>
+      <div class="career"><span><b>${fmt(sd.kills)}</b> kills</span><span><b>${sd.wins || 0}</b> rounds won</span><span><b>${sd.bestStreak || 0}</b> best streak</span></div>
+      <button class="fly" id="fly">FLY</button>
     </div>
-    <div class="stats"><div><b>${fmt(sd.kills)}</b><span>kills</span></div><div><b>${fmt(sd.sorties)}</b><span>flights</span></div><div><b>${sd.wins || 0}</b><span>rounds won</span></div><div><b>${sd.bestStreak || 0}</b><span>best streak</span></div></div>
-    <div class="keys show inline">${controlsHTML()}</div>
-  </div></div>`;
+  </div>`;
   const info = () => {
     const a = AIRCRAFT[S.pick], st = a.stats;
     ui.querySelector('.acinfo').innerHTML = `<h2>${a.name}</h2><p>${a.blurb}</p>
-      <div class="bars">${[['Speed', st.speed], ['Turn', st.turn], ['Armour', st.armour], ['Firepower', st.guns]].map(([n, v]) => `<span>${n}</span><div><i style="width:${v * 100}%"></i></div>`).join('')}</div>
-      <p class="arms">${a.gun.name} · ${a.msl.n} × ${a.msl.name}</p>`;
+      <div class="bars">${[['Speed', st.speed], ['Turn', st.turn], ['Armour', st.armour], ['Guns', st.guns]].map(([n, v]) => `<span>${n}</span><div><i style="width:${v * 100}%"></i></div>`).join('')}</div>
+      <p class="arms">${a.gun.name}<br>${a.msl.n} × ${a.msl.name}</p>`;
   };
   info();
-  ui.querySelectorAll('.ac').forEach(b => b.onclick = () => { S.pick = b.dataset.ac; localStorage.setItem('sky_pick', S.pick); ui.querySelectorAll('.ac').forEach(x => x.classList.toggle('on', x === b)); info(); setPreview(S.pick); });
-  ui.querySelector('#fly').onclick = joinWorld;
-  const ck = (id, k) => ui.querySelector(id).onchange = e => { SET[k] = e.target.checked; saveSet(); if (k === 'invert') ui.querySelectorAll('.keys').forEach(x => x.innerHTML = controlsHTML()); };
-  ck('#s-inv', 'invert'); ck('#s-maim', 'mouseAim'); ck('#s-assist', 'assist'); ck('#s-invm', 'invMouse');
-  ui.querySelector('#s-sens').oninput = e => { SET.sens = +e.target.value; saveSet(); };
-  ui.querySelector('#s-q').onchange = e => { setQuality(e.target.value); location.reload(); };
+  const pick = id => { if (id === S.pick) return; S.pick = id; localStorage.setItem('sky_pick', id); ui.querySelectorAll('.ac').forEach(x => x.classList.toggle('on', x.dataset.ac === id)); info(); setPreview(id); };
+  S.cycle = d => pick(ORDER[(ORDER.indexOf(S.pick) + d + ORDER.length) % ORDER.length]);
+  ui.querySelectorAll('.ac').forEach(b => b.onclick = () => pick(b.dataset.ac));
+  ui.querySelector('#fly').onclick = joinWorld; wireSettings(ui);
+  ui.querySelectorAll('.lnk').forEach(b => b.onclick = () => ui.querySelectorAll('.hpop').forEach(p => p.classList.toggle('on', p.classList.contains(b.dataset.p) && !p.classList.contains('on'))));
 }
 function setPreview(id) {
   if (S.preview) removePlane(S.preview);
   S.preview = createPlane({ id: 'preview', name: '', acId: id, team: 'a', kind: 'preview' });
-  S.preview.fl.reset(new THREE.Vector3(-1200, 1500, 9000), 0.6, 0);
+  S.preview.fl.reset(new THREE.Vector3(-4300, 1050, 7400), 0.9, 0);
 }
 function pause() {
   if (S.mode !== 'fly') return;
   S.mode = 'paused'; mouse.l = false;
   const p = document.createElement('div'); p.className = 'pause';
-  p.innerHTML = `<div class="pbox"><h2>Paused</h2>
-    <button class="btn go" id="p-res">Resume</button>
-    <div class="setts">
-      <label><input type="checkbox" id="p-inv" ${SET.invert ? 'checked' : ''}> Inverted pitch keys</label>
-      <label><input type="checkbox" id="p-maim" ${SET.mouseAim ? 'checked' : ''}> Mouse aim</label>
-      <label><input type="checkbox" id="p-assist" ${SET.assist ? 'checked' : ''}> Aim assist</label>
-      <label class="sl">Mouse speed <input type="range" id="p-sens" min="0.4" max="2.5" step="0.1" value="${SET.sens}"></label>
-    </div>
-    <div class="keys show inline">${controlsHTML()}</div>
-    <button class="btn" id="p-quit">Leave the world</button></div>`;
-  ui.appendChild(p);
-  p.querySelector('#p-res').onclick = resume;
+  p.innerHTML = `<div class="pbox"><h2>Paused</h2><button class="fly" id="p-res">Resume</button>
+    <div class="pcols"><div class="set">${SETTINGS()}</div><div class="keys inline">${controlsHTML()}</div></div>
+    <button class="lnk" id="p-quit">Back to the hangar</button></div>`;
+  ui.appendChild(p); shell.hide(false); document.body.classList.add('sky-paused');
+  p.querySelector('#p-res').onclick = resume; wireSettings(p);
   p.querySelector('#p-quit').onclick = () => { endRun(); showHangar(); };
-  const ck = (id, k) => p.querySelector(id).onchange = e => { SET[k] = e.target.checked; saveSet(); };
-  ck('#p-inv', 'invert'); ck('#p-maim', 'mouseAim'); ck('#p-assist', 'assist');
-  p.querySelector('#p-sens').oninput = e => { SET.sens = +e.target.value; saveSet(); };
 }
-function resume() { ui.querySelector('.pause')?.remove(); S.mode = 'fly'; lockGrace = true; lockMouse(); setTimeout(() => lockGrace = false, 600); if (hudEls) ui.querySelectorAll('.keys').forEach(x => x.innerHTML = controlsHTML()); }
+function resume() { ui.querySelector('.pause')?.remove(); document.body.classList.remove('sky-paused'); shell.hide(true); S.mode = 'fly'; lockGrace = true; lockMouse(); setTimeout(() => lockGrace = false, 600); if (hudEls) ui.querySelectorAll('.keys').forEach(x => x.innerHTML = controlsHTML()); }
 function deathScreen() {
   // back in after a few seconds, on your team's side of the map
-  if (S.deadT > 4) { S.mode = 'fly'; respawnTeam(S.me); banner('BACK IN THE FIGHT', TEAM[S.me.team].color); }
+  if (S.deadT > 4.6) { S.mode = 'fly'; respawnTeam(S.me); banner('BACK IN THE FIGHT', TEAM[S.me.team].color); }
 }
 
 // ---------------------------------------------------------------- loop
 let last = performance.now();
-const watch = fpsWatch(Q, () => { dropQuality(); toast('Lowered graphics to keep it smooth'); });
 // world simulation + networking, separate from drawing so it can keep running in a background tab
 function step(dt) {
-  if (S.mode !== 'paused') {
+  if (S.mode !== 'paused' || S.online) {   // a shared world can't stop because one player opened the menu
     acc += dt; let n = 0;
     while (acc >= STEP && n < 8) { simulate(STEP); acc -= STEP; n++; }
     if (n === 8) acc = 0;
@@ -638,10 +665,15 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (S.mode === 'loading') return;
-  watch();
-  step(dt);
-  updateCamera(dt);
-  renderer.render(scene, camera);
+  const t0 = performance.now(); const pd = Pad.poll();
+  if (pd.on) { if (pd.hit[9]) S.mode === 'fly' ? pause() : S.mode === 'paused' ? resume() : 0; if (S.mode === 'fly' && S.me) { if (pd.hit[5]) fireMissile(S.me); if (pd.hit[4]) dropFlares(S.me); if (pd.hit[3]) S.view = (S.view + 1) % 3; } else if (S.mode === 'menu') { if (pd.hit[0]) joinWorld(); if (pd.hit[14]) S.cycle(-1); if (pd.hit[15]) S.cycle(1); } }
+  S.slow = Math.max(0, (S.slow || 0) - dt);
+  step(S.slow > 0 && !S.online ? dt * 0.4 : dt);
+  updateCamera(dt); if (S.me) world.follow(S.me.fl.pos); else if (S.preview) world.follow(S.preview.fl.pos);
+  guns.draw(camera); fx.mat.uniforms.sc.value = post.vh / (2 * Math.tan(camera.fov * Math.PI / 360));
+  { const U = post.u, m = S.me; U.uSpeed.value += ((m && !m.dead && S.mode === 'fly' ? Math.max(0, (m.fl.speed - m.ac.speed.max * 0.9) / 130) * (m.fl.boost ? 1 : 0.5) : 0) - U.uSpeed.value) * Math.min(1, dt * 4); U.uHurt.value = m && !m.dead ? Math.min(1, S.dmgT * 0.8 + (m.hp < 30 ? 0.25 : 0)) : 0;
+    S.musT = (S.musT || 0) - dt; if (S.musT <= 0 && S.mode === 'fly' && m) { const hot = S.gunTarget || S.lockTarget || S.dmgT > 0.1 || missiles.incoming(m); Music.intensity(hot ? 1 : 0.5); S.musT = hot ? 5 : 1; } }
+  post.render(scene, camera); post.adapt(now - (S.lastN || now), performance.now() - t0); S.lastN = now;
   // HUD
   const me = S.me;
   const flying = me && (S.mode === 'fly' || S.mode === 'dead' || S.mode === 'paused');
@@ -656,19 +688,15 @@ function frame(now) {
   hud.draw({ camera, me, planes: S.planes, hidden: !flying || S.view === -1, mouseAim: SET.mouseAim && mouse.locked && S.t - S.manualT > 0.35, aimDir,
     lockTarget: S.lockTarget, lockT: S.lockT, gunTarget: S.gunTarget, lead: S.leadOk ? S.lead : null, hitT: S.hitT, killT: S.killT,
     warn, warnDir, terrainWarn, vs, missileList: missiles.list, outOfBounds: S.outOfBounds });
-  // G + damage vignette
-  const g = me && !me.dead && flying ? me.fl.g : 1;
-  const gv = Math.max(0, (g - 6) / 4), dv = S.dmgT;
-  vign.style.opacity = Math.min(1, gv + dv * 0.8);
-  vign.style.background = `radial-gradient(ellipse at center, transparent ${55 - gv * 20}%, rgba(${Math.round(dv * 160)},0,0,${0.55 + dv * 0.3}) 100%)`;
+  const g = me && !me.dead && flying ? me.fl.g : 1; post.u.uFade.value = Math.min(0.35, Math.max(0, (g - 8) * 0.14));
   audio.set({ alive: flying && !me.dead && S.mode !== 'paused', throttle: me?.fl.boost ? 1 : 0.6, speed: me?.fl.speed || 0, boost: me?.fl.boost, g, lock: S.lockTarget && me?.msl > 0 ? (S.lockT >= 1 ? 2 : 1) : 0, warn });
   updateDom(dt);
 }
 
 // ---------------------------------------------------------------- boot
 (async () => {
-  world = buildWorld(scene, renderer, Q);
-  fx = new Particles(scene, Q.level === 'low' ? 5000 : 12000);
+  world = await buildWorld(scene, renderer, Q);
+  fx = new Particles(scene, Q.level === 'low' ? 5000 : 14000);
   crash = new Crash(scene, fx, world, camera);
   crash.onBoom = p => audio.boom(camera.position.distanceTo(p), 0.6);
   guns = new Guns(scene, fx, world); guns.onHit = (by, pl, dmg, p) => damage(by, pl, dmg, p, 'gun');
@@ -681,4 +709,4 @@ function frame(now) {
   addEventListener('beforeunload', () => { if (S.game && S.mode !== 'menu') endRun(); });
 })();
 
-window.__sky = { S, SET, keys, mouse, joinWorld, showHangar, camera, get crash() { return crash; }, get fx() { return fx; }, get guns() { return guns; }, get missiles() { return missiles; }, damage, aimDir, setAim: (y, p) => { S.aimYaw = y; S.aimPitch = p; } };
+window.__sky = { post, renderer, get world() { return world; }, pause, S, SET, keys, mouse, joinWorld, showHangar, camera, get crash() { return crash; }, get fx() { return fx; }, get guns() { return guns; }, get missiles() { return missiles; }, damage, aimDir, setAim: (y, p) => { S.aimYaw = y; S.aimPitch = p; } };

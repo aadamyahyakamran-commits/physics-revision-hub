@@ -46,8 +46,8 @@ export class Post {
         float con = mx - mn, edge = smoothstep(0.08, 0.2, con); vec3 av = (n + s + e + w) * 0.25;
         vec2 g = vec2(ln - ls, lw - le); vec3 al = length(g) > 0.001 ? (S(vUv + normalize(g) * px * 0.6) + S(vUv - normalize(g) * px * 0.6)) * 0.5 : c;
         c = mix(max(c + (c - av) * SHARP, 0.0), mix(c, al, 0.65), edge * AA);
-        if (uSpeed > 0.01) { vec3 q = c; float k = uSpeed * smoothstep(0.03, 0.35, r2); for (int i = 1; i <= 5; i++) q += S(vUv - d * k * 0.034 * float(i)); c = mix(c, q / 6.0, smoothstep(0.02, 0.12, r2)); }
         if (uCA > 0.0) { vec2 o = d * 0.012 * uCA * r2; c.r = mix(c.r, S(vUv + o).r, 0.9); c.b = mix(c.b, S(vUv - o).b, 0.9); }
+        if (uSpeed > 0.01) { vec3 q = c; float k = uSpeed * smoothstep(0.03, 0.35, r2); for (int i = 1; i <= 5; i++) q += S(vUv - d * k * 0.034 * float(i)); c = mix(c, q / 6.0, smoothstep(0.02, 0.12, r2)); }
         c += (texture2D(b1, vUv).rgb * 0.55 + texture2D(b2, vUv).rgb * 0.75) * uBloom;
         c = aces(c * uExp * uTint);
         c = mix(c * 12.92, 1.055 * pow(max(c, 1e-5), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));

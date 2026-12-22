@@ -2,6 +2,8 @@
 // wingtip vapour, nav lights and damage smoke.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeParts, mergedMaterial } from '../../core/merge.js';
 
 let gltf = null;
 export async function loadJets() {
@@ -112,65 +114,79 @@ const flameMat = (() => {
   return m;
 })();
 
-export function makePlane(acId, team, { local = false } = {}) {
-  const src = gltf.scene.getObjectByName(acId);
-  const root = new THREE.Group();
-  const model = src.clone(true);
-  model.position.set(0, 0, 0);
-  root.add(model);
+// Each jet exists in three forms: `intact` (fixed parts merged by material, only control surfaces and
+// missiles separate), `far` (one mesh, used past ~250 m) and `model` (every part loose, only swapped in
+// when it's being torn apart). Everything heavy is built once per type + team and shared.
+const matCache = new Map(), protoCache = new Map();
+let farMat = null;
+function teamMat(m, team, col) {
+  const key = m.name + '|' + (m.name === 'Team' ? team : ''); if (matCache.has(key)) return matCache.get(key);
+  let c = m;
+  if (m.name === 'Team') { c = m.clone(); c.color.copy(col); c.emissive = col.clone().multiplyScalar(0.25); }
+  if (m.name === 'Burner') { c = m.clone(); c.emissiveIntensity = 1.6; }
+  if (m.name === 'Glass') { c = m.clone(); c.transparent = false; c.roughness = 0.06; c.metalness = 0.6; c.envMapIntensity = 1.5; }
+  if (m.name === 'Formation') { c = m.clone(); c.emissiveIntensity = 1.8; }
+  matCache.set(key, c); return c;
+}
+const KIND = n => /_ail_[LR]$/.test(n) ? 'ail' : /_elev_[LR]$/.test(n) ? 'elev' : /_rud[LR]?$/.test(n) ? 'rud' : /_bay_/.test(n) ? 'bay' : null;
+function proto(acId, team) {
+  const key = acId + team; if (protoCache.has(key)) return protoCache.get(key);
   const teamCol = new THREE.Color(team === 'a' ? 0x2f8bff : 0xff3b4b);
-  const surfaces = [], missiles = [], bays = [];
-  model.traverse(o => {
-    if (o.isMesh) {
-      o.castShadow = local; o.receiveShadow = false;
-      const mats = Array.isArray(o.material) ? o.material : [o.material];
-      o.material = mats.map(m => {
-        if (m.name === 'Team') { const c = m.clone(); c.color.copy(teamCol); c.emissive = teamCol.clone().multiplyScalar(0.35); return c; }
-        if (m.name === 'Burner') { const c = m.clone(); c.emissiveIntensity = 1.2; c.toneMapped = false; return c; }
-        if (m.name === 'Glass') { const c = m.clone(); c.transparent = true; c.opacity = 0.85; return c; }
-        if (m.name === 'Formation') { const c = m.clone(); c.emissiveIntensity = 1.6; c.toneMapped = false; return c; }
-        return m;
-      });
-      if (o.material.length === 1) o.material = o.material[0];
-    }
-    const n = o.name;
-    const kind = /_ail_[LR]$/.test(n) ? 'ail' : /_elev_[LR]$/.test(n) ? 'elev' : /_rud[LR]?$/.test(n) ? 'rud' : /_bay_/.test(n) ? 'bay' : null;
-    if (kind) {
-      const s = { o, kind, side: /R$|_R|Ro$|Ri$/.test(n) ? 1 : -1, rest: o.quaternion.clone() };
-      if (kind === 'bay') { s.side = /o$/.test(n) ? 1 : -1; s.side *= /_bay_R/.test(n) ? 1 : -1; bays.push(s); } else surfaces.push(s);
-    }
-    if (/_msl_\d$/.test(n)) missiles.push(o);
+  const loose = gltf.scene.getObjectByName(acId).clone(true); loose.position.set(0, 0, 0);
+  loose.traverse(o => { if (o.isMesh) o.material = teamMat(o.material, team, teamCol); });
+  loose.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(loose), span = box.max.x - box.min.x;
+  const tips = [new THREE.Vector3(box.min.x + 0.3, (box.min.y + box.max.y) / 2 - 0.2, 0), new THREE.Vector3(box.max.x - 0.3, (box.min.y + box.max.y) / 2 - 0.2, 0)], nozzles = [];
+  loose.traverse(o => {
+    if (!o.isMesh) return; const nm = o.name.replace(/_\d+$/, m => (o.parent && !o.parent.isScene && o.parent.name === o.name.slice(0, -m.length) ? '' : m)), bb = () => { o.geometry.computeBoundingBox(); return o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld); };
+    if (/_wing_[LR]$/.test(nm)) { const b = bb(), t = nm.endsWith('_L') ? tips[0] : tips[1]; t.z = b.max.z - (b.max.z - b.min.z) * 0.15; }
+  });
+  loose.traverse(o => { if (/_nozzle[LR]?$/.test(o.name)) { const b = new THREE.Box3().setFromObject(o); nozzles.push({ r: (b.max.x - b.min.x) / 2 * 0.85, x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, z: b.max.z + 0.15 }); } });
+  // which moving part (if any) each mesh belongs to
+  const moverOf = o => { for (; o && o !== loose; o = o.parent) if (KIND(o.name) || /_msl_\d$/.test(o.name)) return o; return null; };
+  const intact = new THREE.Group(), fixed = new Map(), movers = new Set(), all = [];
+  loose.traverse(o => {
+    if (!o.isMesh) return; const m = o.material, mv = moverOf(o);
+    all.push({ geometry: o.geometry, matrix: o.matrixWorld.clone(), surf: () => ({ color: m.color, rough: Math.max(0.35, m.roughness ?? 0.5), metal: 0, glow: m.name === 'Burner' ? 1.2 : m.name === 'Team' ? 0.25 : 0 }) });
+    if (mv) { movers.add(mv); return; }
+    const g = new THREE.BufferGeometry(); for (const k of ['position', 'normal', 'aJet']) if (o.geometry.attributes[k]) g.setAttribute(k, o.geometry.attributes[k].isInterleavedBufferAttribute ? o.geometry.attributes[k].clone() : o.geometry.attributes[k]);
+    if (o.geometry.index) g.setIndex(o.geometry.index); const w = g.clone().applyMatrix4(o.matrixWorld); if (!fixed.has(m)) fixed.set(m, []); fixed.get(m).push(w);
+  });
+  for (const [m, l] of fixed) { const me = new THREE.Mesh(l.length > 1 ? mergeGeometries(l) : l[0], m); me.frustumCulled = false; intact.add(me); }
+  for (const mv of movers) { const c = mv.clone(true); mv.matrixWorld.decompose(c.position, c.quaternion, c.scale); c.userData.kind = KIND(mv.name); intact.add(c); }
+  const out = { loose, intact, far: mergeParts(all), box, span, tips, nozzles, teamCol }; protoCache.set(key, out); return out;
+}
+const navGeo = new THREE.SphereGeometry(0.085, 6, 5), navL = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 0.15, 0.1) }), navR = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.15, 5, 0.3) });
+export function makePlane(acId, team, { local = false } = {}) {
+  const P = proto(acId, team), root = new THREE.Group();
+  const intact = P.intact.clone(true), surfaces = [], missiles = [], bays = [], flames = [];
+  intact.traverse(o => {
+    if (o.isMesh) { o.castShadow = o.receiveShadow = local; o.frustumCulled = false; }
+    const n = o.name, kind = o.parent === intact ? KIND(n) : null;
+    if (kind) { const s = { o, kind, side: /R$|_R|Ro$|Ri$/.test(n) ? 1 : -1, rest: o.quaternion.clone() }; if (kind === 'bay') { s.side = /o$/.test(n) ? 1 : -1; s.side *= /_bay_R/.test(n) ? 1 : -1; bays.push(s); } else surfaces.push(s); }
+    if (o.parent === intact && /_msl_\d$/.test(n)) missiles.push(o);
   });
   missiles.sort((a, b) => a.name.localeCompare(b.name));
-
-  // afterburner flames at each nozzle
-  const flames = [];
-  model.updateMatrixWorld(true);
-  model.traverse(o => {
-    if (!o.isMesh || !/_nozzle[LR]?$/.test(o.name)) return;
-    o.geometry.computeBoundingBox();
-    const bb = o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld);
-    const r = (bb.max.x - bb.min.x) / 2 * 0.85;
-    const geo = new THREE.ConeGeometry(r, 1, 18, 1, true); geo.translate(0, -0.5, 0); geo.rotateX(-Math.PI / 2); // tip points +Z (backwards)
-    const fm = flameMat.clone();
-    const f = new THREE.Mesh(geo, fm); f.position.set((bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, bb.max.z + 0.15);
-    f.frustumCulled = false; f.userData.k = flames.length * 1.7; root.add(f); flames.push(f);
-  });
-  // bounding box for wingtips + size
-  const box = new THREE.Box3().setFromObject(model);
-  const span = box.max.x - box.min.x;
-  const tips = [new THREE.Vector3(box.min.x + 0.3, (box.min.y + box.max.y) / 2 - 0.2, 0), new THREE.Vector3(box.max.x - 0.3, (box.min.y + box.max.y) / 2 - 0.2, 0)];
-  // find the actual wingtip z from the vertices of the wing meshes
-  model.traverse(o => { if (o.isMesh && /_wing_[LR]$/.test(o.name)) { o.geometry.computeBoundingBox(); const b = o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld); const t = o.name.endsWith('_L') ? tips[0] : tips[1]; t.z = b.max.z - (b.max.z - b.min.z) * 0.15; } });
-  // nav lights
-  const navGeo = new THREE.SphereGeometry(0.18, 8, 6);
-  const nl = (c, p) => { const m = new THREE.Mesh(navGeo, new THREE.MeshBasicMaterial({ color: c, toneMapped: false })); m.position.copy(p); root.add(m); return m; };
-  nl(new THREE.Color(3, 0.1, 0.1), tips[0]); nl(new THREE.Color(0.1, 3, 0.2), tips[1]);
-  return { root, model, surfaces, missiles, bays, flames, tips, span, box, teamCol, bayOpen: 0, broken: [], lostSide: 0 };
+  const nl = (m, p) => { const o = new THREE.Mesh(navGeo, m); o.position.copy(p); o.frustumCulled = false; intact.add(o); }; nl(navL, P.tips[0]); nl(navR, P.tips[1]);
+  farMat ||= mergedMaterial(0); const far = new THREE.Mesh(P.far, farMat); far.frustumCulled = true;
+  for (const z of P.nozzles) {
+    const geo = z.geo ||= (() => { const g = new THREE.ConeGeometry(z.r, 1, 14, 1, true); g.translate(0, -0.5, 0); g.rotateX(-Math.PI / 2); return g; })();   // tip points +Z (backwards)
+    const f = new THREE.Mesh(geo, flameMat.clone()); f.position.set(z.x, z.y, z.z); f.frustumCulled = false; f.userData.k = flames.length * 1.7; root.add(f); flames.push(f);
+  }
+  root.add(intact);
+  const v = { root, acId, team, model: null, intact, far, state: 'near', surfaces, missiles, bays, flames, tips: P.tips, span: P.span, box: P.box, teamCol: P.teamCol, bayOpen: 0, broken: [], lostSide: 0 };
+  v.show = state => {
+    if (v.state === state) return; const cur = { near: intact, far, split: v.model }[v.state]; if (cur) root.remove(cur);
+    if (state === 'split' && !v.model) { v.model = P.loose.clone(true); v.model.traverse(o => { if (o.isMesh) o.frustumCulled = false; }); }
+    if (state === 'split') for (const m of missiles) { const o = v.model.getObjectByName(m.name); if (o) o.visible = m.visible; }
+    v.state = state; root.add({ near: intact, far, split: v.model }[state]);
+  };
+  return v;
 }
 
 const qa = new THREE.Quaternion(), X = new THREE.Vector3(1, 0, 0);
 export function animatePlane(p, { pitch = 0, roll = 0, yaw = 0, throttle = 0.8, bay = 0, t = 0, dt = 0.016 }) {
+  if (p.state === 'near') {
   for (const s of p.surfaces) {
     let a = 0;
     if (s.kind === 'ail') a = roll * 0.35 * s.side;             // right aileron up when rolling right
@@ -181,119 +197,11 @@ export function animatePlane(p, { pitch = 0, roll = 0, yaw = 0, throttle = 0.8, 
   }
   p.bayOpen += (bay - p.bayOpen) * Math.min(1, dt * 3);
   for (const s of p.bays) s.o.quaternion.copy(s.rest).multiply(qa.setFromAxisAngle(X, -p.bayOpen * 1.4));
+  }
   const ab = Math.max(0, (throttle - 1) / 0.1);
   for (const f of p.flames) {
     const len = 0.6 + throttle * 1.6 + ab * 5.5 + Math.sin(t * 60 + f.userData.k) * 0.25 * ab;
     f.scale.set(1, 1, len); f.material.uniforms.uPow.value = ab; f.material.uniforms.uT.value = t;
-    f.visible = throttle > 0.05;
+    f.visible = p.state === 'far' ? ab > 0 : throttle > 0.05;
   }
-}
-
-// ---------------------------------------------------------------- shared particle system
-// One big Points cloud for smoke, fire, vapour and explosions, so 16 jets fighting stays cheap.
-export class Particles {
-  constructor(scene, n = 10000) {
-    this.n = n; this.i = 0;
-    this.pos = new Float32Array(n * 3); this.col = new Float32Array(n * 4); this.size = new Float32Array(n);
-    this.vel = new Float32Array(n * 3); this.life = new Float32Array(n); this.max = new Float32Array(n); this.grow = new Float32Array(n); this.kind = new Uint8Array(n); this.base = new Float32Array(n * 4);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3)); g.setAttribute('aCol', new THREE.BufferAttribute(this.col, 4)); g.setAttribute('aSize', new THREE.BufferAttribute(this.size, 1));
-    const tex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); const gr = x.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.5, 'rgba(255,255,255,0.45)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = gr; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
-    this.mat = new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, fog: true,
-      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { map: { value: tex }, uScale: { value: 600 } }]),
-      vertexShader: `attribute vec4 aCol; attribute float aSize; varying vec4 vC; uniform float uScale;
-        #include <common>
-        #include <fog_pars_vertex>
-        #include <logdepthbuf_pars_vertex>
-        void main(){ vC = aCol; vec4 mvPosition = modelViewMatrix * vec4(position, 1.0); gl_PointSize = min(900.0, aSize * uScale / -mvPosition.z); gl_Position = projectionMatrix * mvPosition;
-        #include <logdepthbuf_vertex>
-        #include <fog_vertex>
-        }`,
-      fragmentShader: `uniform sampler2D map; varying vec4 vC;
-        #include <common>
-        #include <fog_pars_fragment>
-        #include <logdepthbuf_pars_fragment>
-        void main(){
-          #include <logdepthbuf_fragment>
-          float a = texture2D(map, gl_PointCoord).a * vC.a; if (a < 0.004) discard; gl_FragColor = vec4(vC.rgb, a);
-          #include <fog_fragment>
-        }`,
-    });
-    this.points = new THREE.Points(g, this.mat); this.points.frustumCulled = false; this.points.renderOrder = 6;
-    scene.add(this.points);
-  }
-  // kind: 0 smoke, 1 fire (bright, fades to smoke), 2 spark (falls, burns out), 3 water spray (falls, fades)
-  emit(p, v, { size = 6, life = 2, grow = 4, r = 0.6, g = 0.6, b = 0.62, a = 0.6, fire = false, kind = null } = {}) {
-    const i = this.i; this.i = (this.i + 1) % this.n;
-    this.pos.set([p.x, p.y, p.z], i * 3); this.vel.set([v ? v.x : 0, v ? v.y : 0, v ? v.z : 0], i * 3);
-    this.life[i] = life; this.max[i] = life; this.size[i] = size; this.grow[i] = grow; this.kind[i] = kind ?? (fire ? 1 : 0);
-    this.base.set([r, g, b, a], i * 4);
-  }
-  update(dt) {
-    const { n, pos, vel, life, max, size, grow, col, base, kind } = this;
-    for (let i = 0; i < n; i++) {
-      if (life[i] <= 0) { col[i * 4 + 3] = 0; continue; }
-      life[i] -= dt;
-      const k = i * 3, t = 1 - life[i] / max[i];
-      pos[k] += vel[k] * dt; pos[k + 1] += vel[k + 1] * dt; pos[k + 2] += vel[k + 2] * dt;
-      const c = i * 4, kd = kind[i];
-      if (kd >= 2) {
-        // sparks and spray are heavy: gravity, light drag, no buoyancy
-        const drag = 1 - Math.min(1, dt * (kd === 2 ? 0.35 : 0.9)); vel[k] *= drag; vel[k + 1] = vel[k + 1] * drag - dt * (kd === 2 ? 14 : 11); vel[k + 2] *= drag;
-        size[i] = Math.max(0.05, size[i] + grow[i] * dt);
-        const f = kd === 2 ? (1 - t) : (1 - t) * (1 - t);
-        col[c] = base[c] * (kd === 2 ? 0.4 + 0.6 * f : 1); col[c + 1] = base[c + 1] * (kd === 2 ? f * f : 1); col[c + 2] = base[c + 2] * (kd === 2 ? f * f * f : 1);
-        col[c + 3] = base[c + 3] * f;
-        continue;
-      }
-      const drag = 1 - Math.min(1, dt * 1.2); vel[k] *= drag; vel[k + 1] = vel[k + 1] * drag + dt * 2.0; vel[k + 2] *= drag;
-      size[i] += grow[i] * dt;
-      if (kd === 1) {
-        // fire: white-yellow -> orange -> dark smoke
-        const f = Math.min(1, t * 2.5);
-        col[c] = base[c] * (1 - f) + 0.18 * f; col[c + 1] = base[c + 1] * (1 - f) + 0.16 * f; col[c + 2] = base[c + 2] * (1 - f) + 0.15 * f;
-        col[c + 3] = base[c + 3] * (1 - t) * (1 - t * 0.3);
-      } else { col[c] = base[c]; col[c + 1] = base[c + 1]; col[c + 2] = base[c + 2]; col[c + 3] = base[c + 3] * (1 - t) * Math.min(1, t * 8 + 0.2); }
-    }
-    const g = this.points.geometry;
-    g.attributes.position.needsUpdate = g.attributes.aCol.needsUpdate = g.attributes.aSize.needsUpdate = true;
-  }
-  // the big one: white-hot flash, rolling fireball, a shower of sparks and a fat smoke cloud
-  blast(p, big = 1, v = null) {
-    const d = new THREE.Vector3();
-    for (let k = 0; k < 40 * big; k++) {
-      d.randomDirection(); d.y = Math.abs(d.y) * 0.6; d.multiplyScalar(6 + Math.random() * 22 * big);
-      this.emit(p, d, { size: (16 + Math.random() * 14) * big, life: 5 + Math.random() * 6, grow: 10 * big, r: 0.3, g: 0.29, b: 0.28, a: 0.6 });
-    }
-    for (let k = 0; k < 70 * big; k++) {
-      d.randomDirection(); d.y = Math.abs(d.y) * 0.8 + 0.1; d.multiplyScalar(10 + Math.random() * 45 * big); if (v) d.addScaledVector(v, 0.25);
-      this.emit(p, d, { size: (9 + Math.random() * 16) * big, life: 1 + Math.random() * 1.6, grow: 26 * big, r: 2.2, g: 1.15 + Math.random() * 0.3, b: 0.35, a: 0.95, fire: true });
-    }
-    for (let k = 0; k < 6; k++) this.emit(p, null, { size: 40 * big, life: 0.18, grow: 400 * big, r: 3, g: 2.6, b: 2.0, a: 1, fire: true });
-    for (let k = 0; k < 90 * big; k++) {
-      d.randomDirection(); d.y = Math.abs(d.y) + 0.2; d.multiplyScalar(40 + Math.random() * 110); if (v) d.addScaledVector(v, 0.3);
-      this.emit(p, d, { size: 0.9 + Math.random() * 1.2, life: 1.2 + Math.random() * 2.2, grow: -0.3, r: 3, g: 1.8, b: 0.7, a: 1, kind: 2 });
-    }
-  }
-  sparks(p, n = 20, speed = 40, v = null) {
-    const d = new THREE.Vector3();
-    for (let k = 0; k < n; k++) { d.randomDirection(); d.y = Math.abs(d.y); d.multiplyScalar(speed * (0.3 + Math.random())); if (v) d.add(v);
-      this.emit(p, d, { size: 0.7 + Math.random(), life: 0.6 + Math.random() * 1.2, grow: -0.2, r: 3, g: 1.7, b: 0.6, a: 1, kind: 2 }); }
-  }
-  explosion(p, big = 1, v = null) {
-    // smoke goes in first: points draw in buffer order, so the fire emitted after it sits on top
-    for (let k = 0; k < 20 * big; k++) {
-      const d = new THREE.Vector3().randomDirection().multiplyScalar(8 + Math.random() * 18 * big);
-      if (v) d.addScaledVector(v, 0.3);
-      this.emit(p, d, { size: (14 + Math.random() * 10) * big, life: 3 + Math.random() * 3, grow: 14 * big, r: 0.34, g: 0.33, b: 0.32, a: 0.55 });
-    }
-    for (let k = 0; k < 30 * big; k++) {
-      const d = new THREE.Vector3().randomDirection().multiplyScalar(18 + Math.random() * 40 * big);
-      if (v) d.addScaledVector(v, 0.4);
-      this.emit(p, d, { size: (10 + Math.random() * 12) * big, life: 0.9 + Math.random() * 0.8, grow: 30 * big, r: 2.2, g: 1.2, b: 0.45, a: 0.95, fire: true });
-    }
-    this.sparks(p, 30 * big, 60, v ? v.clone().multiplyScalar(0.4) : null);
-  }
-
 }

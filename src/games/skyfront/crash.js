@@ -34,7 +34,7 @@ export class Crash {
   breakup(vis, fl, big = 1) {
     if (vis.broken.length) return;
     const side = Math.random() < 0.5 ? 'L' : 'R', sx = side === 'L' ? -1 : 1;
-    vis.lostSide = sx;
+    vis.lostSide = sx; vis.show('split');
     vis.root.updateMatrixWorld(true);
     const parts = [];
     vis.model.traverse(o => {
@@ -61,7 +61,7 @@ export class Crash {
     for (let k = 0; k < 5 * big; k++) this.chunk(root, fl.vel.clone().multiplyScalar(0.8), 0.25 + Math.random() * 0.5, 30);
   }
 
-  restore(vis) { for (const o of vis.broken) o.visible = true; vis.broken.length = 0; vis.lostSide = 0; }
+  restore(vis) { for (const o of vis.broken) o.visible = true; vis.broken.length = 0; vis.lostSide = 0; vis.show('near'); }
 
   chunk(p, baseV, size, spread) {
     const mat = new THREE.MeshStandardMaterial({ color: 0x1c1c1e, metalness: 0.6, roughness: 0.55, emissive: 0xff5a10, emissiveIntensity: 2.5 });

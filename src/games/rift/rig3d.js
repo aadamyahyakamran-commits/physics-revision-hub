@@ -5,7 +5,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as skClone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { skinMat } from './models.js';
 import { WEAPONS } from './data.js';
-import { mergeParts, mergedMaterial } from './merge.js';
+import { mergeParts, mergedMaterial } from '../../core/merge.js';
 
 const TEAM = { a: 0x36a8ff, b: 0xff4d5e };
 const base = new URL('../models/', location.href).href;

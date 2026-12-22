@@ -1,13 +1,17 @@
 // All sound is synthesised with WebAudio, nothing to download: turbine whine + roar, afterburner
 // rumble, wind that rises with speed, per-round cannon thumps, missile whoosh, lock tones, the
 // missile warning, hit clanks and explosions.
+import { ctx as sharedCtx, render, play, volume, blip } from '../../core/audio.js';
 export const audio = {
   ctx: null, muted: localStorage.getItem('sky_mute') === '1', vol: 1,
   start() {
     if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
     try {
-      const c = this.ctx = new AudioContext();
-      this.out = c.createGain(); this.out.gain.value = this.muted ? 0 : 0.8;
+      const c = this.ctx = sharedCtx();
+      render('sk-boom', 2.6, (oc, k) => { k.noise({ dur: 0.06, f: 5000, vol: 0.8 }); k.noise({ dur: 1.1, f: 1200, f2: 60, vol: 1, drive: 4 }); k.osc({ dur: 0.9, f: 95, f2: 24, vol: 1, drive: 2 }); k.noise({ t: 0.15, dur: 2.2, f: 380, f2: 70, vol: 0.4 }); });
+      render('sk-kill', 0.7, (oc, k) => { k.osc({ dur: 0.12, f: 80, f2: 40, vol: 0.8, drive: 2 }); k.osc({ t: 0.02, dur: 0.25, f: 587, type: 'triangle', vol: 0.25 }); k.osc({ t: 0.12, dur: 0.5, f: 880, type: 'triangle', vol: 0.3 }); });
+      for (const cal of [20, 30]) render('sk-g' + cal, 0.3, (oc, k) => { k.noise({ dur: 0.01, f: 6000, type: 'highpass', vol: 0.7 }); k.noise({ dur: 0.09, f: cal === 30 ? 1900 : 3000, f2: 300, vol: 0.8, drive: 3 }); k.osc({ dur: 0.14, f: cal === 30 ? 150 : 210, f2: 50, vol: 0.7, drive: 1.6 }); });
+      this.out = c.createGain(); this.out.gain.value = this.muted ? 0 : 0.8 * volume.sfx;
       const comp = c.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4;
       this.out.connect(comp).connect(c.destination);
       const nb = c.createBuffer(1, c.sampleRate * 2, c.sampleRate), d = nb.getChannelData(0);
@@ -33,19 +37,9 @@ export const audio = {
     } catch {}
   },
   setMuted(m) { this.muted = m; localStorage.setItem('sky_mute', m ? '1' : '0'); if (this.out) this.out.gain.value = m ? 0 : 0.8; },
-  shotBuf(cal) {
-    if (this.shot[cal]) return this.shot[cal];
-    const c = this.ctx, len = Math.floor(c.sampleRate * 0.12), b = c.createBuffer(1, len, c.sampleRate), d = b.getChannelData(0);
-    const f0 = cal === 30 ? 70 : 110;
-    for (let i = 0; i < len; i++) { const t = i / c.sampleRate; const env = Math.exp(-t * (cal === 30 ? 32 : 45)); d[i] = ((Math.random() * 2 - 1) * Math.exp(-t * 90) * 0.9 + Math.sin(t * f0 * 6.283 * (1 - t * 3)) * env) * 0.8; }
-    return this.shot[cal] = b;
-  },
   // called once per round fired by the local player (others are quieter + further away)
-  gun(cal = 20, vol = 1) {
-    if (!this.ctx || this.muted) return;
-    const c = this.ctx, s = c.createBufferSource(); s.buffer = this.shotBuf(cal); s.playbackRate.value = 0.92 + Math.random() * 0.16;
-    const g = c.createGain(); g.gain.value = 0.32 * vol; s.connect(g).connect(this.out); s.start();
-  },
+  gun(cal = 20, vol = 1) { if (this.ctx && !this.muted) play('sk-g' + cal, { vol: 0.34 * vol, rate: 0.93 + Math.random() * 0.14, wet: 0.05, lp: vol < 0.9 ? 2200 : 0 }); },
+  kill(n = 1) { if (this.ctx && !this.muted) play('sk-kill', { vol: 0.6, rate: 1 + Math.min(4, n - 1) * 0.1, wet: 0.1 }); },
   burst(dur, f0, f1, vol, type = 'noise', q = 1) {
     if (!this.ctx || this.muted) return;
     const c = this.ctx, t = c.currentTime;
@@ -54,21 +48,14 @@ export const audio = {
     let s; if (type === 'noise') { s = c.createBufferSource(); s.buffer = this.noise; s.start(t, Math.random()); s.stop(t + dur); } else { s = c.createOscillator(); s.type = type; s.frequency.setValueAtTime(f0, t); s.frequency.exponentialRampToValueAtTime(f1, t + dur); s.start(t); s.stop(t + dur); }
     s.connect(f).connect(g).connect(this.out);
   },
-  boom(dist = 300, big = 1) {
-    if (!this.ctx || this.muted) return;
-    const c = this.ctx, len = Math.floor(c.sampleRate * 2.2), b = c.createBuffer(1, len, c.sampleRate), d = b.getChannelData(0);
-    let lp = 0; for (let i = 0; i < len; i++) { lp += ((Math.random() * 2 - 1) - lp) * 0.08; d[i] = lp * 4 * Math.pow(1 - i / len, 2.4); }
-    const s = c.createBufferSource(); s.buffer = b; const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 200 + 2400 / (1 + dist / 350);
-    const g = c.createGain(); g.gain.value = Math.min(1.2, big * 700 / (dist + 250)); s.connect(f).connect(g).connect(this.out);
-    s.start(c.currentTime + Math.min(1.5, dist / 1200));   // a little sound delay for far-off blasts
-  },
+  boom(dist = 300, big = 1) { if (this.ctx && !this.muted) play('sk-boom', { vol: Math.min(1, big * 700 / (dist + 250)), rate: 0.85 + Math.random() * 0.3, lp: 300 + 9000 / (1 + dist / 220), wet: 0.12, at: Math.min(1.5, dist / 1200) }); },   // far blasts arrive late
   hit() { this.burst(0.09, 2400, 900, 0.35, 'noise', 3); this.burst(0.06, 900, 500, 0.12, 'square'); },       // you hit something
   hurt() { this.burst(0.18, 600, 200, 0.6, 'noise', 1.5); this.burst(0.12, 180, 90, 0.4, 'square'); },       // something hit you
   launch() { this.burst(1.4, 300, 2000, 0.5, 'noise', 0.8); this.burst(0.5, 120, 60, 0.4, 'sawtooth'); },
   flare() { for (let i = 0; i < 4; i++) setTimeout(() => this.burst(0.12, 1800, 700, 0.18, 'noise', 2), i * 60); },
   blip(f = 1200, d = 0.07, v = 0.12) { this.burst(d, f, f, v, 'sine', 1); },
   set(st) {
-    if (!this.ctx) return;
+    if (!this.ctx) return; if (!this.muted) this.out.gain.value = 0.8 * volume.sfx;
     const t = this.ctx.currentTime, on = st.alive ? 1 : 0;
     const thr = st.throttle, sp = st.speed;
     this.roarG.gain.setTargetAtTime(on * (0.1 + thr * 0.16), t, 0.15);

@@ -85,7 +85,7 @@ export class Flight {
     this.vel.y -= G * this.stall * 0.6 * dt;
     this.pos.addScaledVector(this.vel, dt);
     this.slip = this.vel.angleTo(_w);
-    const gNow = 1 + this.rate.x * this.speed / G;
+    const gNow = 1 + this.rate.x * this.speed / G * 0.22;   // these jets turn at arcade rates; shown as a believable G
     this.g += (gNow - this.g) * (1 - Math.exp(-dt * 6));
   }
 }

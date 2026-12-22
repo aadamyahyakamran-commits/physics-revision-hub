@@ -36,7 +36,7 @@ export class Guns {
     this.scene = scene; this.fx = fx; this.world = world;
     this.p = new Float32Array(MAX * 3); this.v = new Float32Array(MAX * 3); this.life = new Float32Array(MAX); this.dist = new Float32Array(MAX);
     this.dmg = new Float32Array(MAX); this.own = new Array(MAX).fill(null); this.col = new Uint8Array(MAX); this.real = new Uint8Array(MAX);
-    this.head = 0; this.onHit = null;
+    this.n = 0; this.onHit = null;
     const geo = new THREE.CylinderGeometry(0.5, 0.5, 1, 6, 1, true); geo.rotateX(Math.PI / 2);   // along Z, length 1
     const core = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 2.6, 1.6), toneMapped: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
     const glow = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 0.55, 0.12), toneMapped: false, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
@@ -76,7 +76,7 @@ export class Guns {
       const dir = _b.set(0, 0, -CONV).applyMatrix4(root.matrixWorld).sub(from).normalize();
       if (assist) dir.lerp(_c.copy(assist).sub(from).normalize(), assistK).normalize();
       dir.x += (Math.random() - 0.5) * 0.004; dir.y += (Math.random() - 0.5) * 0.004; dir.z += (Math.random() - 0.5) * 0.004; dir.normalize();
-      const i = this.head = (this.head + 1) % MAX;
+      if (this.n >= MAX) return n; const i = this.n++;
       // start a few metres down the barrel's line so the tracer leaves from the gun, not inside it
       this.p[i * 3] = from.x; this.p[i * 3 + 1] = from.y; this.p[i * 3 + 2] = from.z;
       this.v[i * 3] = dir.x * gun.vel + fl.vel.x; this.v[i * 3 + 1] = dir.y * gun.vel + fl.vel.y; this.v[i * 3 + 2] = dir.z * gun.vel + fl.vel.z;
@@ -90,10 +90,8 @@ export class Guns {
 
   update(dt, planes, camera, me) {
     const { p, v, life } = this;
-    let k = 0;
-    const camPos = camera.position;
-    for (let i = 0; i < MAX; i++) {
-      if (life[i] <= 0) continue;
+    for (let i = this.n - 1; i >= 0; i--) {
+      if (life[i] <= 0) { this.kill(i); continue; }
       life[i] -= dt;
       const x0 = p[i * 3], y0 = p[i * 3 + 1], z0 = p[i * 3 + 2];
       const x1 = x0 + v[i * 3] * dt, y1 = y0 + v[i * 3 + 1] * dt, z1 = z0 + v[i * 3 + 2] * dt;
@@ -114,34 +112,18 @@ export class Guns {
             life[i] = 0; break;
           }
         }
-        if (life[i] <= 0) continue;
+        if (life[i] <= 0) { this.kill(i); continue; }
       }
       // ground / sea
       const h = this.world.height(x1, z1);
       if (y1 < Math.max(0, h)) {
         if (h < 0) this.fx.emit(_d.set(x1, 0.5, z1), _c.set(0, 12 + Math.random() * 10, 0), { size: 2 + Math.random() * 2, life: 0.9, grow: 3, r: 0.92, g: 0.96, b: 1, a: 0.8, kind: 3 });
         else { this.fx.emit(_d.set(x1, h + 0.5, z1), _c.set(0, 4, 0), { size: 3, life: 1.2, grow: 5, r: 0.42, g: 0.37, b: 0.3, a: 0.6 }); if (Math.random() < 0.4) this.fx.sparks(_d, 3, 12); }
-        life[i] = 0; continue;
+        this.kill(i); continue;
       }
       p[i * 3] = x1; p[i * 3 + 1] = y1; p[i * 3 + 2] = z1;
       this.dist[i] += Math.hypot(x1 - x0, y1 - y0, z1 - z0);
-      // draw: a streak behind the round, thicker with distance so it stays visible far away
-      const sp = Math.hypot(v[i * 3], v[i * 3 + 1], v[i * 3 + 2]);
-      const dCam = Math.hypot(x1 - camPos.x, y1 - camPos.y, z1 - camPos.z);
-      if (dCam < 3) continue;
-      // short bright dashes (not a solid beam), never longer than the distance flown so far
-      const len = Math.min(sp * 0.011, 13, this.dist[i] * 0.8);
-      if (len < 0.5) continue;
-      const w = 0.07 + dCam * 0.0026, gk = 1.2 + 2.6 * Math.min(1, dCam / 70);
-      _q.setFromUnitVectors(Z, _s.set(v[i * 3] / sp, v[i * 3 + 1] / sp, v[i * 3 + 2] / sp));
-      _c.set(x1 - _s.x * len * 0.5, y1 - _s.y * len * 0.5, z1 - _s.z * len * 0.5);
-      _m.compose(_c, _q, _b.set(w, w, len)); this.core.setMatrixAt(k, _m);
-      _m.compose(_c, _q, _b.set(w * gk, w * gk, len * 1.2)); this.glow.setMatrixAt(k, _m);
-      this.glow.instanceColor.setXYZ(k, this.tint[this.col[i]].r, this.tint[this.col[i]].g, this.tint[this.col[i]].b);
-      k++;
     }
-    this.core.count = this.glow.count = k;
-    this.core.instanceMatrix.needsUpdate = this.glow.instanceMatrix.needsUpdate = true; this.glow.instanceColor.needsUpdate = true;
     // muzzle flashes + heat
     let lit = 0;
     for (const pl of planes) {
@@ -158,6 +140,32 @@ export class Guns {
       }
     }
     this.light.intensity = lit ? 60 + Math.random() * 60 : 0;
+  }
+
+  // rounds live in the first n slots; a dead one is replaced by the last
+  kill(i) { const j = --this.n; if (i !== j) { for (let q = 0; q < 3; q++) { this.p[i * 3 + q] = this.p[j * 3 + q]; this.v[i * 3 + q] = this.v[j * 3 + q]; } this.life[i] = this.life[j]; this.dist[i] = this.dist[j]; this.dmg[i] = this.dmg[j]; this.own[i] = this.own[j]; this.col[i] = this.col[j]; this.real[i] = this.real[j]; } this.own[j] = null; }
+  // once per drawn frame
+  draw(camera) {
+    const { p, v } = this, camPos = camera.position; let k = 0;
+    for (let i = 0; i < this.n; i++) {
+      const x1 = p[i * 3], y1 = p[i * 3 + 1], z1 = p[i * 3 + 2];
+      // draw: a streak behind the round, thicker with distance so it stays visible far away
+      const sp = Math.sqrt(v[i * 3] ** 2 + v[i * 3 + 1] ** 2 + v[i * 3 + 2] ** 2);
+      const dCam = Math.hypot(x1 - camPos.x, y1 - camPos.y, z1 - camPos.z);
+      if (dCam < 3) continue;
+      // short bright dashes (not a solid beam), never longer than the distance flown so far
+      const len = Math.min(sp * 0.011, 13, this.dist[i] * 0.8);
+      if (len < 0.5) continue;
+      const w = 0.07 + dCam * 0.0026, gk = 1.2 + 2.6 * Math.min(1, dCam / 70);
+      _q.setFromUnitVectors(Z, _s.set(v[i * 3] / sp, v[i * 3 + 1] / sp, v[i * 3 + 2] / sp));
+      _c.set(x1 - _s.x * len * 0.5, y1 - _s.y * len * 0.5, z1 - _s.z * len * 0.5);
+      _m.compose(_c, _q, _b.set(w, w, len)); this.core.setMatrixAt(k, _m);
+      _m.compose(_c, _q, _b.set(w * gk, w * gk, len * 1.2)); this.glow.setMatrixAt(k, _m);
+      this.glow.instanceColor.setXYZ(k, this.tint[this.col[i]].r, this.tint[this.col[i]].g, this.tint[this.col[i]].b);
+      k++;
+    }
+    this.core.count = this.glow.count = k; this.core.visible = this.glow.visible = k > 0; if (!k) return;
+    this.core.instanceMatrix.needsUpdate = this.glow.instanceMatrix.needsUpdate = true; this.glow.instanceColor.needsUpdate = true;
   }
 
   impact(p, vel, onMe) {

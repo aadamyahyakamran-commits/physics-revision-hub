@@ -80,9 +80,9 @@ export class Missiles {
       // trail: dense white smoke with a hot core near the motor
       m.trail -= dt;
       if (motor && m.trail <= 0) {
-        m.trail = 0.012;
+        m.trail = 0.012; const mp = _a.copy(m.vel).multiplyScalar(0.05);
         const back = _b.copy(m.vel).normalize().multiplyScalar(-2.4).add(m.pos);
-        fx.emit(back, _c.copy(m.vel).multiplyScalar(0.05), { size: 2.2 + Math.random(), life: 3.2 + Math.random() * 1.5, grow: 4.5, r: 0.86, g: 0.86, b: 0.87, a: 0.5 });
+        for (let i = 0; i < 4; i++) fx.emit(_c.copy(back).addScaledVector(m.vel, -dt * i / 4), mp, { size: 1.6 + Math.random() * 0.8, life: 3 + Math.random() * 1.2, grow: 3.4, r: 0.92, g: 0.92, b: 0.93, a: 0.42 });
         fx.emit(back, null, { size: 1.6, life: 0.12, grow: 4, r: 3, g: 1.8, b: 0.6, a: 1, fire: true });
       }
       const h = this.world.height(m.pos.x, m.pos.z);
