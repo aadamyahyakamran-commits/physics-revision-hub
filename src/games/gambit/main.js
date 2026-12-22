@@ -800,14 +800,14 @@ async function startPuzzles(rush = false) {
   nextPuzzle();
 }
 function rushTick() {
-  const r = S.pz?.rush; if (!r || S.mode !== 'puzzle') return;
+  const r = S.pz?.rush; if (!r || r.done || S.mode !== 'puzzle') return;
   const left = Math.max(0, (r.end - performance.now()) / 1000);
   const el = sideEl.querySelector('#rushT'); if (el) el.textContent = fmtClock(Math.ceil(left));
   if (left <= 0) endRush('time');
 }
 function endRush(why) {
   const r = S.pz.rush; if (!r || r.done) return;
-  r.done = true; clearInterval(r.timer); S.pz.busy = true;
+  r.done = true; clearInterval(r.timer); S.pz.busy = true; S.pz.msg = `Rush over: ${r.score} solved`;
   const best = pzData().rushBest || 0, isBest = r.score > best;
   Account.update(d => { d.chess.puzzle ??= pzData(); d.chess.puzzle.rushBest = Math.max(d.chess.puzzle.rushBest || 0, r.score); });
   const coins = r.score * 4 + (isBest && r.score ? 30 : 0);
@@ -815,7 +815,7 @@ function endRush(why) {
   sfx.end();
   const banner = document.createElement('div');
   banner.className = 'banner';
-  banner.innerHTML = `<div class="bx"><h2>Rush over: ${r.score}</h2><p>${why === 'time' ? 'Time ran out' : 'Three strikes'}${isBest && r.score ? '<br>New personal best!' : `<br>Best: ${Math.max(best, r.score)}`}</p><button class="btn primary" id="rAgain">Again</button> <button class="btn" id="rOut">Menu</button></div>`;
+  banner.innerHTML = `<div class="bx"><h2>Rush over: ${r.score}</h2><p>${why === 'time' ? 'Time ran out' : why === 'stop' ? 'You stopped' : 'Three strikes'}${isBest && r.score ? '<br>New personal best!' : `<br>Best: ${Math.max(best, r.score)}`}</p><button class="btn primary" id="rAgain">Again</button> <button class="btn" id="rOut">Menu</button></div>`;
   wrapEl.appendChild(banner);
   banner.querySelector('#rAgain').onclick = () => startPuzzles(true);
   banner.querySelector('#rOut').onclick = () => { S.tab = 'puzzles'; toMenu(); };
@@ -824,8 +824,15 @@ function endRush(why) {
 
 function nextPuzzle() {
   const r = S.pz.rush;
-  const p = r ? PUZZLES[Math.min(PUZZLES.length - 1, Math.floor(r.idx * PUZZLES.length / 30) + ((Math.random() * 3) | 0))] : pickPuzzle();
-  if (r) r.idx++;
+  if (r?.done || S.mode !== 'puzzle') return;
+  let p;
+  if (r) { // climb through the list, never repeating within a run
+    r.used ??= new Set();
+    const target = Math.min(PUZZLES.length - 1, Math.floor(r.idx * PUZZLES.length / 30) + ((Math.random() * 3) | 0));
+    const free = PUZZLES.map((x, i) => i).filter(i => !r.used.has(i));
+    const i = free.length ? free.reduce((a, b) => Math.abs(b - target) < Math.abs(a - target) ? b : a) : target;
+    r.used.add(i); r.idx++; p = PUZZLES[i];
+  } else p = pickPuzzle();
   resetGame();
   S.game = new Chess(p.fen); S.nodes = [{ fen: p.fen }]; S.view = 0;
   S.myColor = S.game.turn() === 'w' ? 'b' : 'w';
@@ -932,7 +939,7 @@ function renderPuzzlePanel() {
       ${r ? '' : `<p class="chat">Solved ${z.solved} · Rush best ${z.rushBest || 0}</p>`}
     </div>
     <div class="ft">
-      ${r ? `<button class="btn" id="pzQuit">Stop</button>`
+      ${r ? (r.done ? `<button class="btn primary" id="rAgain2">Again</button><button class="btn" id="pzMenu">Menu</button>` : `<button class="btn" id="pzQuit">Stop</button>`)
       : pz.done ? `<button class="btn primary" id="pzNext">Next puzzle</button><button class="btn" id="pzMenu">Menu</button>`
       : `<button class="btn small" id="pzHint">${pz.hintLvl ? 'More hint' : 'Hint'}</button><button class="btn small" id="pzSol">Solution</button><button class="btn small" id="pzSkip">Skip</button><button class="btn small" id="pzMenu">Menu</button>`}
     </div>`;
@@ -941,7 +948,8 @@ function renderPuzzlePanel() {
   sideEl.querySelector('#pzMenu')?.addEventListener('click', () => { S.tab = 'puzzles'; toMenu(); });
   sideEl.querySelector('#pzHint')?.addEventListener('click', pzHint);
   sideEl.querySelector('#pzSol')?.addEventListener('click', pzSolution);
-  sideEl.querySelector('#pzQuit')?.addEventListener('click', () => endRush('strikes'));
+  sideEl.querySelector('#pzQuit')?.addEventListener('click', () => endRush('stop'));
+  sideEl.querySelector('#rAgain2')?.addEventListener('click', () => startPuzzles(true));
   if (r) rushTick();
 }
 
