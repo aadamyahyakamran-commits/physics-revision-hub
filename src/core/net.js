@@ -162,7 +162,8 @@ export class Room {
     });
   }
 
-  get id() { return this.isHost ? peerId(this.game, this.code) : this.myId; }
+  // alias: a player id the game picks itself, so it stays the same if the room changes hands
+  get id() { return this.alias || (this.isHost ? peerId(this.game, this.code) : this.myId); }
 
   send(msg) {
     msg.from = this.id;

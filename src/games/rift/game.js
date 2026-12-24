@@ -11,6 +11,7 @@ const rand = (a, b) => a + Math.random() * (b - a);
 // Gun Game: one kill per step, melee to finish
 export const LADDER = ['rifle', 'smg', 'burst', 'shotgun', 'lmg', 'dmr', 'hornet', 'revolver', 'sniper', 'pistol', 'katana', 'knife'];
 // killstreak rewards for real players
+export const matchLimit = (mode, seats) => mode === 'gun' ? LADDER.length : mode === 'ffa' ? (seats <= 2 ? 10 : 20) : seats <= 2 ? 10 : seats <= 4 ? 20 : 40;
 export const STREAKS = { 3: { id: 'scan', name: 'RECON SWEEP', text: 'Enemies revealed for 6s' }, 5: { id: 'over', name: 'OVERDRIVE', text: 'More damage, speed and fire rate for 10s' }, 8: { id: 'storm', name: 'ARC STORM', text: 'Lightning hits every enemy in sight' } };
 
 const _pv = new THREE.Matrix4(), _fr = new THREE.Frustum(), _cp = new THREE.Vector3(), _sp = new THREE.Sphere();
@@ -38,7 +39,7 @@ export class Actor {
     this.idx = m.actors.length; this.simT = 0; this.animT = 0; this.over = 0; this.gg = 0; this.inView = true;
     m.scene.add(this.rig.root);
     this.refreshGun();
-    this.net = null; // interpolation target for remote actors
+    this.net = null; this.snaps = []; this.off = null; this.rp = o.rp || 0; // where remote players were, by the sender's clock
     if (this.isBot && m.isAuthority) this.brain = new BotBrain(this, m, m.diff);
     this.stepT = 0;
   }
@@ -87,13 +88,14 @@ export class Match {
     this.thirdPerson = false;
     for (const r of roster) this.addActor(r);
     this.me = this.actors.find(a => a.id === myId);
-    this.limit = cfg.mode === 'gun' ? LADDER.length : cfg.mode === 'ffa' ? 20 : 40;
+    this.limit = cfg.limit || matchLimit(cfg.mode, 8);
     this.duration = cfg.duration || 480;
     for (const a of this.actors) if (a.local || (a.isBot && isAuthority && cfg.mode !== 'run')) this.respawn(a, true);
   }
-  addActor(r) {
+  // late: someone taking a seat while the match is running. They stay out of sight until we hear where they are
+  addActor(r, late = false) {
     const a = new Actor(this, { ...r, local: r.id === this.myId });
-    this.actors.push(a);
+    this.actors.push(a); if (!a.local && !this.owns(a)) { a.dead = a.gone = true; } if (late && this.owns(a)) this.respawn(a, true);
     return a;
   }
   removeActor(id) {
@@ -101,6 +103,12 @@ export class Match {
     if (i < 0) return;
     this.scene.remove(this.actors[i].rig.root);
     this.actors.splice(i, 1);
+  }
+  // a remote player's position arrived. Clocks differ, so track the quickest delivery seen and play everything back a little behind it
+  snap(a, s, T) {
+    const now = performance.now(), d = now - T, q = a.snaps, l = q[q.length - 1]; a.off = a.off == null || d < a.off || d > a.off + 2000 ? d : a.off + (d - a.off) * 0.01;
+    if (l && T <= l.T) { if (l.T - T > 2000) q.length = 0; else return; } q.push({ T, p: s.p, yaw: s.yaw, pitch: s.pitch }); if (q.length > 12) q.shift();
+    a.net = s; a.gone = false; a.seen = now;
   }
   isEnemy(a, b) { return this.teams ? a.team !== b.team : a !== b; }
   spawnPoint(a) {
@@ -529,10 +537,13 @@ export class Match {
     for (const a of this.actors) {
       const mv = a.mover; if (a.gone) { a.rig.root.visible = a.inView = false; continue; }
       if (a.net && !this.owns(a)) {
-        const n = a.net, k = 1 - Math.exp(-dt * 14);
-        for (let i = 0; i < 3; i++) mv.p[i] += (n.p[i] - mv.p[i]) * k;
-        let dy = n.yaw - mv.yaw; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
-        mv.yaw += dy * k; mv.pitch += (n.pitch - mv.pitch) * k;
+        const n = a.net, q = a.snaps, t = performance.now() - a.off - 100; let i = q.length - 1; while (i > 0 && q[i].T > t) i--;
+        const A = q[i], B = q[i + 1];
+        if (A) {
+          let f = 0, C = A; if (B && t > A.T) { f = (t - A.T) / (B.T - A.T); C = B; if (Math.hypot(B.p[0] - A.p[0], B.p[1] - A.p[1], B.p[2] - A.p[2]) > 4) f = 1; }   // blinks and respawns jump, everything else glides
+          let dy = C.yaw - A.yaw; dy -= Math.round(dy / 6.28318) * 6.28318; const ex = B ? 0 : Math.max(0, Math.min(0.12, (t - A.T) / 1000)), v = n.v || [0, 0, 0];
+          for (let j = 0; j < 3; j++) mv.p[j] = A.p[j] + (C.p[j] - A.p[j]) * f + (j === 1 ? 0 : v[j] * ex); mv.yaw = A.yaw + dy * f; mv.pitch = A.pitch + (C.pitch - A.pitch) * f;
+        }
         mv.crouch = n.crouch; mv.slide = n.slide ? 1 : 0; mv.grounded = !n.air;
         mv.v = n.v || [0, 0, 0];
       }

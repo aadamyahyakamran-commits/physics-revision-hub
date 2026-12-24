@@ -1,7 +1,6 @@
 // "Great move" cutscene: about 3.5 s, anime-style. Letterbox bars snap in, speed lines rush at the
 // centre, the piece smashes into frame, two inverted impact frames, a GREAT stamp with a shockwave,
 // and a one-liner from the piece. Click to skip.
-import { ctx, sfxOut } from '../../core/audio.js';
 const LINES = {
   p: ['Small piece. Big problem.', 'Every step counts. That one counted double.'],
   n: ['Saw that coming? No. Nobody does.', 'Hop. Fork. Goodbye.'],
@@ -11,11 +10,11 @@ const LINES = {
   k: ['The king is stepping in.', 'I move when it matters.'],
 };
 let ac;
-function A() { return ac = ctx(); }
+function A() { if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch { return null; } } if (ac.state === 'suspended') ac.resume(); return ac; }
 function snd() {
   const a = A(); if (!a) return; const t = a.currentTime;
-  const o = (f, t0, d, v, type = 'sine', sl = 1) => { const x = a.createOscillator(), g = a.createGain(); x.type = type; x.frequency.setValueAtTime(f, t + t0); if (sl !== 1) x.frequency.exponentialRampToValueAtTime(f * sl, t + t0 + d); g.gain.setValueAtTime(0.0001, t + t0); g.gain.exponentialRampToValueAtTime(v, t + t0 + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + t0 + d); x.connect(g).connect(sfxOut()); x.start(t + t0); x.stop(t + t0 + d + 0.05); };
-  const n = (t0, d, v, f0, f1) => { const len = a.sampleRate * d, b = a.createBuffer(1, len, a.sampleRate), dd = b.getChannelData(0); for (let i = 0; i < len; i++) dd[i] = Math.random() * 2 - 1; const s = a.createBufferSource(); s.buffer = b; const f = a.createBiquadFilter(); f.type = 'bandpass'; f.frequency.setValueAtTime(f0, t + t0); f.frequency.exponentialRampToValueAtTime(f1, t + t0 + d); const g = a.createGain(); g.gain.setValueAtTime(v, t + t0); g.gain.exponentialRampToValueAtTime(0.0001, t + t0 + d); s.connect(f).connect(g).connect(sfxOut()); s.start(t + t0); };
+  const o = (f, t0, d, v, type = 'sine', sl = 1) => { const x = a.createOscillator(), g = a.createGain(); x.type = type; x.frequency.setValueAtTime(f, t + t0); if (sl !== 1) x.frequency.exponentialRampToValueAtTime(f * sl, t + t0 + d); g.gain.setValueAtTime(0.0001, t + t0); g.gain.exponentialRampToValueAtTime(v, t + t0 + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + t0 + d); x.connect(g).connect(a.destination); x.start(t + t0); x.stop(t + t0 + d + 0.05); };
+  const n = (t0, d, v, f0, f1) => { const len = a.sampleRate * d, b = a.createBuffer(1, len, a.sampleRate), dd = b.getChannelData(0); for (let i = 0; i < len; i++) dd[i] = Math.random() * 2 - 1; const s = a.createBufferSource(); s.buffer = b; const f = a.createBiquadFilter(); f.type = 'bandpass'; f.frequency.setValueAtTime(f0, t + t0); f.frequency.exponentialRampToValueAtTime(f1, t + t0 + d); const g = a.createGain(); g.gain.setValueAtTime(v, t + t0); g.gain.exponentialRampToValueAtTime(0.0001, t + t0 + d); s.connect(f).connect(g).connect(a.destination); s.start(t + t0); };
   n(0, 0.45, 0.4, 500, 5000);                 // rush in
   o(70, 0.45, 0.9, 0.9, 'sine', 0.45);        // impact
   n(0.45, 0.6, 0.6, 3000, 200);

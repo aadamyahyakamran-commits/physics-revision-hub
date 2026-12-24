@@ -15,9 +15,9 @@ const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(
 export function createHUD({ parent, match, map, colour }) {
   const me = match.me, ag = me.agent, h = document.createElement('div'); h.className = 'hud2'; h.style.setProperty('--xc', colour); h.classList.toggle('run', match.cfg.mode === 'run');
   const mode = match.cfg.mode, tdm = mode === 'tdm', gun = mode === 'gun', run = mode === 'run';
-  h.innerHTML = `<div class="xh"><i></i><i></i><i></i><i></i><b></b></div><div class="hm"><i></i><i></i><i></i><i></i></div><div class="scope"></div><div class="dirs"></div><div class="dmgs"></div><div class="marks"></div>
+  h.innerHTML = `<div class="xh"><i></i><i></i><i></i><i></i><b></b></div><div class="hm"><i></i><i></i><i></i><i></i></div><div class="scope"></div><div class="dirs"></div><div class="dmgs"></div><div class="marks"></div><div class="tags"></div>
     <div class="mini"><canvas width="168" height="168"></canvas><b>N</b></div>
-    <div class="score">${tdm ? `<div class="sd a"><b>0</b><i><u></u></i></div><div class="clk"><b></b><span>FIRST TO ${match.limit}</span></div><div class="sd b"><b>0</b><i><u></u></i></div>` : run ? `<div class="wv"><b>WAVE 1</b><span></span><div class="bossb"><em></em><i><u></u></i></div></div>` : `<div class="clk w"><b></b><span></span></div>`}</div>${run ? '<div class="rsc2"><b>0</b><span></span><em></em></div>' : ''}
+    <div class="score">${tdm ? `<div class="sd a"><b>0</b><i><u></u></i></div><div class="clk"><b></b><span>FIRST TO ${match.limit}</span></div><div class="sd b"><b>0</b><i><u></u></i></div>` : run ? `<div class="wv"><b>WAVE 1</b><span></span><div class="bossb"><em></em><i><u></u></i></div></div>` : `<div class="clk w"><b></b><span></span></div>`}</div>${match.cfg.online ? '<div class="livec"></div>' : ''}${run ? '<div class="rsc2"><b>0</b><span></span><em></em></div>' : ''}
     <div class="feed2"></div><div class="medal"><div class="mi"></div><b></b><span></span></div><div class="streakb"><b></b><span></span></div>
     <div class="life"><div class="hpn"><b>100</b><span class="shv"></span></div><div class="hpb"><i class="lag"></i><i class="v"></i><i class="s"></i></div><div class="meds"><kbd>H</kbd><i></i><i></i><i></i></div></div>
     <div class="abs">${['q', 'e'].map(k => `<div class="abx" data-k="${k}"><svg class="ring" viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" pathLength="100"/></svg>${abilIcon(ag[k].id)}<em></em><kbd>${k.toUpperCase()}</kbd></div>`).join('')}<div class="stk">${[1, 2, 3, 4, 5, 6, 7, 8].map(i => `<i class="${STREAKS[i] ? 'r' : ''}"></i>`).join('')}</div></div>
@@ -33,6 +33,17 @@ export function createHUD({ parent, match, map, colour }) {
   { let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const b of map.boxes) { x0 = Math.min(x0, b.min[0]); x1 = Math.max(x1, b.max[0]); z0 = Math.min(z0, b.min[2]); z1 = Math.max(z1, b.max[2]); }
     bg.width = (x1 - x0) * PX; bg.height = (z1 - z0) * PX; ox = x0; oz = z0; const c = bg.getContext('2d'); c.fillStyle = '#141a26'; c.fillRect(0, 0, bg.width, bg.height);
     for (const b of map.boxes) { const top = b.max[1], bot = b.min[1]; if (top <= 0.05 || bot > 2.2) continue; c.fillStyle = top > 2.4 ? '#8fa2c4' : b.stair ? '#3a4660' : '#4a5a7a'; c.fillRect((b.min[0] - x0) * PX, (b.min[2] - z0) * PX, Math.max(1.5, (b.max[0] - b.min[0]) * PX), Math.max(1.5, (b.max[2] - b.min[2]) * PX)); } }
+  // names: your team always, an enemy only while you're looking right at them. Real players get a dot
+  const tagBox = $('.tags'), tags = new Map(); let look = null, lookT = 0;
+  function drawTags(dt, camera, tmp) {
+    lookT -= dt; if (lookT <= 0 && !run) { lookT = 0.1; look = null; const eye = me.mover.eye(), y = me.mover.yaw, p = me.mover.pitch; let bs = 0.05; for (const a of match.actors) { if (a === me || a.dead || !match.isEnemy(me, a)) continue; const q = a.mover.p, dx = q[0] - eye[0], dz = q[2] - eye[2], d = Math.hypot(dx, dz); let g = Math.atan2(-dx, -dz) - y; g -= Math.round(g / 6.28318) * 6.28318; const o = Math.max(Math.abs(g) - 0.3 / d, Math.abs(Math.atan2(q[1] + 1.1 - eye[1], d) - p) - 0.9 / d); if (o < bs && match.world.los(eye, [q[0], q[1] + 1.4, q[2]])) { bs = o; look = a; } } }
+    for (const a of match.actors) {
+      const on = !run && a !== me && !a.dead && !a.gone && !me.dead && (a === look || (match.teams && !match.isEnemy(me, a))); let e = tags.get(a);
+      if (on) { tmp.set(a.mover.p[0], a.mover.p[1] + 2.08, a.mover.p[2]).project(camera); if (tmp.z < 1 && Math.abs(tmp.x) < 1.1) { if (!e) { e = document.createElement('div'); e.innerHTML = `${a.isBot ? '' : '<i></i>'}<b>${esc(a.name)}</b>`; tagBox.append(e); tags.set(a, e); } e.className = match.isEnemy(me, a) ? 'en' : ''; e.style.display = ''; e.style.transform = `translate(${(tmp.x * .5 + .5) * h.clientWidth}px,${(-tmp.y * .5 + .5) * h.clientHeight}px) translate(-50%,-100%)`; continue; } }
+      if (e) e.style.display = 'none';
+    }
+    if (tags.size > match.actors.length) for (const [a, e] of tags) if (!match.actors.includes(a)) { e.remove(); tags.delete(a); }
+  }
   let mapT = 0, slowT = 0, feedKey = '', hurtT = 0, vis = null;
   const dot = (x, z, col, r, yaw) => { g.save(); g.translate(x, z); if (yaw != null) { g.rotate(yaw); g.beginPath(); g.moveTo(0, -r * 1.7); g.lineTo(r * 1.1, r); g.lineTo(0, r * 0.45); g.lineTo(-r * 1.1, r); g.closePath(); } else { g.beginPath(); g.arc(0, 0, r, 0, 6.3); } g.fillStyle = col; g.fill(); g.restore(); };
   function drawMap() {
@@ -64,7 +75,7 @@ export function createHUD({ parent, match, map, colour }) {
       set('xh', !(scoped || ads) && !me.dead, v => { el.xh.style.display = v ? '' : 'none'; });
       const gap = Math.round(4 + Math.min(16, mv.hspeed() * 0.8 + (mv.grounded ? 0 : 8) + me.shots * 0.9));
       set('gap', gap, v => { el.xs[0].style.transform = `translate(${-v - 9}px,-1px)`; el.xs[1].style.transform = `translate(${v}px,-1px)`; el.xs[2].style.transform = `translate(-1px,${-v - 9}px)`; el.xs[3].style.transform = `translate(-1px,${v}px)`; });
-      mapT -= dt; if (mapT <= 0) { mapT = 0.083; drawMap(); }
+      drawTags(dt, camera, tmp); mapT -= dt; if (mapT <= 0) { mapT = 0.083; drawMap(); }
       // hit-direction arcs follow your view as you turn
       for (const d of [...el.dirs.children]) { const a = Math.atan2(-(d._p[0] - mv.p[0]), -(d._p[2] - mv.p[2])) - mv.yaw; d.style.transform = `rotate(${-a}rad)`; }
       slowT -= dt;
@@ -74,6 +85,7 @@ export function createHUD({ parent, match, map, colour }) {
         else set('clk', clock(Math.max(0, match.duration - match.time)), v => { el.clk.textContent = v; });
         if (tdm) { const s = match.score, mine = me.team, th = mine === 'a' ? 'b' : 'a'; for (const [k, t] of [['a', mine], ['b', th]]) set('s' + k, s[t], v => { const e = $('.sd.' + k); e.querySelector('b').textContent = v; e.querySelector('u').style.width = v / match.limit * 100 + '%'; }); }
         else if (!run) { const top = [...match.actors].sort((a, b) => gun ? b.gg - a.gg : b.kills - a.kills), i = top.indexOf(me); set('place', `${['1ST', '2ND', '3RD'][i] || i + 1 + 'TH'} · ${gun ? me.gg : me.kills}/${match.limit}`, v => { el.clks.textContent = v; }); }
+        if (match.cfg.online) set('live', match.actors.filter(a => !a.isBot).length, v => { const e = $('.livec'); e.innerHTML = v > 1 ? `<i></i>${v} real players` : 'Bots for now. Real players drop in as they come online'; e.classList.toggle('on', v > 1); });
         const f = match.feed.filter(x => match.time - x.t < 6), key = f.map(x => x.t).join();
         if (key !== feedKey) { feedKey = key; const side = (n, t) => !tdm ? (n === me.name ? 'A' : 'B') : t === me.team ? 'A' : 'B'; el.feed.innerHTML = f.map(x => `<div class="${x.mine ? 'mine' : ''}"><span class="${side(x.k, x.kt)}">${esc(x.k)}</span><i>${esc(WEAPONS[x.w]?.name || ({ shock: 'Shock', fire: 'Firebomb', storm: 'Arc', drone: 'Drone', fall: 'Fell' }[x.w] || x.w))}${x.head ? ' <b>◎</b>' : ''}</i><span class="${side(x.v, x.vt)}">${esc(x.v)}</span></div>`).join(''); }
       }

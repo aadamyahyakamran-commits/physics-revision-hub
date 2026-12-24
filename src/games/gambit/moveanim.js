@@ -8,15 +8,14 @@
 //   blunder   -> trembles, lurches, backs off, overshoots, trips and wobbles into place
 // Coordinates are in "board squares": translate(x*100%, y*100%) on a 12.5%-wide piece element.
 
-import { ctx, sfxOut } from '../../core/audio.js';
 const T = (x, y, extra = '') => `translate(${x * 100}%, ${y * 100}%) ${extra}`;
 const lerp = (a, b, t) => a + (b - a) * t;
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 let ac;
-function A() { return ac = ctx(); }
-function tone(f, t0, dur, vol, type = 'sine', slide = 1) { const a = A(); if (!a) return; const o = a.createOscillator(), g = a.createGain(); o.type = type; o.frequency.setValueAtTime(f, a.currentTime + t0); if (slide !== 1) o.frequency.exponentialRampToValueAtTime(Math.max(20, f * slide), a.currentTime + t0 + dur); g.gain.setValueAtTime(0.0001, a.currentTime + t0); g.gain.exponentialRampToValueAtTime(vol, a.currentTime + t0 + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + t0 + dur); o.connect(g).connect(sfxOut()); o.start(a.currentTime + t0); o.stop(a.currentTime + t0 + dur + 0.05); }
-function whoosh(t0, dur, vol, f0, f1) { const a = A(); if (!a) return; const len = a.sampleRate * dur, b = a.createBuffer(1, len, a.sampleRate), d = b.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1; const s = a.createBufferSource(); s.buffer = b; const f = a.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 2; f.frequency.setValueAtTime(f0, a.currentTime + t0); f.frequency.exponentialRampToValueAtTime(f1, a.currentTime + t0 + dur); const g = a.createGain(); g.gain.setValueAtTime(0.0001, a.currentTime + t0); g.gain.exponentialRampToValueAtTime(vol, a.currentTime + t0 + dur * 0.8); g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + t0 + dur); s.connect(f).connect(g).connect(sfxOut()); s.start(a.currentTime + t0); }
+function A() { if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch { return null; } } if (ac.state === 'suspended') ac.resume(); return ac; }
+function tone(f, t0, dur, vol, type = 'sine', slide = 1) { const a = A(); if (!a) return; const o = a.createOscillator(), g = a.createGain(); o.type = type; o.frequency.setValueAtTime(f, a.currentTime + t0); if (slide !== 1) o.frequency.exponentialRampToValueAtTime(Math.max(20, f * slide), a.currentTime + t0 + dur); g.gain.setValueAtTime(0.0001, a.currentTime + t0); g.gain.exponentialRampToValueAtTime(vol, a.currentTime + t0 + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + t0 + dur); o.connect(g).connect(a.destination); o.start(a.currentTime + t0); o.stop(a.currentTime + t0 + dur + 0.05); }
+function whoosh(t0, dur, vol, f0, f1) { const a = A(); if (!a) return; const len = a.sampleRate * dur, b = a.createBuffer(1, len, a.sampleRate), d = b.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1; const s = a.createBufferSource(); s.buffer = b; const f = a.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 2; f.frequency.setValueAtTime(f0, a.currentTime + t0); f.frequency.exponentialRampToValueAtTime(f1, a.currentTime + t0 + dur); const g = a.createGain(); g.gain.setValueAtTime(0.0001, a.currentTime + t0); g.gain.exponentialRampToValueAtTime(vol, a.currentTime + t0 + dur * 0.8); g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + t0 + dur); s.connect(f).connect(g).connect(a.destination); s.start(a.currentTime + t0); }
 function boom(vol = 0.8) { tone(65, 0, 0.9, vol, 'sine', 0.45); whoosh(0, 0.5, vol * 0.6, 2200, 200); }
 
 const CSS = `

@@ -10,7 +10,6 @@ export default {
     const m = url.pathname.match(/\/rooms\/([^/]+)\/([^/]+)\/?$/);
     if (url.pathname.endsWith('/rooms/ping')) return new Response('ok', { headers: { 'access-control-allow-origin': '*', 'cache-control': 'no-store' } });
     if (!m || !ok(m[1]) || !ok(m[2])) return new Response('not found', { status: 404 });
-    if (req.headers.get('Upgrade') !== 'websocket') return new Response('expected websocket', { status: 426 });
     const name = `${m[1]}:${m[2]}`.toLowerCase();
     return env.ROOMS.get(env.ROOMS.idFromName(name)).fetch(req);
   },
@@ -27,6 +26,8 @@ export class Room {
 
   async fetch(req) {
     const url = new URL(req.url);
+    // a plain GET says how many people are connected (the shooter's menu shows it)
+    if (req.headers.get('Upgrade') !== 'websocket') return new Response(JSON.stringify({ n: this.socks().filter(ws => this.info(ws).role).length }), { headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-store' } });
     const role = url.searchParams.get('role') === 'host' ? 'host' : 'join';
     const id = (url.searchParams.get('id') || Math.random().toString(36).slice(2, 10)).slice(0, 48);
     const max = Math.min(64, Math.max(2, +url.searchParams.get('max') || 8));

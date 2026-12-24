@@ -1,9 +1,8 @@
 // Hype animations for Brilliant / Great / Best / Blunder, plus chess sounds.
-import { ctx, sfxOut } from '../../core/audio.js';
 import { KINDS, badgeSVG } from './classify.js';
 
 let ac;
-function audio() { return ac = ctx(); }
+function audio() { if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch { return null; } } if (ac.state === 'suspended') ac.resume(); return ac; }
 function tone(freq, t0, dur, { type = 'sine', vol = 0.2, slide = 0, attack = 0.005 } = {}) {
   const a = audio(); if (!a) return;
   const o = a.createOscillator(), g = a.createGain();
@@ -12,7 +11,7 @@ function tone(freq, t0, dur, { type = 'sine', vol = 0.2, slide = 0, attack = 0.0
   g.gain.setValueAtTime(0, a.currentTime + t0);
   g.gain.linearRampToValueAtTime(vol, a.currentTime + t0 + attack);
   g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + t0 + dur);
-  o.connect(g).connect(sfxOut()); o.start(a.currentTime + t0); o.stop(a.currentTime + t0 + dur + 0.05);
+  o.connect(g).connect(a.destination); o.start(a.currentTime + t0); o.stop(a.currentTime + t0 + dur + 0.05);
 }
 function noise(t0, dur, vol = 0.2, freq = 1200) {
   const a = audio(); if (!a) return;
@@ -21,7 +20,7 @@ function noise(t0, dur, vol = 0.2, freq = 1200) {
   const s = a.createBufferSource(); s.buffer = b;
   const f = a.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 0.8;
   const g = a.createGain(); g.gain.value = vol;
-  s.connect(f).connect(g).connect(sfxOut()); s.start(a.currentTime + t0);
+  s.connect(f).connect(g).connect(a.destination); s.start(a.currentTime + t0);
 }
 export const sfx = {
   move() { noise(0, 0.07, 0.5, 900); tone(180, 0, 0.06, { type: 'triangle', vol: 0.15 }); },

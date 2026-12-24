@@ -1,4 +1,5 @@
 // Text chat for Rift: lobby + in-match. Enter = all chat, Y = team chat (team modes).
+// On public servers there's no typing, only ready-made lines (nobody there knows each other).
 // Messages go through the friend room (the host relays them); bots chime in now and then.
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const MAXLEN = 120, KEEP = 60, FADE = 10;
@@ -10,9 +11,10 @@ const BOT_LINES = {
   start: ['glhf', 'gl hf', 'lets go', 'go go go', 'ready', 'wish me luck'],
   end: ['gg', 'gg wp', 'ggs', 'close one', 'again?'],
 };
+const QUICK = ['Good game', 'Nice shot', 'Hello', 'Need help here', 'Enemy close', 'Follow me', 'Sorry', 'Thanks'];
 const pick = a => a[(Math.random() * a.length) | 0];
 
-export function createChat({ ui, getRoom, me, teamOf, onOpenChange }) {
+export function createChat({ ui, getRoom, me, teamOf, onOpenChange, quick }) {
   const log = [];          // { name, team, text, scope, t, sys }
   let mode = null;         // 'all' | 'team' | null (closed)
   let lastSend = 0;
@@ -40,6 +42,7 @@ export function createChat({ ui, getRoom, me, teamOf, onOpenChange }) {
   setInterval(() => { if (!mode && !lobbyMode && log.length) render(); }, 500);
 
   function push(m) {
+    if (!m.sys && !m.bot && quick?.() && !QUICK.includes(m.text)) return;
     if (m.scope === 'team' && teamOf && me() && m.team !== teamOf(me())) return;   // not my team
     log.push({ ...m, t: performance.now() / 1000 });
     if (log.length > KEEP) log.shift();
@@ -59,8 +62,12 @@ export function createChat({ ui, getRoom, me, teamOf, onOpenChange }) {
     getRoom()?.send(msg);
   }
 
+  // Enter, then 1 to 8
+  let qel = null; const qclose = () => { qel?.remove(); qel = null; removeEventListener('keydown', qkey, true); };
+  const qkey = e => { const i = /^(Digit|Numpad)([1-8])$/.exec(e.code); if (i) { e.preventDefault(); e.stopPropagation(); qclose(); send(QUICK[i[2] - 1], 'all'); } else if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'KeyY') { e.preventDefault(); e.stopPropagation(); qclose(); } };
+  function qopen() { qel = document.createElement('div'); qel.className = 'qchat'; qel.innerHTML = QUICK.map((q, i) => `<span><b>${i + 1}</b>${q}</span>`).join(''); ui.append(qel); addEventListener('keydown', qkey, true); setTimeout(() => qel && qclose(), 5000); }
   function open(scope = 'all') {
-    if (!host) return;
+    if (!host) return; if (quick?.()) { if (!qel) qopen(); return; }
     mode = scope;
     render();
     input.value = '';
