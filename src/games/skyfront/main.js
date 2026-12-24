@@ -231,6 +231,7 @@ async function connect() {
   room.on('msg', onMsg);
   room.on('leave', id => { const p = S.planes.find(q => q.id === id); if (p) removePlane(p); });
   room.on('hostleft', () => {
+    if (S.room !== room) return;   // an old room saying goodbye twice mustn't knock us out of the new one
     // whoever opened the world left: someone else takes over (first to grab it), bots come back with them
     S.online = false; S.room = null; for (const p of [...S.planes]) if (p.kind === 'remote') removePlane(p);
     setTimeout(async () => { if (S.mode === 'menu' || !S.game) return; await connect(); if (S.host) { fillBots(); toast('You\'re now hosting the world'); } }, 400 + Math.random() * 1500);
@@ -529,7 +530,7 @@ function updateVisuals(dt) {
   for (const pl of S.planes) {
     const v = pl.vis, fl = pl.fl;
     v.root.position.copy(fl.pos); v.root.quaternion.copy(fl.q);
-    if (!v.broken.length) { const d2 = camera.position.distanceToSquared(fl.pos), z = 70 / camera.fov; v.show(pl.kind === 'me' || pl.kind === 'preview' || d2 < 240 * 240 * z * z ? 'near' : 'far'); }
+    if (!v.broken.length) { const d2 = camera.position.distanceToSquared(fl.pos), z = 70 / camera.fov; v.show(pl.kind === 'me' || pl.kind === 'preview' || d2 < (Q.level === 'low' ? 130 * 130 : 240 * 240) * z * z ? 'near' : 'far'); }
     if (pl.dead) {
       if (pl.deadT > 0.05 && v.root.visible && pl.impactV) {
         const hit = crash.impact(fl.pos, pl.impactV, pl.ac.radius > 9 ? 1.3 : 1);
@@ -717,9 +718,15 @@ function showHangar() {
   const pick = id => { if (id === S.pick) return; S.pick = id; localStorage.setItem('sky_pick', id); ui.querySelectorAll('.ac').forEach(x => x.classList.toggle('on', x.dataset.ac === id)); info(); setPreview(id); };
   S.cycle = d => pick(ORDER[(ORDER.indexOf(S.pick) + d + ORDER.length) % ORDER.length]);
   ui.querySelectorAll('.ac').forEach(b => b.onclick = () => pick(b.dataset.ac));
-  scoreTable(ui.querySelector('.hsl'), 'skyfront_flight', 0, 5); field.show(false);
+  warmWrecks(); scoreTable(ui.querySelector('.hsl'), 'skyfront_flight', 0, 5); field.show(false);
   ui.querySelector('#fly').onclick = joinWorld; wireSettings(ui);
   ui.querySelectorAll('.lnk').forEach(b => b.onclick = () => ui.querySelectorAll('.hpop').forEach(p => p.classList.toggle('on', p.classList.contains(b.dataset.p) && !p.classList.contains('on'))));
+}
+// draw each jet's break-apart model once while you're in the hangar, so the first kill of a flight doesn't hitch
+let warmed = false;
+function warmWrecks() {
+  if (warmed) return; warmed = true; const list = ORDER.flatMap(id => ['a', 'b'].map(t => [id, t])); let old = null;
+  const next = () => { if (old) { scene.remove(old.root); old = null; } if (S.mode !== 'menu') { warmed = list.length === 0; return; } const q = list.shift(); if (!q) return; old = makePlane(q[0], q[1]); old.show('split'); old.root.position.copy(camera.position).addScaledVector(camera.getWorldDirection(_a), 9000); scene.add(old.root); setTimeout(next, 260); }; setTimeout(next, 900);
 }
 function setPreview(id) {
   if (S.preview) removePlane(S.preview);
