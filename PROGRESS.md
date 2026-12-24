@@ -85,6 +85,8 @@ Speed with JavaScript compiling switched off and the CPU slowed 2.5×, to imitat
 
 - Shooter PvP, three and four browsers over the live relay: joining, bots stepping out, positions agreeing, shots and kills between players, the host closing the tab with the score kept, voting, the next map loading.
 - Apex GP: full 3 and 5 lap races by two test drivers at Club and Pro, wet and dry, results, Space to go again; a pit stop; Time Trial with a new best, ghost and split times; pause, changing help, camera and reset keys; all four cameras; all three times of day. No page errors.
+- Chess on the live site: 32 half-moves against a bot, and a friend room played to checkmate with both boards agreeing.
+- All six pages open on both live addresses with no errors, and two browsers met in the same live shooter match.
 - Apex GP handling, simulated: on Easy, mashing the arrow keys at random for five laps never spun or left the road. On Normal, a simulated keyboard player with 0.15 s reactions lapped without spinning. On Pro the same player spun often, which is what Pro is for.
 
 ## Not checked
@@ -92,7 +94,6 @@ Speed with JavaScript compiling switched off and the CPU slowed 2.5×, to imitat
 - **How it sounds.** Everything plays without errors, but I can't hear it. The engine note in Apex GP may need work.
 - A physical controller, touch screens, and more than four people in one match.
 - The online tables with a signed-in account.
-- Chess after the rollback: the menu and board were looked at, but a full game and a friend room weren't replayed.
 - Whether people find the games fun. That needs your testers.
 
 ## Known limitations
