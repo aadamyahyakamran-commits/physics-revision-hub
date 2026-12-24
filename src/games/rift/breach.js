@@ -35,10 +35,10 @@ export class Breach {
   // ---------------- rounds
   begin() {      // host: a new round. Sides swap once, at half time
     const m = this.m, atk = this.round > HALF ? 'b' : 'a', at = m.actors.filter(a => a.team === atk), h = at.filter(a => !a.isBot), by = pick(h.length && Math.random() < 0.65 ? h : at)?.id || null, half = atk !== this.atk; this.plan = Math.random() < 0.5 ? 'a' : 'b';
-    const d = { round: this.round, atk, t: LEN.buy + (this.round === 1 || half ? 5 : 0), by, sc: m.score, loss: half ? { a: 0, b: 0 } : this.loss }; this.send('new', d); this.fresh(d);
+    const d = { round: this.round, atk, tm: LEN.buy + (this.round === 1 || half ? 5 : 0), by, sc: m.score, loss: half ? { a: 0, b: 0 } : this.loss }; this.send('new', d); this.fresh(d);
   }
   fresh(d) {
-    const m = this.m, half = d.atk !== this.atk || d.round === 1; Object.assign(this, { round: d.round, atk: d.atk, phase: 'buy', t: d.t, won: null, cut: 0, loss: d.loss, orders: new Map() }); this.W?.reset(true); m.score = d.sc; this.core = { s: 'held', by: d.by, p: null };
+    const m = this.m, half = d.atk !== this.atk || d.round === 1; Object.assign(this, { round: d.round, atk: d.atk, phase: 'buy', t: d.tm, won: null, cut: 0, loss: d.loss, orders: new Map() }); this.W?.reset(true); m.score = d.sc; this.core = { s: 'held', by: d.by, p: null };
     for (const a of m.actors) {
       if (half) this.seat(a); else if (a.dead) { a.primary = 'none'; a.secondary = 'pistol'; } const sh = a.dead || half ? 0 : a.shield; a.ch = { q: 1, e: 0 }; a.useT = 0; this.kit(a); a.cd.q = a.cd.e = 0; a.lastDead = a.dead;
       if (!m.owns(a)) { a.dead = false; a.snaps.length = 0; a.refreshGun(); continue; } m.respawn(a, true); a.shield = sh; a.slot = a.primary === 'none' ? 2 : 1; a.refreshGun(); m.onSwitch?.(a); if (a.isBot) this.botBuy(a);
