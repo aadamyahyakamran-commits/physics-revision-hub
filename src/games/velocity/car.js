@@ -15,7 +15,7 @@ export function makeCarModel(color = 0xc6ff2e, { ghost = false } = {}) {
   if (!R) {
     const src = carGLTF ? carGLTF.scene.clone(true) : fallbackCar(color), body = [], wheels = []; src.updateMatrixWorld(true);
     const hub = o => { let r = null; for (; o; o = o.parent) if (/wheel/i.test(o.name)) r = o; return r; };
-    const surf = m => ({ color: m.name === 'CarPaint' ? new THREE.Color(color) : m.color, rough: m.name === 'CarPaint' ? 0.24 : Math.max(0.08, m.roughness ?? 0.6), metal: m.name === 'CarPaint' ? 0.35 : m.metalness ?? 0, glow: m.name === 'CarHead' ? 5 : m.name === 'CarTail' ? 3.2 : m.emissive?.getHex() ? 1.5 : 0 });
+    const F = CAR_COLORS.find(c => c.hex === color)?.fin || [0.24, 0.35], surf = m => ({ color: m.name === 'CarPaint' ? new THREE.Color(color) : m.color, rough: m.name === 'CarPaint' ? F[0] : Math.max(0.08, m.roughness ?? 0.6), metal: m.name === 'CarPaint' ? F[1] : m.metalness ?? 0, glow: m.name === 'CarHead' ? 5 : m.name === 'CarTail' ? 3.2 : m.emissive?.getHex() ? 1.5 : 0 });
     src.traverse(o => {
       if (!o.isMesh) return; const h = hub(o), ms = Array.isArray(o.material) ? o.material : [o.material], part = { geometry: o.geometry, matrix: o.matrixWorld.clone(), multi: ms.length > 1, surf: i => surf(ms[i] || ms[0]) };
       if (!h) { body.push(part); return; }
@@ -39,6 +39,8 @@ export const CAR_COLORS = [
   { id: 'gold', hex: 0xffc531, name: 'Solar' },
   { id: 'purple', hex: 0xa070ff, name: 'Nebula' },
   { id: 'white', hex: 0xf2f4f8, name: 'Ghost' },
+  // unlocked by level; fin = [roughness, metalness]
+  { id: 'rose', hex: 0xff5f9e, name: 'Rose', lock: 1 }, { id: 'midnight', hex: 0x1a2f8a, name: 'Midnight', lock: 1, fin: [0.18, 0.6] }, { id: 'copper', hex: 0xd0703c, name: 'Copper', lock: 1, fin: [0.22, 0.95] }, { id: 'chrome', hex: 0xe6ebf2, name: 'Chrome', lock: 1, fin: [0.05, 1] }, { id: 'blackgold', hex: 0x5c4416, name: 'Black gold', lock: 1, fin: [0.16, 1] },
 ];
 
 // Stylised low-poly racer built from extruded profiles.

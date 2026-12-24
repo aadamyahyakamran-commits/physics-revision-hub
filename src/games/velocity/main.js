@@ -4,7 +4,9 @@ import { guardZoom } from '../../core/input.js';
 import * as THREE from 'three';
 import { esc, toast, coinToast, fmt } from '../../core/ui.js';
 import { mountShell, Pad, Music, xpLine } from '../../core/shell.js';
-import { addXP, track as daily } from '../../core/progress.js';
+import { addXP, track as daily, hasUnlock, levelFor } from '../../core/progress.js';
+import { draft, icon, best, saveBest, versus, scoreTable, closeDraft } from '../../core/run.js';
+import { Rush, RUSH, UPS } from './rush.js';
 import { ctx as actx, render, play, volume, blip, setRoom } from '../../core/audio.js';
 import { Post } from '../../core/post.js';
 import { Account, submitRecord, topRecords } from '../../core/account.js';
@@ -36,7 +38,7 @@ const ORD = ['', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th'];
 
 // ---------------- state
 const st = {
-  trackIdx: Math.min(TRACKS.length - 1, +(localStorage.getItem('vel_track') || 0)), color: localStorage.getItem('vel_color') || 'gold', kind: localStorage.getItem('vel_kind') || 'race', diff: localStorage.getItem('vel_diff') || 'easy',
+  trackIdx: Math.min(TRACKS.length - 1, +(localStorage.getItem('vel_track') || 0)), color: localStorage.getItem('vel_color') || 'gold', kind: localStorage.getItem('vel_mode') || 'rush', rush: null, rushQ: 0, diff: localStorage.getItem('vel_diff') || 'easy',
   mode: 'menu', // menu | intro | countdown | race | done | lobby | paused
   track: null, world: null, carModel: null, phys: null, raceMs: 0, cpNext: 0, splits: [], lastCp: 6, cpSpeed: 0, countdown: 0,
   ghost: null, ghostModel: null, rec: [], recT: 0, room: null, players: new Map(), multi: false, finishers: [], rivals: [], gp: null,
@@ -56,10 +58,12 @@ function onKey(c) {
   if (m === 'intro') { st.introT = 0; return; }
   if (c === 'KeyR' && m === 'race') respawn();
   if ((c === 'Backspace' || (c === 'Enter' && st.kind === 'trial')) && ['race', 'countdown'].includes(m) && !st.multi && !st.gp) startRace(true);
+  if (m === 'rushend' && ['Enter', 'Space', 'KeyR'].includes(c)) { if (st.endT < performance.now()) startRush(); return; }
+  if (m === 'rush' && c === 'KeyR') return startRush();
   if (c === 'Enter' && m === 'done') ov.querySelector('.go')?.click();
   if (c === 'Enter' && m === 'menu') ov.querySelector('#go')?.click();
-  if (m === 'menu' && (c === 'ArrowLeft' || c === 'ArrowRight')) pickTrack((st.trackIdx + (c === 'ArrowRight' ? 1 : -1) + TRACKS.length) % TRACKS.length);
-  if (c === 'Escape' || c === 'KeyP') { if (m === 'race' || m === 'countdown') pause(); else if (m === 'paused') resume(); else if (m === 'done' && !st.multi) showMenu(); }
+  if (m === 'menu' && st.kind !== 'rush' && (c === 'ArrowLeft' || c === 'ArrowRight')) pickTrack((st.trackIdx + (c === 'ArrowRight' ? 1 : -1) + TRACKS.length) % TRACKS.length);
+  if (c === 'Escape' || c === 'KeyP') { if (m === 'race' || m === 'countdown' || m === 'rush') pause(); else if (m === 'rushend') showMenu(); else if (m === 'paused') resume(); else if (m === 'done' && !st.multi) showMenu(); }
 }
 addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
@@ -114,39 +118,41 @@ function buildTrackCached(def) { return trackCache[def.id] ||= buildTrack(def); 
 // ---------------- menu
 const DIFF = { Easy: '#7fdc6a', Medium: '#ffc531', Hard: '#ff5a6a' };
 const medalIcon = (m, size = 16) => m ? `<svg class="medal" width="${size}" height="${size}" viewBox="0 0 20 20"><path d="M6 1h8l-2 6H8z" fill="${m.color}" opacity=".55"/><circle cx="10" cy="12.5" r="6.5" fill="${m.color}" stroke="#0006" stroke-width="1.5"/><path d="m10 9 1.1 2.3 2.4.3-1.8 1.6.5 2.4-2.2-1.2-2.2 1.2.5-2.4-1.8-1.6 2.4-.3z" fill="#0005"/></svg>` : '';
-const KINDS = [['race', 'Race', 'Six cars on the grid'], ['gp', 'Grand Prix', 'Five tracks, points for every finish'], ['trial', 'Time Trial', 'Just you, the clock and your ghost'], ['friends', 'Friends', 'Same track, one room code']];
+const KINDS = [['rush', 'Rush', 'Weave through traffic'], ['race', 'Race', 'Six cars on the grid'], ['gp', 'Grand Prix', 'Five tracks, points for every finish'], ['trial', 'Time Trial', 'Just you, the clock and your ghost'], ['friends', 'Friends', 'Same track, one room code']];
 function pickTrack(i) { st.trackIdx = i; localStorage.setItem('vel_track', i); loadTrack(); showMenu(); }
 function showMenu() {
-  leaveRoomIfAny(false); st.gp = null; clearRace(); document.body.classList.remove('racing'); shell.hide(false); Music.play('velocity', 0.12);
+  leaveRoomIfAny(false); closeDraft(); st.gp = null; if (st.track?.def !== wantDef()) loadTrack(); clearRace(); document.body.classList.remove('racing'); shell.hide(false); Music.play('velocity', 0.12);
   st.mode = 'menu'; hud.innerHTML = ''; ov.className = 'ov vmenu'; st.phys.place(24); st.carModel.visible = true; st.ghostModel.visible = false;
   const pbs = Account.data.racer.pbs, t = TRACKS[st.trackIdx], pb = pbs[t.id]?.ms, nm = nextMedal(t, pb), R = Account.data.racer;
-  ov.innerHTML = `<div class="mt"><h1>VELOCITY LINE</h1></div>
-    <div class="tinfo"><h2>${esc(t.name)}</h2><p><span class="d${t.diff[0]}">${t.diff}</span> · ${(buildTrackCached(t).length / 1000).toFixed(1)} km</p>
-      <dl><dt>Your best</dt><dd>${medalIcon(medalFor(t, pb), 15)} ${fmtT(pb)}</dd><dt>${nm ? `${nm.name} medal` : 'All medals won'}</dt><dd>${nm ? fmtT(medalTime(t, nm)) : ''}</dd><dt>World record</dt><dd id="wr">${recCache[t.id]?.[0] ? fmtT(recCache[t.id][0].ms) : '…'}</dd></dl></div>
-    <div class="tracks">${TRACKS.map((k, i) => `<button class="trk ${i === st.trackIdx ? 'on' : ''}" data-i="${i}">${previewSVG(k)}<b>${esc(k.name)}</b><i>${medalIcon(medalFor(k, pbs[k.id]?.ms), 15)}</i></button>`).join('')}</div>
+  const rush = st.kind === 'rush'; ov.innerHTML = `<div class="mt"><h1>VELOCITY LINE</h1></div>
+    ${rush ? `<div class="tinfo rinfo"><div class="rbest"><b>${fmt(best('velocity_rush'))}</b><span>best run</span></div><p>Skim past cars to build a combo and fill the nitro. With nitro on, drive straight through them. Three crashes and you're out.</p><h4>Top runs</h4><div class="rl"></div></div>` : `<div class="tinfo"><h2>${esc(t.name)}</h2><p><span class="d${t.diff[0]}">${t.diff}</span> · ${(buildTrackCached(t).length / 1000).toFixed(1)} km</p>
+      <dl><dt>Your best</dt><dd>${medalIcon(medalFor(t, pb), 15)} ${fmtT(pb)}</dd><dt>${nm ? `${nm.name} medal` : 'All medals won'}</dt><dd>${nm ? fmtT(medalTime(t, nm)) : ''}</dd><dt>World record</dt><dd id="wr">${recCache[t.id]?.[0] ? fmtT(recCache[t.id][0].ms) : '…'}</dd></dl></div>`}
+    <div class="tracks" ${rush ? 'hidden' : ''}>${TRACKS.map((k, i) => `<button class="trk ${i === st.trackIdx ? 'on' : ''}" data-i="${i}">${previewSVG(k)}<b>${esc(k.name)}</b><i>${medalIcon(medalFor(k, pbs[k.id]?.ms), 15)}</i></button>`).join('')}</div>
     <div class="modes">${KINDS.map(([id, n, d]) => `<button class="md0 ${st.kind === id ? 'on' : ''}" data-k="${id}"><b>${n}</b><span>${d}</span></button>`).join('')}</div>
-    <div class="dock"><div class="cars"><span>Paint</span>${CAR_COLORS.map(c => `<button class="sw ${c.id === st.color ? 'on' : ''}" data-c="${c.id}" title="${c.name}" style="background:#${c.hex.toString(16).padStart(6, '0')}"></button>`).join('')}</div>
+    <div class="dock"><div class="cars"><span>Paint</span>${CAR_COLORS.map(c => `<button class="sw ${c.id === st.color ? 'on' : ''} ${c.lock && !hasUnlock('velocity', c.id) ? 'lk' : ''}" data-c="${c.id}" title="${c.name}${c.lock && !hasUnlock('velocity', c.id) ? ', level ' + levelFor('velocity', c.id) : ''}" style="background:#${c.hex.toString(16).padStart(6, '0')}"></button>`).join('')}</div>
       ${st.kind === 'race' || st.kind === 'gp' ? `<div class="lvl"><span>Rivals</span>${LEVELS.map(l => `<button data-d="${l.id}" class="${st.diff === l.id ? 'on' : ''}">${l.name}</button>`).join('')}</div>` : ''}
       ${st.kind === 'friends' ? `<form id="jf"><input id="code" maxlength="5" placeholder="Room code" autocomplete="off"><button>Join</button></form>` : ''}
       <div class="career"><span><b>${R.wins || 0}</b> wins</span><span><b>${R.gps || 0}</b> cups</span><span><b>${fmt(R.races)}</b> races</span></div>
-      <button class="go" id="go">${{ race: 'RACE', gp: 'START CUP', trial: 'DRIVE', friends: 'HOST' }[st.kind]}</button></div>
+      <button class="go" id="go">${{ rush: 'RUSH', race: 'RACE', gp: 'START CUP', trial: 'DRIVE', friends: 'HOST' }[st.kind]}</button></div>
     <div class="side"><button class="lnk" id="ctl">Controls</button><label class="lnk">Graphics <select id="q">${['auto', 'low', 'medium', 'high'].map(q => `<option ${getQualityName() === q ? 'selected' : ''}>${q}</option>`).join('')}</select></label><div class="hpop">${CONTROLS}</div></div>`;
   ov.querySelectorAll('[data-i]').forEach(b => b.onclick = () => pickTrack(+b.dataset.i));
-  ov.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { st.kind = b.dataset.k; localStorage.setItem('vel_kind', st.kind); showMenu(); });
+  ov.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { st.kind = b.dataset.k; localStorage.setItem('vel_mode', st.kind); showMenu(); });
   ov.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { st.diff = b.dataset.d; localStorage.setItem('vel_diff', st.diff); showMenu(); });
-  ov.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { st.color = b.dataset.c; localStorage.setItem('vel_color', st.color); loadTrack(); showMenu(); });
+  ov.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { const cc = CAR_COLORS.find(c => c.id === b.dataset.c); if (cc.lock && !hasUnlock('velocity', cc.id)) { toast(`${cc.name} unlocks at level ${levelFor('velocity', cc.id)}`); return; } st.color = b.dataset.c; localStorage.setItem('vel_color', st.color); loadTrack(); showMenu(); });
   ov.querySelector('#q').onchange = e => { setQuality(e.target.value); location.reload(); }; ov.querySelector('#ctl').onclick = () => ov.querySelector('.hpop').classList.toggle('on');
   ov.querySelector('#jf')?.addEventListener('submit', e => { e.preventDefault(); joinRoom(ov.querySelector('#code').value); });
-  ov.querySelector('#go').onclick = () => { audio.start(); if (st.kind === 'friends') return hostRoom(); if (st.kind === 'gp') { st.gp = { round: 0, pts: {}, start: st.trackIdx }; st.trackIdx = 0; } startRace(); };
-  if (!recCache[t.id]) topRecords('velocity_' + t.id, 1).then(r => { recCache[t.id] = r; const el = ov.querySelector('#wr'); if (el && TRACKS[st.trackIdx].id === t.id) el.textContent = r[0] ? fmtT(r[0].ms) : 'none yet'; });
+  ov.querySelector('#go').onclick = () => { audio.start(); if (st.kind === 'rush') return startRush(); if (st.kind === 'friends') return hostRoom(); if (st.kind === 'gp') { st.gp = { round: 0, pts: {}, start: st.trackIdx }; st.trackIdx = 0; } startRace(); };
+  if (rush) scoreTable(ov.querySelector('.rl'), 'velocity_rush', 0, 5);
+  if (!rush && !recCache[t.id]) topRecords('velocity_' + t.id, 1).then(r => { recCache[t.id] = r; const el = ov.querySelector('#wr'); if (el && TRACKS[st.trackIdx].id === t.id) el.textContent = r[0] ? fmtT(r[0].ms) : 'none yet'; });
 }
-const CONTROLS = `<div class="ctl"><div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows to drive</div><div><kbd>Space</kbd> slide the back out</div><div><kbd>Shift</kbd> nitro (races). Drifting and slipstreaming fill it</div><div><kbd>R</kbd> back to the last checkpoint</div><div><kbd>Enter</kbd> restart a time trial · <kbd>Esc</kbd> pause</div><div>Controller: left stick, triggers, <kbd>A</kbd> nitro, <kbd>B</kbd> drift</div></div>`;
+const CONTROLS = `<div class="ctl"><div><b>Rush:</b> <kbd>A</kbd><kbd>D</kbd> change lanes, <kbd>Shift</kbd> or <kbd>Space</kbd> nitro, <kbd>S</kbd> brake, <kbd>R</kbd> restart</div><div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows to drive</div><div><kbd>Space</kbd> slide the back out</div><div><kbd>Shift</kbd> nitro (races). Drifting and slipstreaming fill it</div><div><kbd>R</kbd> back to the last checkpoint</div><div><kbd>Enter</kbd> restart a time trial · <kbd>Esc</kbd> pause</div><div>Controller: left stick, triggers, <kbd>A</kbd> nitro, <kbd>B</kbd> drift</div></div>`;
 
 // ---------------- loading a track
+const wantDef = () => st.kind === 'rush' && !st.multi ? RUSH : TRACKS[st.trackIdx];
 function loadTrack() {
-  const def = TRACKS[st.trackIdx], hex = CAR_COLORS.find(c => c.id === st.color)?.hex ?? 0xffc531;
+  const def = wantDef(), hex = CAR_COLORS.find(c => c.id === st.color)?.hex ?? 0xffc531;
   if (st.track?.def.id !== def.id) {
-    st.world?.dispose(); st.fx?.dispose(); st.fx = null; st.track = buildTrackCached(def); st.world = buildWorld(st.track, scene, Q, renderer); post.u.uExp.value = st.world.mood.exp; st.world.onThunder = () => { if (st.mode !== 'menu') play('v-thunder', { vol: 0.5, at: 0.4 + Math.random() }); };
+    st.rush?.dispose(); st.rush = null; st.world?.dispose(); st.fx?.dispose(); st.fx = null; st.track = buildTrackCached(def); st.world = buildWorld(st.track, scene, Q, renderer); post.u.uExp.value = st.world.mood.exp; st.world.onThunder = () => { if (st.mode !== 'menu') play('v-thunder', { vol: 0.5, at: 0.4 + Math.random() }); };
     const ph = st.phys = new CarPhysics(st.track); st.fx = new CarFX(scene, low, st.world.mood.wet); st.carColor = null;
     ph.onBoost = () => { play('v-boost', { vol: 0.5 }); st.kick = 1; }; ph.onLand = v => { if (v > 5) { blip(80, 0.22, { type: 'sine', vol: Math.min(0.5, v * 0.03) }); st.bounce = Math.min(0.35, v * 0.02); } };
     ph.onWall = (v, side) => { if (v > 2) { play('v-hit', { vol: Math.min(0.6, v * 0.03), rate: 1.1 + Math.random() * 0.2 }); hitSparks(side); st.shake = Math.min(1, v * 0.05); dropDrift(); } };
@@ -158,7 +164,7 @@ function loadTrack() {
 }
 function clearRace() {
   for (const r of st.rivals) scene.remove(r.model); st.rivals = []; for (const pl of st.players.values()) if (pl.model) { scene.remove(pl.model); pl.model = null; }
-  st.fx.clear(); const ph = st.phys, up = new THREE.Vector3(0, 1, 0); st.me = st.fx.add({ main: true, model: st.carModel, get up() { return ph.n; }, vel: o => o.copy(ph.v), get speed() { return ph.speed(); }, get ground() { return ph.grounded; }, slide: 0, nitro: false, brake: false });
+  st.fx.clear(); if (st.rush) { st.rush.cars.length = st.rush.coins.length = 0; st.rush.draw(0); } const ph = st.phys, up = new THREE.Vector3(0, 1, 0); st.me = st.fx.add({ main: true, model: st.carModel, get up() { return ph.n; }, vel: o => o.copy(ph.v), get speed() { return ph.speed(); }, get ground() { return ph.grounded; }, slide: 0, nitro: false, brake: false });
 }
 const _hs = new THREE.Vector3();
 function hitSparks(side) { const ph = st.phys; _hs.crossVectors(ph.f, ph.n).multiplyScalar(side * 1.05).add(ph.p).addScaledVector(ph.n, 0.5); st.fx.sparks(_hs, ph.v, low ? 10 : 24); }
@@ -209,7 +215,44 @@ function showSplit(ms, prev) {
 }
 function dropDrift() { st.drift = 0; st.driftT = 0; if (E) E.drift.classList.remove('on'); }
 function bankDrift() { const p = Math.round(st.drift / 10) * 10; if (p >= 100) { st.driftTotal += p; daily('velocity', 'drift', p); call(p >= 1500 ? 'INSANE DRIFT' : p >= 700 ? 'GREAT DRIFT' : 'DRIFT', '+' + fmt(p)); if (p >= 700) blip(990, 0.2, { vol: 0.12, wet: 0.3 }); } dropDrift(); }
-function pause() { if (st.multi) return; st.was = st.mode; st.mode = 'paused'; ov.className = 'ov pause'; shell.hide(false); ov.innerHTML = `<div class="pbox"><h2>Paused</h2><button class="go" id="r">RESUME</button><div class="row">${st.gp ? '' : '<button class="lnk" id="a">Restart</button>'}<button class="lnk" id="m">${st.gp ? 'Leave the cup' : 'Back to menu'}</button></div>${CONTROLS}</div>`; ov.querySelector('#r').onclick = resume; ov.querySelector('#a')?.addEventListener('click', () => startRace(true)); ov.querySelector('#m').onclick = showMenu; }
+// ---------------- rush
+const _c1 = new THREE.Vector3();
+const RCB = {
+  say: (a, b, big) => call(a, b, big), coin: () => { st.coinN = (st.coinT || 0) > st.raceMs ? Math.min(12, (st.coinN || 0) + 1) : 0; st.coinT = st.raceMs + 900; blip(880 * 2 ** (st.coinN / 12), 0.09, { vol: 0.07 }); },
+  lost: () => { st.cm10 = 0; },
+  nitro: () => { play('v-boost', { vol: 0.5, rate: 1.15 }); st.kick = 1; Pad.rumble(0.5, 200); },
+  near: (c, pts, side, skim) => { const R = st.rush, n = R.combo; play('v-pass', { vol: skim ? 0.9 : 0.4, pan: Math.max(-0.9, Math.min(0.9, side * 0.7)), rate: 0.95 + Math.min(0.5, n * 0.02) }); if (skim) { blip(440 * 2 ** (Math.min(24, n / 2) / 12), 0.12, { vol: 0.1 }); pop2(`SKIM +${fmt(pts)}`, side); st.shake = Math.max(st.shake || 0, 0.25); } const m = Math.floor(n / 10); if (m > (st.cm10 || 0)) call(n >= 50 ? 'UNTOUCHABLE' : n >= 30 ? 'INSANE' : n >= 20 ? 'ON FIRE' : 'NICE', `×${n}`); st.cm10 = m; if (n >= 20 && !R.did) { R.did = 1; daily('velocity', 'drift', 1500); } },
+  smash: (c, pts) => { play('v-hit', { vol: 0.8, rate: 0.75 + Math.random() * 0.3 }); st.shake = 0.7; st.kick = Math.max(st.kick || 0, 0.5); st.fx.sparks(st.rush.spot(c, _c1), st.phys.v, low ? 16 : 40); pop2(`SMASH +${fmt(pts)}`, Math.sign(c.x - st.rush.x), 'sm'); Pad.rumble(0.9, 120); },
+  scrape: (sd, v) => { play('v-hit', { vol: Math.min(0.45, v * 0.03), rate: 1.3 }); hitSparks(sd); st.shake = Math.max(st.shake || 0, 0.4); },
+  crash: (over, c) => { st.cm10 = 0; play('v-hit', { vol: 1, rate: 0.6 }); blip(70, 0.4, { vol: 0.4 }); st.shake = 1.5; st.fx.sparks(st.rush.spot(c, _c1), st.phys.v, low ? 30 : 80); post.u.uFlash.value = 0.5; Pad.rumble(1, 350); st.slow = over ? 2.4 : 0.35; if (over) { Music.intensity(0.1); call('WRECKED', '', true); setTimeout(() => { if (st.mode === 'rush' && st.rush.wreck) rushEnd(); }, 1700); } else call(st.rush.hull === 1 ? 'LAST ONE' : 'CRASH', st.rush.hull === 1 ? 'One more and you\'re out' : '', st.rush.hull === 1); },
+  gate: n => { play('v-cp', { vol: 0.5, wet: 0.2 }); st.rush.gain(250); if (n % 2) rushDraft(); else call('CHECKPOINT', '+' + fmt(Math.round(250 * st.rush.mult()))); },
+};
+let popN = 0; function pop2(t, side, cls = '') { const L = E?.pops; if (!L) return; const e = L.children[popN = (popN + 1) % L.children.length]; e.textContent = t; e.className = ''; e.style.left = 50 + side * 9 + (Math.random() - 0.5) * 3 + '%'; void e.offsetWidth; e.className = 'on ' + cls; }
+async function rushDraft() {
+  const R = st.rush, was = st.rushQ; st.mode = 'draft'; Music.intensity(0.3); const c = await draft({ pool: UPS, have: R.have, title: `Checkpoint ${R.gates}`, sub: `${fmt(R.score)} points so far`, rerolls: 1 }); if (st.mode !== 'draft' || st.rush !== R || st.rushQ !== was) return; if (c?.id === 'hull') R.hull++; st.mode = 'rush'; st.slow = 0.7; R.safe = Math.max(R.safe, 0.8); last = performance.now(); Music.intensity(0.8);
+}
+function startRush() {
+  audio.start(); closeDraft(); st.kind = 'rush'; st.gp = null; loadTrack(); st.rush ||= new Rush(scene, st.track, low, RCB); const R = st.rush; R.reset(); st.rushQ++; ov.className = 'ov'; ov.innerHTML = ''; document.body.classList.add('racing'); shell.hide(true); Music.play('velocity', 0.8);
+  Object.assign(st, { mode: 'rush', raceMs: 0, slow: 0, shake: 0, kick: 0.6, nitroOn: false, tow: 0, drift: 0, finalMs: 0, passed: false, cm10: 0 }); st.ghostModel.visible = false; R.apply(st.phys); st.carModel.visible = true;
+  const tb = 'ontouchstart' in window ? `<div class="touch l"><button data-t="l">◀</button><button data-t="r">▶</button></div><div class="touch r"><button data-t="n">N₂O</button></div>` : '';
+  hud.innerHTML = `<div class="rsc"><b>0</b><span></span></div><div class="cmbo"><b></b><i><u></u></i></div><div class="hul"></div><div class="rpops">${'<span></span>'.repeat(8)}</div><div class="call"></div><div class="ups"></div>
+    <div class="speedo"><svg viewBox="0 0 200 120"><path class="bg" d="M20 110A80 80 0 0 1 180 110" pathLength="100"/><path class="rp" d="M20 110A80 80 0 0 1 180 110" pathLength="100"/></svg><b>0</b><span>km/h</span><i class="gr">1</i></div><div class="bnos"><span>NITRO <kbd>Shift</kbd></span><i><u></u></i></div>${tb}`; hud.className = 'hud';
+  hud.querySelectorAll('[data-t]').forEach(b => { const k = b.dataset.t; b.addEventListener('pointerdown', e => { e.preventDefault(); touch[k] = 1; }); ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => b.addEventListener(ev, () => { touch[k] = 0; })); });
+  E = { rush: true, sc: hud.querySelector('.rsc b'), sb: hud.querySelector('.rsc span'), cm: hud.querySelector('.cmbo'), cb: hud.querySelector('.cmbo b'), cu: hud.querySelector('.cmbo u'), hul: hud.querySelector('.hul'), pops: hud.querySelector('.rpops'), call: hud.querySelector('.call'), ups: hud.querySelector('.ups'), spd: hud.querySelector('.speedo b'), rp: hud.querySelector('.rp'), gr: hud.querySelector('.gr'), bn: hud.querySelector('.bnos'), bu: hud.querySelector('.bnos u') };
+  syncCarModel(0); placeCamera(true); st.fx.cars.forEach(c => c.fresh = true); const b = best('velocity_rush'); call(b ? `BEAT ${fmt(b)}` : 'SKIM PAST THEM', b ? '' : 'The closer you pass, the more you score', false);
+}
+function rushFrame(dt) {
+  const R = st.rush; st.raceMs += dt * 1000; const n = Math.max(1, Math.ceil(dt / 0.012)), I = { steer: inp.steer, brake: inp.brake, nitro: inp.nitroKey || keys.Space || touch.n }; for (let i = 0; i < n && st.mode === 'rush'; i++) R.step(dt / n, I); R.apply(st.phys); st.nitroOn = R.on; pilot.s = R.s; if (!E?.rush) return;
+  hudT -= dt; if (hudT > 0) return; hudT = 0.05; const T = (k, v, f) => { if (E['_' + k] !== v) { E['_' + k] = v; f(v); } }, b = best('velocity_rush'), sc = Math.floor(R.score); T('sc', sc, v => E.sc.textContent = fmt(v)); T('sb', b && sc < b ? `best ${fmt(b)}` : b ? 'new best' : `${(R.dist / 1000).toFixed(1)} km`, v => E.sb.textContent = v); if (b && sc > b && !st.passed) { st.passed = true; call('NEW BEST', fmt(sc), true); [784, 988, 1175, 1568].forEach((f, i) => blip(f, 0.25, { at: i * 0.07, vol: 0.1, wet: 0.3 })); }
+  T('cb', R.combo, v => { E.cb.textContent = '×' + v; E.cm.classList.toggle('on', v > 1); E.cm.style.setProperty('--h', Math.min(1, v / 40)); E.cb.classList.remove('b'); void E.cb.offsetWidth; E.cb.classList.add('b'); }); E.cu.style.transform = `scaleX(${Math.max(0, R.comboT / R.keepT).toFixed(2)})`;
+  T('hu', R.hull + '/' + R.max, () => E.hul.innerHTML = Array.from({ length: Math.max(R.max, R.hull) }, (_, i) => `<i class="${i < R.hull ? '' : 'x'}"></i>`).join('')); E.bu.style.transform = `scaleX(${R.nitro.toFixed(3)})`; T('bn', (R.on ? 2 : R.nitro > 0.98 ? 1 : 0), v => { E.bn.classList.toggle('on', v === 2); E.bn.classList.toggle('full', v === 1); }); T('up', JSON.stringify(R.have), () => E.ups.innerHTML = UPS.filter(u => R.have[u.id]).map(u => `<span style="color:${u.color}">${icon(u.icon)}${R.have[u.id] > 1 ? `<b>${R.have[u.id]}</b>` : ''}</span>`).join(''));
+}
+function rushEnd() {
+  const R = st.rush, sc = Math.floor(R.score), before = Account.data.lvlxp || 0, res = saveBest('velocity_rush', sc), xp = Math.round(40 + Math.sqrt(sc) * 2.2 + (res.fresh ? 80 : 0)), coins = 8 + R.got + R.smashed * 2 + (res.fresh ? 20 : 0); st.mode = 'rushend'; st.endT = performance.now() + 450; addXP(xp); Account.addCoins(coins); daily('velocity', 'laps'); Account.update(d => { d.racer.races++; }); document.body.classList.remove('racing'); shell.hide(false); hud.innerHTML = ''; E = null; if (res.fresh) play('v-win', { vol: 0.7, wet: 0.3 });
+  ov.className = 'ov res'; ov.innerHTML = `<div class="rbox"><h2 class="big">${fmt(sc)}</h2><p>${esc(versus(res, sc))}</p><div class="rst"><span><b>${(R.dist / 1000).toFixed(1)} km</b>driven</span><span><b>${R.skims}</b>skims</span><span><b>×${R.topCombo}</b>best combo</span><span><b>${R.smashed}</b>smashed</span></div>${xpLine(before, xp)}<p>+${coins} coins</p><h4>Top runs</h4><div class="rl"></div><div class="row"><button class="go" id="again">AGAIN</button><button class="lnk" id="menu">Menu</button><span class="kh">Space to go again</span></div></div>`; ov.querySelector('#again').onclick = startRush; ov.querySelector('#menu').onclick = showMenu; scoreTable(ov.querySelector('.rl'), 'velocity_rush', sc, 6);
+}
+
+function pause() { if (st.multi) return; st.was = st.mode; st.mode = 'paused'; ov.className = 'ov pause'; shell.hide(false); ov.innerHTML = `<div class="pbox"><h2>Paused</h2><button class="go" id="r">RESUME</button><div class="row">${st.gp ? '' : '<button class="lnk" id="a">Restart</button>'}<button class="lnk" id="m">${st.gp ? 'Leave the cup' : 'Back to menu'}</button></div>${CONTROLS}</div>`; ov.querySelector('#r').onclick = resume; ov.querySelector('#a')?.addEventListener('click', () => st.kind === 'rush' ? startRush() : startRace(true)); ov.querySelector('#m').onclick = showMenu; }
 function resume() { st.mode = st.was; ov.className = 'ov'; ov.innerHTML = ''; shell.hide(true); }
 
 function finish() {
@@ -375,6 +418,7 @@ function frame(now) {
     if (n !== st.lastShownCount) { st.lastShownCount = n; E.cd.textContent = n > 0 ? n : 'GO'; E.cd.classList.remove('pop'); void E.cd.offsetWidth; E.cd.classList.add('pop'); blip(n > 0 ? 440 : 880, n > 0 ? 0.18 : 0.5, { type: 'square', vol: 0.09, wet: 0.3 }); }
     if (st.countdown <= 0) { st.mode = 'race'; Music.intensity(0.75); setTimeout(() => { if (E) E.cd.textContent = ''; }, 550); if (racing() && !st.early && inp.throttle > 0.5) { st.phys.v.addScaledVector(ph.f, 14); st.kick = 1; call('PERFECT START'); play('v-boost', { vol: 0.5 }); } }
   }
+  if (st.mode === 'rush') rushFrame(dt); else if (st.mode === 'rushend' && st.rush) { const R = st.rush; R.v *= Math.exp(-dt * 0.8); R.step(Math.min(dt, 0.03), { steer: 0 }); R.apply(ph); }
   if (st.mode === 'race') {
     acc += dt; let ok = true, n = 0; while (acc >= STEP && ok && n++ < 8) { acc -= STEP; ok = stepRace(); } if (n >= 8) acc = 0; if (st.mode === 'race') raceLogic(dt);
     if (!racing()) { st.recT += dt; if (st.recT >= 1 / 30) { st.recT = 0; const m = st.carModel; st.rec.push([+st.raceMs.toFixed(0), ...m.position.toArray().map(v => +v.toFixed(2)), ...m.quaternion.toArray().map(v => +v.toFixed(3))]); }
@@ -385,19 +429,21 @@ function frame(now) {
   }
   if ((st.mode === 'race' || st.mode === 'done') && dt) { pilot.s = st.mode === 'done' ? 1e6 : pilot.s; const all = st.mode === 'race' ? [pilot, ...st.rivals] : st.rivals; for (const r of st.rivals) { r.step(dt, st.mode === 'race' ? pilot : null, all, st.raceMs); if (r.done == null && r.s >= st.track.finish * st.track.SP) r.done = st.raceMs; } }
   syncCarModel(dt); if (st.multi) updateRemoteCars(dt);
-  const sp = ph.speed(), live = st.mode === 'race' || st.mode === 'done'; Object.assign(st.me, { slide: live ? Math.max(0, Math.abs(ph.slipAngle || 0) * 3.2 - 0.3) * (ph.grounded ? 1 : 0) : 0, nitro: st.nitroOn && st.mode === 'race', brake: inp.brake > 0 && st.mode === 'race' });
-  audio.set(sp, st.mode === 'countdown' ? inp.throttle : inp.throttle, live || st.mode === 'countdown', ph.grounded && live ? Math.min(1, Math.max(0, Math.abs(ph.slipAngle || 0) * 3 - 0.25)) : 0, st.nitroOn, dt || 0.016);
+  const sp = ph.speed(), rushing = st.mode === 'rush' || st.mode === 'draft', live = st.mode === 'race' || st.mode === 'done' || rushing; if (st.rush && st.kind === 'rush') { st.rush.show(st.mode !== 'menu'); st.rush.draw(t); }
+  if (st.kind === 'rush' && st.rush) st.carModel.visible = !(st.rush.safe > 0 && !st.nitroOn && rushing && (t * 14 | 0) % 2); Object.assign(st.me, { slide: rushing ? Math.max(0, st.rush.slide - 0.45) : live ? Math.max(0, Math.abs(ph.slipAngle || 0) * 3.2 - 0.3) * (ph.grounded ? 1 : 0) : 0, nitro: st.nitroOn && (st.mode === 'race' || st.mode === 'rush'), brake: inp.brake > 0 && st.mode === 'race' });
+  audio.set(sp, rushing ? 1 : inp.throttle, (live && st.mode !== 'draft') || st.mode === 'countdown', ph.grounded && live ? Math.min(1, Math.max(0, Math.abs(ph.slipAngle || 0) * 3 - 0.25)) : 0, st.nitroOn, dt || 0.016);
   // camera
   if (st.mode === 'menu' || st.mode === 'lobby') { orbit(ph.p, ph.n, 2.55 + Math.atan2(ph.f.x, ph.f.z) + Math.sin(t * 0.1) * 0.35, 6.0, 1.15, 0); setFov(46, 1); }
   else if (st.mode === 'intro') { const k = 1 - st.introT / 3.4, i = 8 + Math.round((1 - k) * 90), T = st.track; camera.position.copy(T.pos[i]).addScaledVector(T.right[i], -6.4).addScaledVector(T.up[i], 1.0 + k * 0.5); camera.up.copy(UP); camera.lookAt(tmpV.copy(T.pos[Math.max(0, i - 24)]).addScaledVector(T.up[i], 0.8)); setFov(50, 1); }
-  else if (st.mode === 'done') { st.doneA = (st.doneA ?? 0) + dt * 0.5; const a = Math.atan2(ph.f.x, ph.f.z) + 2.5 + Math.min(1.2, st.doneA); orbit(ph.p, ph.n, a, 7, 1.5, ov.classList.contains('res') && innerWidth > 900 ? 2.2 : 0); setFov(52, Math.min(1, dt * 3)); }
+  else if (st.mode === 'done' || st.mode === 'rushend') { st.doneA = (st.doneA ?? 0) + dt * 0.5; const a = Math.atan2(ph.f.x, ph.f.z) + 2.5 + Math.min(1.2, st.doneA); orbit(ph.p, ph.n, a, 7, 1.5, ov.classList.contains('res') && innerWidth > 900 ? 2.2 : 0); setFov(52, Math.min(1, dt * 3)); }
   else if (!paused) { placeCamera(false, dt || 0.016); st.doneA = 0; }
   camera.updateMatrixWorld(); world.update(dt, t, camera, ph.v); st.fx.update(dt, t, camera, post.vh / (2 * Math.tan(camera.fov * Math.PI / 360)));
   // road shader: headlights and soft shadows under each car
-  const RU = world.road; RU.carP.value.copy(ph.p); RU.carF.value.copy(ph.f); let k = 0; const sh = (m, f) => { if (k < 7) RU.sh.value[k++].set(m.position.x, m.position.y, m.position.z, Math.atan2(f.x, f.z)); }; sh(st.carModel, ph.f); for (const r of st.rivals) sh(r.model, r.fwd); for (const pl of st.players.values()) if (pl.model) sh(pl.model, _d.set(0, 0, 1).applyQuaternion(pl.model.quaternion)); while (k < 7) RU.sh.value[k++].set(0, -999, 0, 0);
+  const RU = world.road; RU.carP.value.copy(ph.p); RU.carF.value.copy(ph.f); let k = 0; const sh = (m, f) => { if (k < 7) RU.sh.value[k++].set(m.position.x, m.position.y, m.position.z, Math.atan2(f.x, f.z)); }; sh(st.carModel, ph.f); for (const r of st.rivals) sh(r.model, r.fwd); if (rushing && st.rush) st.rush.shadows((p, f) => sh({ position: p }, f)); for (const pl of st.players.values()) if (pl.model) sh(pl.model, _d.set(0, 0, 1).applyQuaternion(pl.model.quaternion)); while (k < 7) RU.sh.value[k++].set(0, -999, 0, 0);
   const U = post.u; U.uSpeed.value += (((live ? Math.max(0, (sp - 66) / 120) : 0) + (st.nitroOn ? 0.3 : 0) + (st.kick || 0) * 0.35) - U.uSpeed.value) * Math.min(1, dt * 5); U.uFlash.value = Math.max(0, U.uFlash.value - dt * 1.6);
   if (st.multi && st.room && (st.mode === 'race' || st.mode === 'countdown')) { netT += dt; if (netT > 1 / 15) { netT = 0; const m = st.carModel; st.room.send({ t: 'pos', name: Account.user?.name, color: st.color, s: Math.round(pilot.s), p: m.position.toArray().map(v => +v.toFixed(2)), q: m.quaternion.toArray().map(v => +v.toFixed(3)) }); } }
-  if (E && live) {
+  if (E?.rush && rushing) { const kmh = Math.round(sp * 3.6); if (kmh !== st.kmh) { st.kmh = kmh; E.spd.textContent = kmh; } E.rp.style.strokeDasharray = `${Math.min(100, audio.rpm * 100).toFixed(0)} 200`; const g = audio.gear + 1; if (g !== st.gs) { st.gs = g; E.gr.textContent = g; } }
+  if (E && !E.rush && live) {
     const kmh = Math.round(sp * 3.6); E.tm.textContent = fmtT(st.finalMs && st.mode === 'done' ? st.finalMs : st.raceMs); if (kmh !== st.kmh) { st.kmh = kmh; E.spd.textContent = kmh; } hudT -= dt;
     if (hudT <= 0) { hudT = 0.06; E.rp.style.strokeDasharray = `${Math.min(100, audio.rpm * 100).toFixed(0)} 200`; if (E.nos) { E.nos.style.transform = `scaleX(${st.nitro.toFixed(3)})`; E.nos.parentNode.classList.toggle('on', st.nitroOn); } const g = audio.gear + 1; if (g !== st.gs) { st.gs = g; E.gr.textContent = g; } let i = 0; const D = E.dots, dotAt = p => { const q = mapB(p), c = D[i++]; if (c) { c.setAttribute('cx', q[0]); c.setAttribute('cy', q[1]); } }; for (const r of st.rivals) dotAt(r.pos); for (const pl of st.players.values()) dotAt(pl.model?.position || ph.p); i = D.length - 1; dotAt(ph.p); }
   }
@@ -406,4 +452,4 @@ function frame(now) {
 
 // ---------------- boot
 loadCar().then(() => { loadTrack(); showMenu(); requestAnimationFrame(frame); });
-window.__vel = { st, post, renderer, camera, scene, inp, startRace: t => { if (t) { st.trackIdx = TRACKS.indexOf(t); } startRace(true); }, keys, TRACKS, finish, respawn, showMenu, pickTrack };
+window.__vel = { startRush, rushEnd, UPS, st, post, renderer, camera, scene, inp, startRace: t => { if (t) { st.trackIdx = TRACKS.indexOf(t); } startRace(true); }, keys, TRACKS, finish, respawn, showMenu, pickTrack };

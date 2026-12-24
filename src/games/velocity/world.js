@@ -10,6 +10,7 @@ function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Ma
 // ---------------------------------------------------------------- weather per track
 // zen/hor/low: sky colours; sun: direction, colour, size; fog; wet: road shine; rain; lit: share of lit windows
 export const MOODS = {
+  ringroad: { zen: [0.030, 0.040, 0.130], hor: [0.62, 0.20, 0.34], glow: [1.25, 0.42, 0.40], sun: [-0.55, 0.07, 0.80], sunC: [1.0, 0.42, 0.40], sunK: 3.4, amb: [0.090, 0.075, 0.140], street: [1.0, 0.46, 0.50], fog: 0.00078, wet: 0.7, rain: 0, lit: 0.34, cloud: 0.7, exp: 1.0 },
   neonmile: { zen: [0.010, 0.012, 0.040], hor: [0.115, 0.055, 0.150], glow: [0.55, 0.20, 0.34], sun: [-0.4, 0.42, 0.8], sunC: [0.34, 0.40, 0.62], sunK: 0.5, amb: [0.040, 0.044, 0.085], street: [1.0, 0.42, 0.62], fog: 0.00105, wet: 1, rain: 0.55, lit: 0.36, cloud: 0.7, exp: 1.12 },
   loopdist: { zen: [0.012, 0.042, 0.125], hor: [0.19, 0.34, 0.46], glow: [1.0, 0.56, 0.24], sun: [0.75, 0.12, 0.6], sunC: [0.55, 0.62, 0.85], sunK: 0.9, amb: [0.075, 0.115, 0.190], street: [1.0, 0.62, 0.28], fog: 0.00080, wet: 0.55, rain: 0, lit: 0.42, cloud: 0.45, exp: 1.05 },
   skydrop: { zen: [0.060, 0.110, 0.260], hor: [1.05, 0.46, 0.20], glow: [1.3, 0.55, 0.18], sun: [-0.62, 0.115, 0.70], sunC: [1.0, 0.50, 0.22], sunK: 5.2, amb: [0.155, 0.120, 0.170], street: [1.0, 0.52, 0.26], fog: 0.00062, wet: 0.35, rain: 0, lit: 0.15, cloud: 0.8, exp: 0.86 },
@@ -68,7 +69,7 @@ export function buildWorld(track, scene, quality, renderer) {
   const NA = C(def.neon[0]), NB = C(def.neon[1]), SKY = skyGLSL(M), sunV = new THREE.Vector3(...M.sun).normalize();
   const group = new THREE.Group(); scene.add(group); const own = [], keep = t => (own.push(t), t);
   const U = { t: { value: 0 }, cam: { value: new THREE.Vector3() }, flash: { value: 0 } };
-  const { pos, right, up, tan, width, flags, dist, N } = track;
+  const { pos, right, up, tan, width, flags, dist } = track, N = track.loopN || track.N, ring = !!track.loopN;
   let groundY = track.minY - 34;
   const refl = o => { o.layers.enable(1); return o; };           // layer 1 = shows up in the road's reflection
   const add = (o, r) => { o.frustumCulled = false; group.add(o); if (r) refl(o); return o; };
@@ -174,12 +175,13 @@ export function buildWorld(track, scene, quality, renderer) {
   const road = { p: [], a: [], i: [], n: [], tn: [] }, vc = { p: [], c: [], i: [] }, TH = 1.5;
   const kh = track.kh, wallAt = i => flags[i].wall;
   const V = new THREE.Vector3(), at = (i, x, y) => V.copy(pos[i]).addScaledVector(right[i], x).addScaledVector(up[i], y).toArray();
-  for (let i = 0; i <= N; i++) { const hw = width[i] / 2; for (const s of [-1, 1]) { road.p.push(...at(i, s * hw, 0)); road.a.push(s * hw, dist[i], hw); road.n.push(...up[i].toArray()); road.tn.push(...tan[i].toArray()); } if (i < N && !flags[i].gap && !flags[i + 1].gap) { const a = i * 2; road.i.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } }
+  const RS = ring ? 4 : 1, NR = Math.floor(N / RS), ri = k => k === NR ? N : k * RS;
+  for (let k = 0; k <= NR; k++) { const i = ri(k), hw = width[i] / 2; for (const s of [-1, 1]) { road.p.push(...at(i, s * hw, 0)); road.a.push(s * hw, dist[i], hw); road.n.push(...up[i].toArray()); road.tn.push(...tan[i].toArray()); } if (k < NR && !flags[i].gap && !flags[i + 1].gap) { const a = k * 2; road.i.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } }
   // structure (deck edge, underside, kerb light, guard rail) as one vertex-coloured mesh: rgb = colour, a = glow
   const quad = (a, b, c, d2, col, k) => { const n = vc.p.length / 3; vc.p.push(...a, ...b, ...c, ...d2); for (let q = 0; q < 4; q++) vc.c.push(col.r, col.g, col.b, k); vc.i.push(n, n + 1, n + 2, n, n + 2, n + 3); };
-  const deck = C('#23232b'), kerb = C('#7a7a84'), railC = C('#8d93a1'), ST2 = low ? 4 : 2;
-  for (let i = 0; i + ST2 <= N; i += ST2) {
-    const j = i + ST2; if (flags[i].gap || flags[j].gap) continue; const a = width[i] / 2, b = width[j] / 2, wl = wallAt(i) && wallAt(j);
+  const deck = C('#23232b'), kerb = C('#7a7a84'), railC = C('#8d93a1'), ST2 = ring ? (low ? 12 : 6) : low ? 4 : 2;
+  for (let i = 0; i < N - (ring ? 1 : ST2 - 1); i += ST2) {
+    const j = Math.min(N, i + ST2); if (flags[i].gap || flags[j].gap) continue; const a = width[i] / 2, b = width[j] / 2, wl = wallAt(i) && wallAt(j);
     for (const s of [-1, 1]) { const nc = s < 0 ? NA : NB, q = (x, y, x2, y2, col, k) => s < 0 ? quad(at(i, s * (a + x), y), at(j, s * (b + x), y), at(j, s * (b + x2), y2), at(i, s * (a + x2), y2), col, k) : quad(at(i, s * (a + x2), y2), at(j, s * (b + x2), y2), at(j, s * (b + x), y), at(i, s * (a + x), y), col, k);
       q(0, 0, 0.12, 0.22, nc, 1.7); q(0.12, 0.22, 0.5, 0.22, kerb, 0); q(0.5, 0.22, 0.5, -TH, deck, 0);
       if (wl) { q(0.3, 0.22, 0.3, 0.55, railC, 0); q(0.3, 0.55, 0.3, 0.63, nc, 1.1); q(0.3, 0.63, 0.3, 1.05, railC, 0); q(0.5, 1.05, 0.5, 0.22, deck, 0); q(0.3, 1.05, 0.5, 1.05, railC, 0); }
@@ -196,8 +198,8 @@ export function buildWorld(track, scene, quality, renderer) {
   const gantry = (i, uv, col, k) => { const R0 = right[i], U0 = up[i], T0 = tan[i], hw = width[i] / 2 + 1.1; for (const s of [-1, 1]) { bx(pos[i].clone().addScaledVector(R0, s * hw).addScaledVector(U0, 3.6), R0, U0, T0, 0.5, 8.2, 0.7, deck, 0); bx(pos[i].clone().addScaledVector(R0, s * (hw - 0.3)).addScaledVector(U0, 3.6), R0, U0, T0, 0.09, 7.4, 0.2, s < 0 ? NA : NB, 1.6); }
     bx(pos[i].clone().addScaledVector(U0, 8.1), R0, U0, T0, hw * 2 + 0.6, 2.5, 0.7, deck, 0); panel(pos[i].clone().addScaledVector(U0, 8.1).addScaledVector(T0, -0.4), R0, U0, 4.8 * 1.02, 2.4, uv, col, k); };
   const UVC = i => cellUV((i % 4) * 512, 1024 + Math.floor(i / 4) * 256, 512, 256);
-  track.cps.forEach((c, k) => gantry(c, UVC(1), k % 2 ? NB : NA, 1.8)); gantry(track.finish, UVC(2), white, 1.3); gantry(Math.min(150, track.cps[0] - 40), UVC(3), white, 1.6);
-  for (let i = 12, k = 0; i < N; i += 72, k++) { if (flags[i].gap || flags[i].loop || up[i].y < 0.85) continue; const s = k % 2 ? 1 : -1, b = pos[i].clone().addScaledVector(right[i], s * (width[i] / 2 + 0.7)); bx(b.clone().addScaledVector(up[i], 4), right[i], up[i], tan[i], 0.16, 8, 0.16, deck, 0); bx(b.clone().addScaledVector(up[i], 7.95).addScaledVector(right[i], -s * 1.3), right[i], up[i], tan[i], 2.8, 0.12, 0.34, deck, 0); const hp = b.clone().addScaledVector(up[i], 7.86).addScaledVector(right[i], -s * 2.1); bx(hp, right[i], up[i], tan[i], 1.2, 0.05, 0.28, C('#ffe2b4'), 3.2); lamps.push(hp); }
+  track.cps.forEach((c, k) => gantry(c, UVC(1), k % 2 ? NB : NA, 1.8)); if (!ring) { gantry(track.finish, UVC(2), white, 1.3); gantry(Math.min(150, track.cps[0] - 40), UVC(3), white, 1.6); }
+  for (let i = 12, k = 0; i < N; i += ring ? 120 : 72, k++) { if (flags[i].gap || flags[i].loop || up[i].y < 0.85) continue; const s = k % 2 ? 1 : -1, b = pos[i].clone().addScaledVector(right[i], s * (width[i] / 2 + 0.7)); bx(b.clone().addScaledVector(up[i], 4), right[i], up[i], tan[i], 0.16, 8, 0.16, deck, 0); bx(b.clone().addScaledVector(up[i], 7.95).addScaledVector(right[i], -s * 1.3), right[i], up[i], tan[i], 2.8, 0.12, 0.34, deck, 0); const hp = b.clone().addScaledVector(up[i], 7.86).addScaledVector(right[i], -s * 2.1); bx(hp, right[i], up[i], tan[i], 1.2, 0.05, 0.28, C('#ffe2b4'), 3.2); lamps.push(hp); }
   // chevrons on the outside of corners, pointing the way round
   for (let i = 20; i < N - 20; i += 26) { if (Math.abs(kh[i]) < 0.0085 || flags[i].gap || flags[i].loop) continue; const s = -Math.sign(kh[i]), c = pos[i].clone().addScaledVector(right[i], s * (width[i] / 2 + 0.9)).addScaledVector(up[i], 1.75), X = tan[i].clone().multiplyScalar(-s); panel(c, X.negate(), up[i], 4.4, 1.5, UVC(0), C('#ffb02e'), 1.5, s > 0 ? true : false); }
   // shop signs + adverts on the faces that look at the road
@@ -222,7 +224,7 @@ export function buildWorld(track, scene, quality, renderer) {
   // ---------- wet road with the city mirrored in it
   const MS = low ? 0.34 : 0.5, mrt = keep(new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType })), mcam = new THREE.PerspectiveCamera(); mcam.layers.set(1); mcam.matrixAutoUpdate = false;
   const asph = keep(tl.load(TEX + 'asphalt_01_diff.jpg')), asn = keep(tl.load(TEX + 'asphalt_01_nor.jpg')); for (const t of [asph, asn]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; } asph.colorSpace = THREE.SRGBColorSpace;
-  const RU = { ...U, asph: { value: asph }, nor: { value: asn }, det: { value: detail }, mir: { value: mrt.texture }, mk: { value: 1 }, pl: { value: new THREE.Vector4(0, 1, 0, 0) }, res: { value: new THREE.Vector2(1, 1) }, nA: { value: NA }, nB: { value: NB }, carP: { value: new THREE.Vector3() }, carF: { value: new THREE.Vector3(0, 0, 1) }, sh: { value: Array.from({ length: 7 }, () => new THREE.Vector4(0, -999, 0, 0)) }, fin: { value: dist[track.finish] }, boosts: { value: 0 } };
+  const RU = { ...U, asph: { value: asph }, nor: { value: asn }, det: { value: detail }, mir: { value: mrt.texture }, mk: { value: 1 }, pl: { value: new THREE.Vector4(0, 1, 0, 0) }, res: { value: new THREE.Vector2(1, 1) }, nA: { value: NA }, nB: { value: NB }, carP: { value: new THREE.Vector3() }, carF: { value: new THREE.Vector3(0, 0, 1) }, sh: { value: Array.from({ length: 7 }, () => new THREE.Vector4(0, -999, 0, 0)) }, fin: { value: ring ? -9999 : dist[track.finish] }, boosts: { value: 0 } };
   const roadMat = new THREE.ShaderMaterial({ uniforms: RU, side: THREE.DoubleSide, defines: { WET: M.wet.toFixed(2) },
     vertexShader: 'attribute vec3 a, T, bst; varying vec3 A, W, N, Tn; varying float B; void main(){ A = a; W = position; N = normal; Tn = T; B = bst.x; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }',
     fragmentShader: `uniform sampler2D asph, nor, det, mir; uniform vec3 cam, nA, nB, carP, carF; uniform vec2 res; uniform float t, mk, fin, flash; uniform vec4 pl; uniform vec4 sh[7]; varying vec3 A, W, N, Tn; varying float B; ${SKY}
@@ -231,7 +233,7 @@ export function buildWorld(track, scene, quality, renderer) {
         float pud = smoothstep(0.44, 0.60, texture2D(det, A.xy * vec2(0.045, 0.016)).r) * WET; float hw = A.z, ax = abs(A.x);
         al *= mix(1.0, 0.45, WET * 0.6 + pud * 0.4); float wear = smoothstep(1.1, 0.2, abs(ax - hw * 0.42)); al *= 1.0 - wear * 0.22;
         // markings: edge lines and dashes
-        float fx = fwidth(A.x), ln = smoothstep(0.10 + fx, 0.10 - fx, abs(ax - (hw - 0.75))) + smoothstep(0.09 + fx, 0.09 - fx, abs(ax - hw * 0.333)) * step(fract(A.y / 9.0), 0.42); al = mix(al, vec3(0.62, 0.62, 0.58), clamp(ln, 0.0, 1.0) * (0.75 - pud * 0.3));
+        float fx = fwidth(A.x), ln = smoothstep(0.10 + fx, 0.10 - fx, abs(ax - (hw - 0.75))) + smoothstep(0.09 + fx, 0.09 - fx, ${ring ? 'min(abs(ax - 2.25), abs(ax - 6.75))' : 'abs(ax - hw * 0.333)'}) * step(fract(A.y / 9.0), 0.42); al = mix(al, vec3(0.62, 0.62, 0.58), clamp(ln, 0.0, 1.0) * (0.75 - pud * 0.3));
         if (A.y > fin - 2.0 && A.y < fin + 2.0) al = mix(vec3(0.02), vec3(0.75), mod(floor(A.x) + floor(A.y), 2.0));
         // light: sky, sun, a pool under every lamp, spill off the kerb strips, your headlights
         float lp = 0.0, side = 0.0; { float q = A.y / 36.0 - 0.1667, k = floor(q + 0.5); side = mod(k, 2.0) > 0.5 ? 1.0 : -1.0; float dy = (q - k) * 36.0; lp = exp(-dy * dy / 74.0 - pow(A.x - side * (hw - 1.6), 2.0) / 62.0); }
@@ -245,7 +247,7 @@ export function buildWorld(track, scene, quality, renderer) {
         float gl = mix(0.30 * WET + 0.10, 0.98, pud) + 0.12 * WET; c = mix(c, min(rc, vec3(5.0)) * mix(0.75, 1.0, ao), clamp((fr * 1.5 + 0.05 * WET) * gl, 0.0, 0.92)); vec3 H = normalize(SUN - d); c += SUNC * pow(max(dot(rn, H), 0.0), 180.0) * (0.35 + WET);
         if (B > 0.01) { float s = fract(A.y / 4.2 - t * 2.4), w = abs(A.x) / (hw * 0.72); float ch = smoothstep(0.0, 0.06, s - w * 0.42) * smoothstep(0.42, 0.34, s - w * 0.42) * step(w, 1.0); c = mix(c, nA * 0.10, step(w, 1.0) * 0.5) + mix(nA, vec3(1.0, 0.85, 0.5), 0.35) * ch * 3.0 * step(0.5, B); }
         gl_FragColor = vec4(mix(c, fogCol(d), fogK(W, cam, dist)), 1.0); }` });
-  const bst = []; for (let i = 0; i <= N; i++) { const b = flags[i].boost ? 1 : 0; bst.push(b, 0, 0, b, 0, 0); }
+  const bst = []; for (let k = 0; k <= NR; k++) { const b = flags[ri(k)].boost ? 1 : 0; bst.push(b, 0, 0, b, 0, 0); }
   const rg = G(road, [['position', road.p, 3], ['a', road.a, 3], ['normal', road.n, 3], ['T', road.tn, 3], ['bst', bst, 3]]);
   const roadMesh = add(new THREE.Mesh(rg, roadMat)); roadMesh.renderOrder = 1;
 

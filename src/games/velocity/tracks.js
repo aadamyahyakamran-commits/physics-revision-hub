@@ -120,9 +120,7 @@ export const nextMedal = (def, ms) => { const have = medalFor(def, ms); const i 
 
 // ---- dense sampling with frames
 export function buildTrack(def) {
-  const t = new Turtle(def.width || 12, def.scale || 1.8);
-  def.build(t); t.straight(130, 0, { run: true });   // run-off past the line, so finishing isn't a cliff edge
-  const ctrl = t.pts;
+  let ctrl; if (def.points) ctrl = def.points(); else { const t = new Turtle(def.width || 12, def.scale || 1.8); def.build(t); t.straight(130, 0, { run: true }); ctrl = t.pts; }   // run-off past the line, so finishing isn't a cliff edge
   const curve = new THREE.CatmullRomCurve3(ctrl.map(c => c.p), false, 'centripetal');
   curve.arcLengthDivisions = ctrl.length * 10;
   const length = curve.getLength();
@@ -173,6 +171,8 @@ export function buildTrack(def) {
   const kh = new Float32Array(N + 1); for (let i = 0; i <= N; i++) { const a = Math.max(0, i - 8), b = Math.min(N, i + 8); kh[i] = flags[i].loop || flags[i].gap ? 0 : tan[b].clone().sub(tan[a]).dot(right[i]) / ((b - a) * SP); }
   // guard rails round the corners on everything but the Hard tracks, and all along the run-off
   { const w = new Uint8Array(N + 1); if (def.diff !== 'Hard') for (let i = 0; i <= N; i++) if (Math.abs(kh[i]) > 0.004) for (let k = Math.max(0, i - 14); k <= Math.min(N, i + 14); k++) w[k] = 1; for (let i = 0; i <= N; i++) if ((w[i] || flags[i].run) && !flags[i].gap) flags[i] = { ...flags[i], wall: true }; }
+  // a ring: find where it meets itself, so distances can wrap round
+  let loopN = 0; if (def.loop) { let bd = 1e9; const a = pos[200]; for (let i = N >> 1; i <= N; i++) { const d = pos[i].distanceToSquared(a); if (d < bd) { bd = d; loopN = i - 200; } } }
   let NF = flags.findIndex(f => f.run); if (NF < 0) NF = N; const raceLen = NF * SP;
   // checkpoints every ~1/5 of the track, finish at the end
   const cps = [];
@@ -182,6 +182,7 @@ export function buildTrack(def) {
     while (idx < N && (flags[idx].gap || flags[idx].loop)) idx++;
     cps.push(idx);
   }
+  if (def.loop) { cps.length = 0; for (let k = 1; k <= 4; k++) cps.push(Math.min(N - 2, 120 + Math.round(k / 4 * loopN) - (k === 4 ? loopN : 0))); cps.sort((a, b) => a - b); }
   let minY = Infinity; for (const p of pos) minY = Math.min(minY, p.y);
-  return { def, pos, tan, right, up, width, flags, dist, kappa, length: raceLen, N, SP, cps, finish: NF - 8, minY, kh };
+  return { def, pos, tan, right, up, width, flags, dist, kappa, length: raceLen, N, SP, cps, finish: def.loop ? N - 2 : NF - 8, minY, kh, loopN };
 }
