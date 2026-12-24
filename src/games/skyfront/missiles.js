@@ -95,6 +95,7 @@ export class Missiles {
     this.onBoom?.(m.pos);
     if (m.real && m.target && !m.decoy && !m.target.dead) {
       const d = m.pos.distanceTo(m.target.fl.pos);
+      if (m.owner?.mod?.boom) this.onSplash?.(m);
       if (d < MSL.prox * 2.2) this.onHit?.(m.owner, m.target, MSL.dmg * (d < MSL.prox ? 1 : 0.5), m.pos.clone());
     }
   }

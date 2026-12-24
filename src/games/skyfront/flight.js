@@ -32,7 +32,31 @@ export class Flight {
   reset(pos, heading = 0, speed = null) {
     this.pos.copy(pos); this.q.setFromAxisAngle(UP, -heading);
     this.speed = speed ?? this.ac.speed.cruise; this.fwd(this.vel).multiplyScalar(this.speed);
-    this.rate.set(0, 0, 0); this.throttle = 0.55; this.boost = this.brake = false; this.stall = 0;
+    this.rate.set(0, 0, 0); this.throttle = 0.55; this.boost = this.brake = false; this.stall = 0; this.ez = null;
+  }
+
+  // Easy flying: x turns, y is how steeply to climb or dive (let go and it levels out). The jet banks and
+  // pulls by itself, can't stall or flip, and lifts itself over the ground.
+  // o: { height(x, z), yaw, pitch, k } where yaw/pitch/k gently pull the nose towards a target
+  easy(dt, x, y, o = {}) {
+    const ac = this.ac, sp = ac.speed, M = this.mod || {}; let e = this.ez;
+    if (!e) e = this.ez = { yaw: this.heading(), pit: this.pitchAngle(), bk: this.bank(), yr: 0, pr: 0, roll: 0 };
+    const yrMax = ac.pitch * DEG * 0.7 * (M.turn || 1) * (o.sharp || 1), k = o.k || 0; let turn = clamp(x, -1, 1), want = clamp(y, -1, 1) * 0.95;
+    if (k > 0) {
+      let dy = o.yaw - e.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); const kk = k * (1 - Math.min(0.75, Math.abs(x) * 0.75 * (o.sharp ? 0 : 1)));
+      turn = clamp(turn * (1 - kk) + clamp(dy * 4.2, -1.1, 1.1) * kk, -1.1, 1.1); want = want * (1 - kk) + o.pitch * kk;
+    }
+    // look ahead and lift over whatever is there
+    if (o.height) { const f = this.fwd(_v); for (const t of [0.5, 1.2, 2.2, 3.4]) { const d = this.speed * t, g = Math.max(0, o.height(this.pos.x + f.x * d, this.pos.z + f.z * d)) + 55; want = Math.max(want, Math.atan2(g - this.pos.y, d) + 0.05); } }
+    if (this.pos.y > 5200) want = Math.min(want, -0.08);
+    e.yr += (turn * yrMax - e.yr) * (1 - Math.exp(-dt * 7)); e.yaw += e.yr * dt;
+    e.pr += (clamp((want - e.pit) * 3.6, -1, 1) * 1.35 * (o.sharp || 1) - e.pr) * (1 - Math.exp(-dt * 8)); e.pit = clamp(e.pit + e.pr * dt, -1.2, 1.25);
+    e.bk += (clamp(e.yr / yrMax, -1, 1) * 1.12 - e.bk) * (1 - Math.exp(-dt * 6)); if (e.roll) { const d = Math.sign(e.roll) * Math.min(Math.abs(e.roll), 11 * dt); e.roll -= d; if (Math.abs(e.roll) < 0.01) e.roll = 0; }
+    this.q.setFromEuler(_e.set(e.pit, -e.yaw, -(e.bk + e.roll), 'YXZ'));
+    const top = (o.speed ?? (this.boost ? sp.boost : this.brake ? sp.min * 1.35 : sp.cruise * 0.84)) * (M.speed || 1), dv = top - this.speed; this.speed += clamp(dv, -95 * dt, (this.boost ? 130 : 70) * dt);
+    this.fwd(_w).multiplyScalar(this.speed); this.vel.lerp(_w, 1 - Math.exp(-dt * 14)); this.pos.addScaledVector(this.vel, dt);
+    if (o.height) { const g = Math.max(0, o.height(this.pos.x, this.pos.z)) + 16; if (this.pos.y < g) { this.pos.y = g; e.pit = Math.max(e.pit, 0.12); } }
+    this.stall = 0; this.slip = 0; this.rate.set(e.pr, e.yr, 0); this.g += (1 + (Math.abs(e.yr) + Math.abs(e.pr) * 0.6) * this.speed / G * 0.2 - this.g) * (1 - Math.exp(-dt * 6));
   }
 
   // inp: { pitch, roll, yaw } in -1..1 (pitch + = nose up), plus fl.throttle / fl.boost / fl.brake

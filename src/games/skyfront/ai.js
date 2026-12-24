@@ -33,7 +33,7 @@ export class Pilot {
         if (p === pl || p.dead || p.team === pl.team || p.kind === 'preview') continue;
         let s = p.fl.pos.distanceToSquared(fl.pos);
         if (p === this.target) s *= 0.6;
-        if (p.kind === 'me') s *= ctx.playerBias ?? 0.8;
+        if (p.kind === 'me' || (p.kind === 'remote' && !/\(bot\)$/.test(p.name))) { s *= ctx.playerBias ?? 0.8; let on = 0; for (const o of ctx.planes) if (o !== pl && o.pilot && !o.dead && o.pilot.target === p) on++; if (on >= (ctx.maxOn ?? 9)) continue; }
         if (s < bs) { bs = s; best = p; }
       }
       this.target = best;
@@ -60,7 +60,7 @@ export class Pilot {
       dir.crossVectors(toM, _d.set(0, 1, 0)).normalize();
       if (dir.dot(fwd) < 0) dir.negate();
       dir.y -= 0.25; fl.boost = true;
-    } else if (onSix && this.sixT > 2.2 - sk * 1.4 && !this.fearless) {
+    } else if (onSix && this.sixT > 4 - sk * 3.4 && !this.fearless) {
       this.mode = 'break';
       // hard break turn plus random jinks
       this.jinkT -= dt;
@@ -91,8 +91,8 @@ export class Pilot {
         // missiles: lock when the target's in front, fire when locked
         const toT = _c.copy(tp).sub(fl.pos).normalize();
         if (dist < MSL.lockRange && dist > 350 && fwd.angleTo(toT) < MSL.lockCone) this.lockT += dt; else this.lockT = Math.max(0, this.lockT - dt * 2);
-        const busy = ctx.missiles.list.some(m => m.target === tgt && m.owner?.team === pl.team);
-        if (this.lockT > MSL.lockTime * (1.6 - sk * 0.6) && this.mslCd <= 0 && pl.msl > 0 && ctx.canShoot && !busy) { this.wantMissile = true; this.mslCd = 14 - sk * 5 + Math.random() * 6; this.lockT = 0; }
+        const calm = tgt.kind === 'me' && sk < 0.25; const busy = calm || ctx.missiles.list.some(m => m.target === tgt && m.owner?.team === pl.team);
+        if (this.lockT > MSL.lockTime * (1.6 - sk * 0.6) && this.mslCd <= 0 && pl.msl > 0 && ctx.canShoot && !busy) { this.wantMissile = true; this.mslCd = 24 - sk * 15 + Math.random() * 6; this.lockT = 0; }
         // speed management: chase hard when far, ease off when about to overshoot
         const closing = -_d.copy(tgt.fl.vel).sub(fl.vel).dot(toT);
         if (dist > 1800) fl.boost = true;
@@ -110,11 +110,11 @@ export class Pilot {
     const ground = Math.max(0, ctx.world.height(look.x, look.z), ctx.world.height(fl.pos.x, fl.pos.z));
     const clearance = fl.pos.y - ground, floor = 220 + fl.speed * 0.8;
     if (clearance < floor || look.y < ground + 160) { dir.y = Math.max(dir.y, 0.6 * (1 - clearance / floor) + 0.25); dir.normalize(); fl.brake = false; }
-    if (fl.pos.y > 7500) dir.y = Math.min(dir.y, -0.2);
+    if (fl.pos.y > 2600) dir.y = Math.min(dir.y, -0.12);
     // keep inside the map
-    const R = Math.hypot(fl.pos.x, fl.pos.z); if (R > 15000) dir.lerp(_d.set(-fl.pos.x, 0, -fl.pos.z).normalize(), Math.min(1, (R - 15000) / 2000)).normalize();
+    const R = Math.hypot(fl.pos.x, fl.pos.z); if (R > 5200) dir.lerp(_d.set(-fl.pos.x, 0, -fl.pos.z).normalize(), Math.min(1, (R - 5200) / 1500)).normalize();
 
     // weaker pilots can't pull as hard, so an attentive player can out-turn early waves
-    steerTo(fl, dir, this.out, 0.5 + sk * 0.48);
+    steerTo(fl, dir, this.out, 0.36 + sk * 0.62);
   }
 }

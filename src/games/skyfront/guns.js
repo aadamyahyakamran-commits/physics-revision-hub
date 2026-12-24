@@ -43,7 +43,7 @@ export class Guns {
     this.core = new THREE.InstancedMesh(geo, core, MAX); this.glow = new THREE.InstancedMesh(geo, glow, MAX);
     for (const m of [this.core, this.glow]) { m.frustumCulled = false; m.count = 0; m.renderOrder = 8; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(m); }
     this.glow.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 3), 3);
-    this.tint = [new THREE.Color(1.6, 0.55, 0.12), new THREE.Color(1.7, 0.25, 0.12), new THREE.Color(0.3, 0.9, 1.8)];
+    this.tint = [new THREE.Color(1.6, 0.55, 0.12), new THREE.Color(1.7, 0.25, 0.12), new THREE.Color(1.6, 0.55, 0.12)];   // 2 = your own tracers
     // one light for the local player's muzzle flash (cheap, but it lights the nose up when firing)
     this.light = new THREE.PointLight(0xffc070, 0, 40, 2); scene.add(this.light);
     this.flashMat = new THREE.SpriteMaterial({ map: flashTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false, color: new THREE.Color(2.2, 1.8, 1.3), fog: false });
@@ -63,9 +63,9 @@ export class Guns {
 
   // fire for dt seconds: spawns rounds at the gun's rate, alternating ports. Returns rounds fired.
   trigger(pl, dt, { real = true, assist = null, assistK = 0.85, colour = 0 } = {}) {
-    const gun = pl.ac.gun;
+    const gun = pl.ac.gun, M = pl.mod || {};
     if (pl.overheat > 0) return 0;
-    pl.gunT += dt; const iv = 1 / gun.rate; let n = 0;
+    pl.gunT += dt; const iv = 1 / (gun.rate * (M.rate || 1)); let n = 0;
     const fl = pl.fl, root = pl.vis.root;
     while (pl.gunT >= iv) {
       pl.gunT -= iv; n++;
@@ -80,9 +80,9 @@ export class Guns {
       // start a few metres down the barrel's line so the tracer leaves from the gun, not inside it
       this.p[i * 3] = from.x; this.p[i * 3 + 1] = from.y; this.p[i * 3 + 2] = from.z;
       this.v[i * 3] = dir.x * gun.vel + fl.vel.x; this.v[i * 3 + 1] = dir.y * gun.vel + fl.vel.y; this.v[i * 3 + 2] = dir.z * gun.vel + fl.vel.z;
-      this.life[i] = GUN_RANGE / gun.vel + 0.3; this.dist[i] = 0; this.dmg[i] = gun.dmg; this.own[i] = pl; this.col[i] = colour; this.real[i] = real ? 1 : 0;
+      this.life[i] = GUN_RANGE / gun.vel + 0.3; this.dist[i] = 0; this.dmg[i] = gun.dmg * (M.dmg || 1); this.own[i] = pl; this.col[i] = colour; this.real[i] = real ? 1 : 0;
       mz.t = 0.045;
-      pl.heat = Math.min(1, pl.heat + gun.heat);
+      pl.heat = Math.min(1, pl.heat + gun.heat * (M.heat ?? 1));
     }
     if (pl.heat >= 1) { pl.overheat = 2.2; }
     return n;
@@ -101,7 +101,7 @@ export class Guns {
         const own = this.own[i];
         for (const pl of planes) {
           if (pl === own || pl.dead || !pl.vis.root.visible || (own && own.team === pl.team && pl.team)) continue;
-          const c = pl.fl.pos, r = pl.ac.radius * 0.8;
+          const c = pl.fl.pos, r = pl.ac.radius * (own?.big ? 1.25 : 0.8);
           const ex = x1 - x0, ey = y1 - y0, ez = z1 - z0, fx = x0 - c.x, fy = y0 - c.y, fz = z0 - c.z;
           const L2 = ex * ex + ey * ey + ez * ez; let t = -(fx * ex + fy * ey + fz * ez) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
           const dx = fx + ex * t, dy = fy + ey * t, dz = fz + ez * t;
@@ -142,6 +142,11 @@ export class Guns {
     this.light.intensity = lit ? 60 + Math.random() * 60 : 0;
   }
 
+  // one round from anywhere on the jet straight at a point (the turret upgrade)
+  shot(pl, from, at, dmg, colour) {
+    if (this.n >= MAX) return; const i = this.n++, vel = 1100, d = _b.copy(at).sub(from).normalize(); this.p[i * 3] = from.x; this.p[i * 3 + 1] = from.y; this.p[i * 3 + 2] = from.z; this.v[i * 3] = d.x * vel; this.v[i * 3 + 1] = d.y * vel; this.v[i * 3 + 2] = d.z * vel;
+    this.life[i] = 1.2; this.dist[i] = 0; this.dmg[i] = dmg; this.own[i] = pl; this.col[i] = colour; this.real[i] = 1;
+  }
   // rounds live in the first n slots; a dead one is replaced by the last
   kill(i) { const j = --this.n; if (i !== j) { for (let q = 0; q < 3; q++) { this.p[i * 3 + q] = this.p[j * 3 + q]; this.v[i * 3 + q] = this.v[j * 3 + q]; } this.life[i] = this.life[j]; this.dist[i] = this.dist[j]; this.dmg[i] = this.dmg[j]; this.own[i] = this.own[j]; this.col[i] = this.col[j]; this.real[i] = this.real[j]; } this.own[j] = null; }
   // once per drawn frame
