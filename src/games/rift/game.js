@@ -25,6 +25,7 @@ export class Actor {
     this.swingT = 0; this.swingDur = 0.4; this.swingW = null; this.burstLeft = 0;
     this.skins = o.skins || {};
     this.mover = new Mover(m.world);
+    this.maxHp = 100; this.mods = null; this.size = 1; this.dmgK = 1; this.speedK = 1; this.gone = false;   // mods = Overrun perks
     this.hp = 100; this.shield = 0; this.dead = false; this.respawnT = 0; this.protect = 0;
     this.slot = 1; this.ammo = { [this.primary]: WEAPONS[this.primary].mag, [this.secondary]: WEAPONS[this.secondary].mag };
     this.reloadT = 0; this.fireCd = 0; this.wantFire = false; this.firedHeld = false; this.shots = 0; this.recoil = 0;
@@ -42,6 +43,7 @@ export class Actor {
     this.stepT = 0;
   }
   weapon() { if (this.m.cfg.mode === 'gun') return WEAPONS[LADDER[Math.min(this.gg, LADDER.length - 1)]]; return WEAPONS[this.slot === 1 ? this.primary : this.slot === 2 ? this.secondary : this.meleeW]; }
+  magOf(w) { return this.mods ? Math.round(w.mag * this.mods.mag) : w.mag; }
   refreshGun() {
     const w = this.weapon();
     const sk = skinById(this.skins[w.id]);
@@ -51,15 +53,15 @@ export class Actor {
   switchTo(slot) { if (this.slot === slot || this.dead || this.m.cfg.mode === 'gun') return; this.slot = slot; this.reloadT = 0; this.fireCd = 0.35; this.scoped = false; this.refreshGun(); this.m.onSwitch?.(this); }
   startReload() {
     const w = this.weapon();
-    if (w.melee || this.reloadT > 0 || this.ammo[w.id] >= w.mag) return;
-    this.reloadT = w.reload; this.scoped = false;
-    if (this.local) snd.reload(w.reload);
+    if (w.melee || this.reloadT > 0 || this.ammo[w.id] >= this.magOf(w)) return;
+    this.reloadT = w.reload * (this.mods?.rel ?? 1); this.scoped = false;
+    if (this.local) snd.reload(this.reloadT);
   }
   spawn(p, yaw) {
     const mv = this.mover;
     mv.p = [...p]; mv.v = [0, 0, 0]; mv.yaw = yaw; mv.pitch = 0; mv.wall = null; mv.slide = 0; mv.crouch = false;
-    this.hp = 100; this.shield = 0; this.dead = false; this.protect = 1.6;
-    this.ammo = {}; for (const w of [this.primary, this.secondary, this.weapon().id]) this.ammo[w] = WEAPONS[w].mag;
+    this.hp = this.maxHp; this.shield = 0; this.dead = false; this.protect = 1.6;
+    this.ammo = {}; for (const w of [this.primary, this.secondary, this.weapon().id]) this.ammo[w] = this.magOf(WEAPONS[w]);
     this.swingT = 0; this.burstLeft = 0; this.over = 0;
     this.reloadT = 0; this.healT = 0; this.grapple = null; this.cd.q = Math.min(this.cd.q, 2); this.cd.e = Math.min(this.cd.e, 2);
     this.med = Math.max(this.med || 0, 1); // field medkits: at least one per life, max 3
@@ -76,7 +78,7 @@ export class Match {
   constructor({ scene, world, fx, cfg, roster, myId, isAuthority, net, low = false }) {
     Object.assign(this, { scene, world, fx, cfg, myId, isAuthority, net });
     this.diff = cfg.diff;
-    this.teams = cfg.mode === 'tdm';
+    this.teams = cfg.mode === 'tdm' || cfg.mode === 'run';
     this.myTeam = roster.find(r => r.id === myId)?.team;
     this.botEvery = low ? 3 : 2; this.tick = 0; this.frameN = 0; this.camera = null;
     this.actors = [];
@@ -87,7 +89,7 @@ export class Match {
     this.me = this.actors.find(a => a.id === myId);
     this.limit = cfg.mode === 'gun' ? LADDER.length : cfg.mode === 'ffa' ? 20 : 40;
     this.duration = cfg.duration || 480;
-    for (const a of this.actors) if (a.local || (a.isBot && isAuthority)) this.respawn(a, true);
+    for (const a of this.actors) if (a.local || (a.isBot && isAuthority && cfg.mode !== 'run')) this.respawn(a, true);
   }
   addActor(r) {
     const a = new Actor(this, { ...r, local: r.id === this.myId });
@@ -138,7 +140,7 @@ export class Match {
     if (a.ammo[w.id] <= 0) { if (a.local) snd.empty(); a.startReload(); a.fireCd = 0.25; return false; }
     if (!w.auto && a.firedHeld && !(w.burst && a.burstLeft > 0)) return false;
     a.firedHeld = true;
-    a.ammo[w.id]--; a.fireCd = 60 / w.rpm * (a.over > 0 ? 0.75 : 1); a.shots++;
+    a.ammo[w.id]--; a.fireCd = 60 / w.rpm * (a.over > 0 ? 0.75 : 1) / (a.mods?.rate || 1); a.shots++;
     if (w.burst) { if (a.burstLeft > 0) a.burstLeft--; else a.burstLeft = w.burst - 1; if (a.burstLeft === 0) a.fireCd = w.burstCd; }
     const mv = a.mover;
     const moving = Math.min(1, mv.hspeed() / 7);
@@ -153,7 +155,7 @@ export class Match {
     if (a.local) this.onLocalShot?.(w);
     const end = res.point;
     this.shotFx(a, end, res);
-    if (res.actor) this.applyHit(a, res.actor, w, res.head, res.dist);
+    if (res.actor) { this.applyHit(a, res.actor, w, res.head, res.dist); if (a.mods?.pierce) { this.skip = res.actor; const r2 = this.trace(a, eye, dir, w.range); this.skip = null; if (r2.actor) { this.applyHit(a, r2.actor, w, r2.head, r2.dist); this.fx.tracer(end, r2.point); } } }
     this.net?.send({ t: 'shot', from: a.id, b: end.map(v => +v.toFixed(2)), w: w.id, n: res.n || null, hitActor: !!res.actor });
     if (a.ammo[w.id] === 0) setTimeout(() => a.startReload(), 150);
     return true;
@@ -161,7 +163,7 @@ export class Match {
   fireShotgun(a, w) {
     if (a.ammo[w.id] <= 0) { if (a.local) snd.empty(); a.startReload(); a.fireCd = 0.25; return false; }
     if (a.firedHeld) return false;
-    a.firedHeld = true; a.ammo[w.id]--; a.fireCd = 60 / w.rpm;
+    a.firedHeld = true; a.ammo[w.id]--; a.fireCd = 60 / w.rpm / (a.mods?.rate || 1);
     const mv = a.mover, eye = mv.eye();
     const cone = (a.ads ? w.adsSpread : w.spread) + (!mv.grounded && !mv.wall ? w.airSpread : 0);
     const hits = new Map();
@@ -206,7 +208,7 @@ export class Match {
       if (L < bd) { bd = L; best = e; }
     }
     if (best && bd > w.reach && w.lunge && this.owns(a)) {   // katana lunge closes the gap
-      const d = [best.mover.p[0] - mv.p[0], best.mover.p[2] - mv.p[2]], L = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+      const d = [best.mover.p[0] - mv.p[0], best.mover.p[2] - mv.p[2]], L = Math.hypot(d[0], d[1]) || 1;
       mv.v[0] = d[0] / L * 19; mv.v[2] = d[1] / L * 19; mv.v[1] = Math.max(mv.v[1], 2);
       a.pendingHit = { e: best, t: 0.16, w };
     } else if (best && bd <= w.reach + 0.4) this.meleeHit(a, best, w);
@@ -252,22 +254,22 @@ export class Match {
     const wall = this.world.ray(o, d, range, true);
     let maxT = wall ? wall.t : range, hitA = null, head = false;
     for (const e of this.actors) {
-      if (e === a || e.dead || !this.isEnemy(a, e)) continue;
-      const mv = e.mover, crouch = mv.crouch || mv.slide > 0;
+      if (e === a || e.dead || e === this.skip || !this.isEnemy(a, e)) continue;
+      const mv = e.mover, crouch = mv.crouch || mv.slide > 0, z = e.size;
       // head sphere
-      const hc = [mv.p[0], mv.p[1] + (crouch ? 0.98 : 1.66), mv.p[2]];
-      const th = raySphere(o, d, hc, 0.21);
+      const hc = [mv.p[0], mv.p[1] + (crouch ? 0.98 : 1.66) * z, mv.p[2]];
+      const th = raySphere(o, d, hc, 0.21 * z);
       if (th != null && th < maxT) { maxT = th; hitA = e; head = true; }
-      const tb = rayBox(o, d, [mv.p[0] - 0.36, mv.p[1], mv.p[2] - 0.36], [mv.p[0] + 0.36, mv.p[1] + (crouch ? 0.85 : 1.48), mv.p[2] + 0.36]);
+      const tb = rayBox(o, d, [mv.p[0] - 0.36 * z, mv.p[1], mv.p[2] - 0.36 * z], [mv.p[0] + 0.36 * z, mv.p[1] + (crouch ? 0.85 : 1.48) * z, mv.p[2] + 0.36 * z]);
       if (tb != null && tb < maxT) { maxT = tb; hitA = e; head = false; }
     }
     const point = [o[0] + d[0] * maxT, o[1] + d[1] * maxT, o[2] + d[2] * maxT];
     return { point, actor: hitA, head, dist: maxT, n: hitA ? null : wall?.n };
   }
   applyHit(from, to, w, head, dist) {
-    let dmg = w.dmg * (head ? w.head : 1) * (from.over > 0 ? 1.35 : 1);
+    const X = from.mods, crit = X && Math.random() < X.crit; let dmg = w.dmg * (head ? w.head * (X?.head || 1) : 1) * (from.over > 0 ? 1.35 : 1) * (from.dmgK || 1) * (X ? X.dmg * (crit ? 3 : 1) : 1);
     if (w.falloff && !w.pellets && dist > w.falloff[0]) dmg *= w.falloff[1];
-    dmg = Math.round(dmg);
+    dmg = Math.round(dmg); if (this.run?.have.exec && from.local && to.kind !== 'boss' && to.hp - dmg < to.maxHp * 0.25) dmg = Math.max(dmg, Math.ceil(to.hp));
     if (from.local) this.onLocalHit?.(to, dmg, head, to.hp + to.shield - dmg <= 0);
     // authority over the victim: owner client (humans) or host (bots)
     if (this.owns(to)) this.damage(to, dmg, from, head, w.id);
@@ -281,6 +283,7 @@ export class Match {
     if (from) { from.damage += dmg; to.lastHitBy = from.id; }
     if (to.local) this.onLocalHurt?.(from, dmg);
     if (to.isBot && to.brain && from && !to.brain.target && from !== to) { to.brain.lastSeen = [...from.mover.p]; to.brain.lastSeenT = this.time; }
+    if (to.hp <= 0 && to.local && this.run?.lastChance()) return;
     if (to.hp <= 0) {
       const killer = from || this.actors.find(x => x.id === to.lastHitBy);
       this.kill(to.id, killer?.id || null, head, weapon);
@@ -294,18 +297,18 @@ export class Match {
     v.dead = true; v.hp = 0; v.deaths++; v.streak = 0; v.respawnT = this.teams ? 3.4 : 2.6; v.reloadT = 0; v.grapple = null; v.mover.wall = null; v.over = 0; v.killedBy = k && k !== v ? k : null;
     v.fallYaw = k ? Math.atan2(v.mover.p[0] - k.mover.p[0], v.mover.p[2] - k.mover.p[2]) : 0;
     if (k && k !== v) {
-      k.kills++; k.streak++; if (head) k.headshots++; k.med = Math.min(3, (k.med || 0) + 1);
+      k.kills++; k.streak++; if (head) k.headshots++; if (!this.run) k.med = Math.min(3, (k.med || 0) + 1);
       if (this.cfg.mode === 'gun' && k.gg < LADDER.length) { k.gg++; const nw = k.weapon(); k.ammo[nw.id] = nw.mag; k.reloadT = 0; k.fireCd = 0.25; k.scoped = false; k.refreshGun(); this.onSwitch?.(k); }
-      if (!k.isBot && STREAKS[k.streak] && this.owns(k)) this.streakReward(k, STREAKS[k.streak]);
+      if (!k.isBot && !this.run && STREAKS[k.streak] && this.owns(k)) this.streakReward(k, STREAKS[k.streak]);
       if (this.cfg.mode === 'tdm') this.score[k.team]++;
     } else if (this.cfg.mode === 'tdm') this.score[v.team === 'a' ? 'b' : 'a']++;
     this.feed.unshift({ k: k?.name || '', kt: k?.team, v: v.name, vt: v.team, head, w: weapon, t: this.time, mine: k?.local || v.local });
     this.feed = this.feed.slice(0, 6);
-    this.onKill?.(k, v, head);
+    this.lastPts = this.run?.killed(v, k, head); this.onKill?.(k, v, head);
     if (this.isAuthority) this.checkEnd();
   }
   checkEnd() {
-    if (this.over) return;
+    if (this.over || this.cfg.mode === 'run') return;
     const top = Math.max(...this.actors.map(a => a.kills));
     const reached = !this.teams ? (this.cfg.mode === 'gun' ? this.actors.some(a => a.gg >= LADDER.length) : top >= this.limit) : Math.max(this.score.a, this.score.b) >= this.limit;
     if (reached || this.time >= this.duration) { this.end(); this.net?.send({ t: 'end', score: this.score }); }
@@ -334,7 +337,7 @@ export class Match {
   // ---------- abilities
   // medkit: 50 health over ~2 s, earned back with kills
   useMed(a) {
-    if (a.dead || this.over || !(a.med > 0) || a.hp >= 100 || a.healT > 0) return false;
+    if (a.dead || this.over || !(a.med > 0) || a.hp >= a.maxHp || a.healT > 0) return false;
     a.med--; a.healT = 2.15;
     this.fx.sphere(a.mover.eye(), 1.1, 0x5dffb0, 0.45, 0.35);
     if (a.local) snd.pad();
@@ -344,7 +347,7 @@ export class Match {
   useAbility(a, key) {
     if (a.dead || a.cd[key] > 0 || this.over) return false;
     const ab = a.agent[key];
-    a.cd[key] = ab.cd;
+    a.cd[key] = ab.cd * (a.mods?.cd ?? 1);
     const mv = a.mover, eye = mv.eye();
     const dir = [-Math.sin(mv.yaw) * Math.cos(mv.pitch), Math.sin(mv.pitch), -Math.cos(mv.yaw) * Math.cos(mv.pitch)];
     const flat = [-Math.sin(mv.yaw), 0, -Math.cos(mv.yaw)];
@@ -452,12 +455,12 @@ export class Match {
       if (a.pendingHit) { a.pendingHit.t -= dt; if (a.pendingHit.t <= 0) { const ph = a.pendingHit; a.pendingHit = null; const d = Math.hypot(ph.e.mover.p[0] - a.mover.p[0], ph.e.mover.p[2] - a.mover.p[2]); if (d < ph.w.reach + 0.6 && !a.dead) this.meleeHit(a, ph.e, ph.w); } }
       if (a.burstLeft > 0 && a.fireCd <= 0 && this.owns(a)) { if (a.weapon().burst) this.fire(a); else a.burstLeft = 0; }
       if (!a.wantFire && !(a.local && localInput?.fire)) { a.firedHeld = false; a.shots = Math.max(0, a.shots - dt * 12); }
-      if (a.reloadT > 0) { a.reloadT -= dt; if (a.reloadT <= 0) { a.ammo[a.weapon().id] = a.weapon().mag; a.shots = 0; } }
-      if (a.healT > 0 && !a.dead) { a.healT -= dt; a.hp = Math.min(100, a.hp + 70 / 3 * dt); }
+      if (a.reloadT > 0) { a.reloadT -= dt; if (a.reloadT <= 0) { a.ammo[a.weapon().id] = a.magOf(a.weapon()); a.shots = 0; } }
+      if (a.healT > 0 && !a.dead) { a.healT -= dt; a.hp = Math.min(a.maxHp, a.hp + 70 / 3 * dt); }
       if (a.over > 0) a.over -= dt;
       if (!this.owns(a)) continue;
       if (a.dead) {
-        a.respawnT -= dt;
+        a.respawnT -= dt; if (this.run) { if (a.isBot && a.respawnT <= 0) a.gone = true; continue; }
         if (a.respawnT <= 0) this.respawn(a);
         continue;
       }
@@ -469,7 +472,7 @@ export class Match {
         sdt = a.simT; a.simT = 0;
         inp = a.brain.update(sdt);
       }
-      a.mover.speedMul = a.weapon().speedMul * (a.scoped ? 0.55 : 1) * (a.over > 0 ? 1.15 : 1);
+      a.mover.speedMul = a.weapon().speedMul * (a.scoped ? 0.55 : 1) * (a.over > 0 ? 1.15 : 1) * a.speedK * (a.mods?.speed || 1);
       // grapple pull
       if (a.grapple) {
         const g = a.grapple, mv = a.mover; g.t += sdt;
@@ -485,6 +488,7 @@ export class Match {
       // falling out of the map
       if (a.mover.p[1] < this.world.def.killY) this.damage(a, 999, null, false, 'fall');
     }
+    this.run?.step(dt);
     // projectiles
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i];
@@ -513,7 +517,7 @@ export class Match {
     const cam = this.camera, me = this.me?.mover.p;
     if (cam) { cam.updateMatrixWorld(); _pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); _fr.setFromProjectionMatrix(_pv); _cp.setFromMatrixPosition(cam.matrixWorld); }
     for (const a of this.actors) {
-      const mv = a.mover;
+      const mv = a.mover; if (a.gone) { a.rig.root.visible = a.inView = false; continue; }
       if (a.net && !this.owns(a)) {
         const n = a.net, k = 1 - Math.exp(-dt * 14);
         for (let i = 0; i < 3; i++) mv.p[i] += (n.p[i] - mv.p[i]) * k;

@@ -13,11 +13,11 @@ export const abilIcon = id => `<svg viewBox="0 0 24 24" fill="none" stroke="curr
 const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 export function createHUD({ parent, match, map, colour }) {
-  const me = match.me, ag = me.agent, h = document.createElement('div'); h.className = 'hud2'; h.style.setProperty('--xc', colour);
-  const mode = match.cfg.mode, tdm = mode === 'tdm', gun = mode === 'gun';
+  const me = match.me, ag = me.agent, h = document.createElement('div'); h.className = 'hud2'; h.style.setProperty('--xc', colour); h.classList.toggle('run', match.cfg.mode === 'run');
+  const mode = match.cfg.mode, tdm = mode === 'tdm', gun = mode === 'gun', run = mode === 'run';
   h.innerHTML = `<div class="xh"><i></i><i></i><i></i><i></i><b></b></div><div class="hm"><i></i><i></i><i></i><i></i></div><div class="scope"></div><div class="dirs"></div><div class="dmgs"></div><div class="marks"></div>
     <div class="mini"><canvas width="168" height="168"></canvas><b>N</b></div>
-    <div class="score">${tdm ? `<div class="sd a"><b>0</b><i><u></u></i></div><div class="clk"><b></b><span>FIRST TO ${match.limit}</span></div><div class="sd b"><b>0</b><i><u></u></i></div>` : `<div class="clk w"><b></b><span></span></div>`}</div>
+    <div class="score">${tdm ? `<div class="sd a"><b>0</b><i><u></u></i></div><div class="clk"><b></b><span>FIRST TO ${match.limit}</span></div><div class="sd b"><b>0</b><i><u></u></i></div>` : run ? `<div class="wv"><b>WAVE 1</b><span></span><div class="bossb"><em></em><i><u></u></i></div></div>` : `<div class="clk w"><b></b><span></span></div>`}</div>${run ? '<div class="rsc2"><b>0</b><span></span><em></em></div>' : ''}
     <div class="feed2"></div><div class="medal"><div class="mi"></div><b></b><span></span></div><div class="streakb"><b></b><span></span></div>
     <div class="life"><div class="hpn"><b>100</b><span class="shv"></span></div><div class="hpb"><i class="lag"></i><i class="v"></i><i class="s"></i></div><div class="meds"><kbd>H</kbd><i></i><i></i><i></i></div></div>
     <div class="abs">${['q', 'e'].map(k => `<div class="abx" data-k="${k}"><svg class="ring" viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" pathLength="100"/></svg>${abilIcon(ag[k].id)}<em></em><kbd>${k.toUpperCase()}</kbd></div>`).join('')}<div class="stk">${[1, 2, 3, 4, 5, 6, 7, 8].map(i => `<i class="${STREAKS[i] ? 'r' : ''}"></i>`).join('')}</div></div>
@@ -50,11 +50,11 @@ export function createHUD({ parent, match, map, colour }) {
     el: h, chat: $('.chatbox'),
     update(dt, { keys, camera, scoped, ads, tmp, scoreboard }) {
       const w = me.weapon(), hp = Math.max(0, Math.ceil(me.hp)), mv = me.mover;
-      set('hp', hp, v => { el.hp.textContent = v; el.v.style.width = v + '%'; el.lag.style.width = v + '%'; el.life.classList.toggle('low', v <= 35 && v > 0); });
+      set('hp', hp, v => { const q = v / me.maxHp * 100; el.hp.textContent = v; el.v.style.width = q + '%'; el.lag.style.width = q + '%'; el.life.classList.toggle('low', v <= 35 && v > 0); });
       set('sh', Math.ceil(me.shield), v => { el.sh.textContent = v > 0 ? '+' + v : ''; el.s.style.width = v + '%'; });
       const am = w.melee ? '' : me.reloadT > 0 ? '··' : String(me.ammo[w.id]);
-      set('am', am, v => { el.am.textContent = v; }); set('w', w.id + me.slot, () => { el.wn.textContent = w.name; el.mg.textContent = w.melee ? 'MELEE' : w.mag; el.slots.innerHTML = gun ? `<span class="on">STEP ${Math.min(me.gg + 1, LADDER.length)}/${LADDER.length}</span><span>NEXT ${esc(WEAPONS[LADDER[me.gg + 1]]?.name || 'WIN')}</span>` : [1, 2, 3].map(s => `<span class="${me.slot === s ? 'on' : ''}">${s}</span>`).join(''); });
-      set('low', !w.melee && me.reloadT <= 0 && me.ammo[w.id] <= Math.ceil(w.mag * 0.25), v => { el.arm.classList.toggle('low', v); });
+      set('am', am, v => { el.am.textContent = v; }); set('w', w.id + me.slot + (me.mods?.mag || ''), () => { el.wn.textContent = w.name; el.mg.textContent = w.melee ? 'MELEE' : me.magOf(w); el.slots.innerHTML = gun ? `<span class="on">STEP ${Math.min(me.gg + 1, LADDER.length)}/${LADDER.length}</span><span>NEXT ${esc(WEAPONS[LADDER[me.gg + 1]]?.name || 'WIN')}</span>` : [1, 2, 3].map(s => `<span class="${me.slot === s ? 'on' : ''}">${s}</span>`).join(''); });
+      set('low', !w.melee && me.reloadT <= 0 && me.ammo[w.id] <= Math.ceil(me.magOf(w) * 0.25), v => { el.arm.classList.toggle('low', v); });
       set('rl', me.reloadT > 0, v => { el.arm.classList.toggle('rl', v); if (v) el.arm.style.setProperty('--rt', me.reloadT + 's'); });
       for (const a of ab) { const cd = Math.ceil(me.cd[a.k]); set('cd' + a.k, cd, v => { a.t.textContent = v > 0 ? v : ''; a.e.classList.toggle('rdy', v <= 0); }); if (cd > 0) a.c.style.strokeDashoffset = me.cd[a.k] / a.max * 100; else set('off' + a.k, 0, () => {}); if (cd <= 0 && a.c.style.strokeDashoffset !== '0') a.c.style.strokeDashoffset = '0'; }
       set('med', me.med || 0, v => el.meds.forEach((e, i) => e.classList.toggle('on', i < v)));
@@ -70,13 +70,14 @@ export function createHUD({ parent, match, map, colour }) {
       slowT -= dt;
       if (slowT <= 0) {
         slowT = 0.15;
-        set('clk', clock(Math.max(0, match.duration - match.time)), v => { el.clk.textContent = v; });
+        if (run && match.run) { const r = match.run; set('wv', r.wave, v => { $('.wv b').textContent = 'WAVE ' + Math.max(1, v); }); set('wl', r.state === 'fight' ? r.left + ' left' : r.state === 'clear' ? 'Cleared' : 'Get ready', v => { $('.wv span').textContent = v; }); set('rs', r.score, v => { $('.rsc2 b').textContent = v.toLocaleString('en-US'); }); set('rm', r.mult > 1.05 ? '×' + r.mult.toFixed(1) : '', v => { $('.rsc2 span').textContent = v; }); set('rb', match.runBest && r.score <= match.runBest ? 'best ' + match.runBest.toLocaleString('en-US') : match.runBest ? 'new best' : '', v => { $('.rsc2 em').textContent = v; }); const b = r.boss; set('bn', b ? b.name : '', v => { $('.bossb').classList.toggle('on', !!v); $('.bossb em').textContent = v; }); if (b) set('bh', Math.max(0, b.hp / b.maxHp).toFixed(3), v => { $('.bossb u').style.width = v * 100 + '%'; }); }
+        else set('clk', clock(Math.max(0, match.duration - match.time)), v => { el.clk.textContent = v; });
         if (tdm) { const s = match.score, mine = me.team, th = mine === 'a' ? 'b' : 'a'; for (const [k, t] of [['a', mine], ['b', th]]) set('s' + k, s[t], v => { const e = $('.sd.' + k); e.querySelector('b').textContent = v; e.querySelector('u').style.width = v / match.limit * 100 + '%'; }); }
-        else { const top = [...match.actors].sort((a, b) => gun ? b.gg - a.gg : b.kills - a.kills), i = top.indexOf(me); set('place', `${['1ST', '2ND', '3RD'][i] || i + 1 + 'TH'} · ${gun ? me.gg : me.kills}/${match.limit}`, v => { el.clks.textContent = v; }); }
+        else if (!run) { const top = [...match.actors].sort((a, b) => gun ? b.gg - a.gg : b.kills - a.kills), i = top.indexOf(me); set('place', `${['1ST', '2ND', '3RD'][i] || i + 1 + 'TH'} · ${gun ? me.gg : me.kills}/${match.limit}`, v => { el.clks.textContent = v; }); }
         const f = match.feed.filter(x => match.time - x.t < 6), key = f.map(x => x.t).join();
-        if (key !== feedKey) { feedKey = key; const side = (n, t) => !tdm ? (n === me.name ? 'A' : 'B') : t === me.team ? 'A' : 'B'; el.feed.innerHTML = f.map(x => `<div class="${x.mine ? 'mine' : ''}"><span class="${side(x.k, x.kt)}">${esc(x.k)}</span><i>${esc(WEAPONS[x.w]?.name || ({ shock: 'Shock', fire: 'Firebomb', storm: 'Arc Storm', fall: 'Fell' }[x.w] || x.w))}${x.head ? ' <b>◎</b>' : ''}</i><span class="${side(x.v, x.vt)}">${esc(x.v)}</span></div>`).join(''); }
+        if (key !== feedKey) { feedKey = key; const side = (n, t) => !tdm ? (n === me.name ? 'A' : 'B') : t === me.team ? 'A' : 'B'; el.feed.innerHTML = f.map(x => `<div class="${x.mine ? 'mine' : ''}"><span class="${side(x.k, x.kt)}">${esc(x.k)}</span><i>${esc(WEAPONS[x.w]?.name || ({ shock: 'Shock', fire: 'Firebomb', storm: 'Arc', drone: 'Drone', fall: 'Fell' }[x.w] || x.w))}${x.head ? ' <b>◎</b>' : ''}</i><span class="${side(x.v, x.vt)}">${esc(x.v)}</span></div>`).join(''); }
       }
-      if (me.dead) set('dead', Math.ceil(me.respawnT), v => { const k = me.killedBy; el.dead.innerHTML = `<div><span>${k ? 'ELIMINATED BY' : 'YOU FELL'}</span>${k ? `<b>${esc(k.name)}</b><em>${esc(k.weapon().name)} · ${Math.max(1, Math.round(k.hp))} HP left</em>` : ''}<small>Back in ${Math.max(0, v)}</small></div>`; el.dead.classList.add('on'); });
+      if (me.dead && !run) set('dead', Math.ceil(me.respawnT), v => { const k = me.killedBy; el.dead.innerHTML = `<div><span>${k ? 'ELIMINATED BY' : 'YOU FELL'}</span>${k ? `<b>${esc(k.name)}</b><em>${esc(k.weapon().name)} · ${Math.max(1, Math.round(k.hp))} HP left</em>` : ''}<small>Back in ${Math.max(0, v)}</small></div>`; el.dead.classList.add('on'); });
       else set('dead', null, () => { el.dead.classList.remove('on'); });
       set('sb', !!keys.Tab, v => { el.sb.innerHTML = v ? scoreboard() : ''; });
       // recon markers

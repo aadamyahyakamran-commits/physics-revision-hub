@@ -46,7 +46,9 @@ export class BotBrain {
       if (!this.target && inp.fwd > 0 && moved < 0.05) this.stuckT += 0.1; else this.stuckT = 0;
     }
     const w = a.weapon();
-    if (this.target && !this.target.dead) {
+    // blades run straight at you, and take the stairs if you're on another floor or they get stuck
+    if (this.rush && this.target) { const y = this.target.mover.p[1] - mv.p[1], sp = mv.hspeed(); this.rushS = sp < 1.5 && Math.hypot(this.target.mover.p[0] - mv.p[0], this.target.mover.p[2] - mv.p[2]) > 2.4 ? (this.rushS || 0) + dt : Math.max(0, (this.rushS || 0) - dt * 2); if (this.rushS > 0.5) { this.detourT = now + 1.6; this.rushS = 0; } if (Math.abs(y) > 1.1) this.detourT = Math.max(this.detourT || 0, now + 0.25); }
+    if (this.target && !this.target.dead && !(this.rush && this.detourT > now)) {
       const t = this.target;
       this.seenT += dt; this.reactT -= dt;
       const eye = mv.eye();
@@ -63,6 +65,7 @@ export class BotBrain {
       inp.yaw = mv.yaw + wrap(wantYaw - mv.yaw) * k;
       inp.pitch = mv.pitch + (wantPitch - mv.pitch) * k;
       const offYaw = Math.abs(wrap(wantYaw - inp.yaw)), offPitch = Math.abs(wantPitch - inp.pitch);
+      if (this.rush) { inp.fwd = hd > 1.5 ? 1 : 0; this.strafeT -= dt; if (this.strafeT <= 0) { this.strafe = Math.random() < 0.5 ? -1 : 1; this.strafeT = rand(0.4, 1); } inp.right = hd > 5 ? this.strafe * 0.55 : 0; inp.crouch = false; this.jumpT -= dt; inp.jump = false; if (this.jumpT <= 0) { inp.jump = hd > 4 && Math.random() < 0.5; this.jumpT = rand(1.2, 3); } a.wantFire = hd < w.reach + 0.3 && offYaw < 0.6 && this.reactT <= 0; return inp; }
       // combat movement
       this.strafeT -= dt;
       if (this.strafeT <= 0) { this.strafe = Math.random() < 0.5 ? -1 : 1; this.strafeT = rand(0.35, 1.2); }
@@ -72,7 +75,7 @@ export class BotBrain {
       this.probeT = (this.probeT || 0) - dt; const chk = this.probeT <= 0; if (chk) this.probeT = 0.12;
       if (chk && !this.m.world.ray(probe, [0, -1, 0], 3.5)) { this.strafe = -this.strafe; this.strafeT = 0.6; }
       inp.right = this.strafe;
-      inp.fwd = hd > 28 ? 1 : hd < 9 ? -0.6 : 0;
+      inp.fwd = hd > (this.m.run ? 13 : 28) ? 1 : hd < (this.m.run ? 5 : 9) ? -0.6 : 0;   // in Overrun they keep coming
       if (inp.fwd) { const f = inp.fwd > 0 ? 1 : -1; const pr = [mv.p[0] - sy * f * 1.4, mv.p[1] + 0.3, mv.p[2] - cy * f * 1.4]; if (chk) this.ledge = !this.m.world.ray(pr, [0, -1, 0], 3.5); if (this.ledge) inp.fwd = 0; } else this.ledge = false;
       if (w.id === 'sniper') inp.fwd = hd < 18 ? -1 : 0;
       else if (w.pellets || w.id === 'smg' || w.id === 'hornet') inp.fwd = hd > 7 ? 1 : hd < 3 ? -0.5 : 0;   // close-range guns push in
@@ -110,9 +113,9 @@ export class BotBrain {
       this.target = null;
       // navigate
       const dest = (this.lastSeen && now - this.lastSeenT < 6) ? this.lastSeen : null;
-      this.pathCd = (this.pathCd || 0) - dt;
+      this.pathCd = (this.pathCd || 0) - dt; if (this.m.run && this.path && now - (this.pathAt || 0) > 2.2 && this.pathCd <= 0) this.path = null;
       if ((!this.path || this.pi >= this.path.length || this.stuckT > 1.2) && this.pathCd <= 0 && this.m.pathBudget > 0) {
-        this.pathCd = 0.6; this.m.pathBudget--;
+        this.pathCd = 0.6; this.m.pathBudget--; this.pathAt = now;
         if (this.stuckT > 1.2) { inp.jump = true; this.stuckT = 0; }
         let goalP = dest;
         if (!goalP) {
