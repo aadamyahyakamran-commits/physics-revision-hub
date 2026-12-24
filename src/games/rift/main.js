@@ -49,7 +49,7 @@ addEventListener('resize', resize); resize();
 
 const ui = document.createElement('div'); ui.style.cssText = 'position:absolute;inset:0'; stage.appendChild(ui);
 const sd = () => Account.data.shooter;
-const settings = () => ({ sens: sd().sens || 1, fov: sd().fov || 90, xc: sd().xc || '#c6ff2e', ads: sd().ads || 'auto' });
+const settings = () => ({ sens: sd().sens || 1, fov: sd().fov || 90, xc: sd().xc || '#c6ff2e', ads: sd().ads || 'auto', assist: sd().assist !== false });
 // trackpad-friendly: aim down sights toggles on a (two-finger) click instead of needing a held click
 const adsToggle = () => { const a = settings().ads; return a === 'toggle' || (a === 'auto' && isTrackpad()); };
 guardZoom();
@@ -323,11 +323,13 @@ function showPause() {
     <button class="btn go" id="res">Resume</button>
     <label class="lbl">Sensitivity <b id="sv">${settings().sens.toFixed(2)}</b></label><input type="range" min="0.2" max="4" step="0.05" value="${settings().sens}" id="sens">
     <label class="lbl">Field of view <b id="fv">${settings().fov}</b></label><input type="range" min="70" max="110" step="1" value="${settings().fov}" id="fov">
+    <label class="lbl" style="display:flex;gap:10px;align-items:center;cursor:pointer"><input type="checkbox" id="asst" ${settings().assist ? 'checked' : ''}> Aim assist against bots</label>
     <button class="btn" id="leave">Leave match</button></div>`;
   ui.appendChild(p);
   p.querySelector('#res').onclick = () => lockPointer();
   p.querySelector('#sens').oninput = e => { Account.update(d => { d.shooter.sens = +e.target.value; }); p.querySelector('#sv').textContent = (+e.target.value).toFixed(2); };
   p.querySelector('#fov').oninput = e => { Account.update(d => { d.shooter.fov = +e.target.value; }); p.querySelector('#fv').textContent = e.target.value; };
+  p.querySelector('#asst').onchange = e => Account.update(d => { d.shooter.assist = e.target.checked; });
   p.querySelector('#leave').onclick = () => leaveMatch();
 }
 function hidePause() { ui.querySelector('.pause')?.remove(); }
@@ -367,8 +369,11 @@ function gameFrame(dt) {
   // look
   const zoom = me.scoped ? WEAPONS.sniper.zoom : ((mouse.r || Pad.lt > 0.4) && me.weapon().id !== 'sniper' && !me.weapon().melee ? me.weapon().zoom : 1);
   const sens = 0.0022 * s.sens * (isTrackpad() ? 1.5 : 1) / zoom;
+  me.help = s.assist;
   if (!me.dead) {
-    G.look.yaw -= mouse.dx * sens; G.look.pitch -= mouse.dy * sens;
+    // aim assist: the view slows down over a bot and leans onto it while you fire
+    const shooting = mouse.l || keys.KeyX || Pad.rt > 0.4; let k = 1; if (s.assist && !me.weapon().melee && !(me.weapon().id === 'sniper' && me.scoped)) { const t = m.nearestBot(me, me.mover.eye(), G.look.yaw, G.look.pitch, shooting ? 0.16 : 0.05); if (t) { if (t.off < 0.05) k = 0.62; if (shooting) { const v = 1.5 * dt, c = (x, l) => Math.max(-l, Math.min(l, x)); G.look.yaw += c(t.dy * dt * 7, v); G.look.pitch += c(t.dp * dt * 7, v * 0.7); } } }
+    G.look.yaw -= mouse.dx * sens * k; G.look.pitch -= mouse.dy * sens * k;
     G.look.pitch = Math.max(-1.5, Math.min(1.5, G.look.pitch));
   }
   mouse.lastDx = mouse.lastDx * 0.6 + mouse.dx * 0.4; mouse.dx = mouse.dy = 0;
@@ -572,6 +577,7 @@ function showMenu(tab = menu.tab) {
       <span class="lbl" style="margin-top:12px">Playing with</span>${inputPickerHTML()}
       <span class="lbl" style="margin-top:12px">Aim down sights</span><div class="seg" data-g="ads">${[['auto', 'Auto'], ['hold', 'Hold right-click'], ['toggle', 'Click to toggle']].map(([v, l]) => `<button data-v="${v}" class="${settings().ads === v ? 'on' : ''}">${l}</button>`).join('')}</div>
       <p style="font-size:12.5px;color:var(--dim);margin:6px 0 0">On a trackpad: two-finger click toggles aiming, <b>X</b> fires as well as clicking, and one swipe switches one weapon.</p>
+      <label class="lbl" style="margin-top:12px;display:flex;gap:10px;align-items:center;cursor:pointer"><input type="checkbox" id="asst" ${settings().assist ? 'checked' : ''}> Aim assist against bots</label>
       <span class="lbl" style="margin-top:12px">Sensitivity <b id="sv">${settings().sens.toFixed(2)}</b></span><input type="range" min="0.2" max="4" step="0.05" value="${settings().sens}" id="sens" style="width:100%">
       <span class="lbl" style="margin-top:12px">Field of view <b id="fv">${settings().fov}</b></span><input type="range" min="70" max="110" step="1" value="${settings().fov}" id="fov" style="width:100%">
       <span class="lbl" style="margin-top:12px">Crosshair colour</span><div style="display:flex;gap:8px">${['#c6ff2e', '#36dcff', '#ff3d7f', '#ffffff', '#ffc531'].map(c => `<button data-xc="${c}" style="width:34px;height:34px;border-radius:50%;background:${c};border:3px solid ${settings().xc === c ? '#fff' : 'transparent'}"></button>`).join('')}</div></div>`;
@@ -602,6 +608,7 @@ function showMenu(tab = menu.tab) {
   s.querySelectorAll('[data-ag]').forEach(b => b.onclick = () => { Account.update(d2 => { d2.shooter.agent = b.dataset.ag; }); setMenuAgent(); showMenu('agents'); });
   s.querySelectorAll('[data-eq]').forEach(b => b.onclick = () => { const w = menu.lw || d.primary || 'rifle'; Account.update(d2 => { if (b.dataset.eq) d2.shooter.equipped[w] = b.dataset.eq; else delete d2.shooter.equipped[w]; }); if (b.dataset.eq) setMenuGun(skinById(b.dataset.eq)); else setMenuAgent(); showMenu('loadout'); });
   s.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openCrate(CRATES.find(c => c.id === b.dataset.open)));
+  s.querySelector('#asst')?.addEventListener('change', e => Account.update(d2 => { d2.shooter.assist = e.target.checked; }));
   s.querySelector('#sens')?.addEventListener('input', e => { Account.update(d2 => { d2.shooter.sens = +e.target.value; }); s.querySelector('#sv').textContent = (+e.target.value).toFixed(2); });
   s.querySelector('#fov')?.addEventListener('input', e => { Account.update(d2 => { d2.shooter.fov = +e.target.value; }); s.querySelector('#fv').textContent = e.target.value; });
   s.querySelectorAll('[data-xc]').forEach(b => b.onclick = () => { Account.update(d2 => { d2.shooter.xc = b.dataset.xc; }); showMenu('settings'); });

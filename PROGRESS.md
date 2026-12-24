@@ -1,6 +1,6 @@
 # PROGRESS
 
-Run it: `npm install`, then `npm run dev` → http://localhost:5180
+Run it: `npm install`, then `npm run dev` → http://localhost:5180 (if another project is using that port: `npx vite --port 5190`)
 Live: https://dezmos.org (Cloudflare Pages) and https://aadamyahyakamran-commits.github.io/physics-revision-hub/ (GitHub Pages). Both deploy on a push to `master`.
 
 Older notes (previous versions of each game) are in this file's git history.
@@ -15,7 +15,29 @@ Older notes (previous versions of each game) are in this file's git history.
 | topics/stellar | Starforge, clicker | src/games/starforge |
 | topics/aero | Skyfront, jets | src/games/skyfront |
 
-## Done: the December rework
+## Done: "one more go" (24 December)
+
+Asked for: the old chessboard back, jets that are easier to fly, games that are harder to put down.
+
+**Every game now has a short run you can restart at once** (src/core/run.js)
+- Same shape each time: play a few minutes, pick one of three upgrades as you go, lose, see how close you were to your best, press Space.
+- Best runs go on an online table per game when you're signed in. They sit in the existing `records` collection, so the Firestore rules didn't change.
+- One unlock road across all five games: a reward at 20 of the first 50 levels (paints, tracers, boards, gun skins, dark matter). The next one is shown on every results screen.
+- Kept out on purpose: punishments for missing a day, paid loot, anything that takes progress away.
+
+**Chess**: the flat green board is the default again. 3D is a button and isn't downloaded unless it's chosen. Puzzle Rush (3 minutes, 3 lives, streaks add time). After beating a bot the main button is the next bot. Ocean, rosewood and frost boards unlock.
+
+**Jets**: Easy flying is the default. Point the mouse and the jet goes there; it can't stall or hit the ground, flares go off by themselves, and holding E chases the nearest enemy. Pro has the old full controls. You start next to a fight. Kills give salvage, salvage gives levels, levels give upgrades (13 of them) without leaving the air. Bots get better or worse with how you're doing.
+
+**Racer**: Rush, the new default. An endless ring road full of traffic: pass close for points and nitro, chain passes for a multiplier, smash through cars on nitro, three hits and it's over. 11 upgrades. Races, Grand Prix, Time Trial and rooms are still there.
+
+**Shooter**: Overrun, the new default. Waves of grunts, blades, heavies and snipers with a boss every fifth, 17 perks to stack. Aim assist against bots (never against real players), on by default because a trackpad is hard to aim with; the switch is in Settings and on the pause screen. Fixed an old bug where the katana lunge could throw someone out of the map. The other modes are still there.
+
+**Clicker**: faster start, weak spots on the star that chain, a mutation to pick at each star stage, comets twice as often, first supernova in the first session instead of after hours. Old saves carry over.
+
+**Also fixed**: in the jets, when the host left the next player could end up alone offline; in race rooms the results could say "You win" to whoever came second.
+
+## Done: the earlier December rework
 
 **Shared by every game** (src/core)
 - `post.js`: one small post-processing chain (bloom, tone mapping, grade, edge smoothing, speed blur). It lowers and raises the 3D resolution by itself to hold the frame rate. The HUD always stays sharp.
@@ -31,7 +53,7 @@ Older notes (previous versions of each game) are in this file's git history.
 
 **Clicker**: 3D star that reacts where you hit it and changes through six stages up to a black hole. Machines you buy appear in orbit. Overcharge, lucky hits, 28 goals, 10 permanent perks bought with dark matter, animated supernova. Old saves carry over.
 
-**Chess**: 3D board and Staunton set (tools/chess_build.py), or a 2D board in four styles; the button is in the menu and in the game. Puzzles made for this site by running Stockfish over its own games (tools/puzzles.mjs) with a puzzle rating and streaks. A sentence on why a move was bad, an arrow for the better one, a graph of the whole game, a 3D checkmate scene, a bot ladder. The per-rating flying-piece animations are on the 2D board; the full-screen Brilliant and Great scenes play on both.
+**Chess**: optional 3D board and Staunton set (tools/chess_build.py). Puzzles made for this site by running Stockfish over its own games (tools/puzzles.mjs) with a puzzle rating and streaks. A sentence on why a move was bad, an arrow for the better one, a graph of the whole game, a 3D checkmate scene, a bot ladder. The per-rating flying-piece animations are on the 2D board; the full-screen Brilliant and Great scenes play on both.
 
 ## Done earlier and still in place
 - Topic pages open on revision notes; a game loads when you press "Open interactive".
@@ -43,16 +65,21 @@ Older notes (previous versions of each game) are in this file's git history.
 ## Checked by running it (real Chrome on the PC)
 Speed with JavaScript compiling switched off and the CPU slowed 2.5×, to imitate the managed Chromebook, Low graphics, 1366×768:
 
-| Game | Before | Now |
-|---|---|---|
-| Shooter | 35 fps | 82 fps |
-| Racer | 129 fps | 100 fps (now with five rivals and reflections) |
-| Jets | 24 fps | 154 fps |
-| Clicker | 1273 fps (flat 2D) | 589 fps (full 3D) |
-| Chess | not measured | 342 fps in the menu, draws nothing while you think |
+| Screen | fps |
+|---|---|
+| Shooter, Overrun with 8 enemies | 76 |
+| Racer, Rush | 152 |
+| Racer, race with five rivals | 90 |
+| Jets, in a fight | 80 |
+| Clicker | 199 |
+| Chess, Puzzle Rush | 111 |
 
-- Every game: menu, play, death or finish, results, on Low and High or Medium, with no page errors.
-- Two browsers over the live relay: shooter (team match and Gun Game), racer (lobby, start, positions, result), jets (see each other, hits, kills), chess (join, moves).
+The jets still have the odd hitch of just under a tenth of a second.
+
+- Every game: menu, a full run in the new mode, upgrade cards, results, instant restart, and the older modes, with no page errors.
+- Two browsers over the live relay: shooter (team match, positions, kill, respawn, host leaving), racer (lobby, start, positions, result order), jets (see each other, hits, kills, host leaving and coming back), chess (join, moves both ways).
+- Jets on Easy with a test player that only holds E and Space: 10 to 13 kills in about a minute, never below 58 m when diving at the ground.
+- Overrun and Rush were tuned with simulated players of three skill levels, not with people.
 - Racer: two full races driven by a test bot, and a Grand Prix clicked through to the end by skipping each race to its last few metres.
 - Chess: castling, en passant and promotion in both views, dragging in 3D, puzzles, checkmate, review.
 - Controller in shooter, racer and jets, using a simulated pad.
@@ -62,6 +89,8 @@ Speed with JavaScript compiling switched off and the CPU slowed 2.5×, to imitat
 - **The real Chromebook.** The numbers above only imitate its processor. Its graphics chip is far weaker than the PC's; from GPU timings I expect the games to hold up because the resolution adjusts itself, but that's an estimate.
 - **How it sounds.** Everything plays without errors, but I can't hear it. Volumes and the music may need changing.
 - A physical controller, touch screens, and more than two people in one room.
+- The online best-run tables with a signed-in account. Guests see their own best only.
+- Whether people really do find it harder to put down. That needs your testers.
 
 ## Known limitations
 - These are browser games built to run on a cheap Chromebook, so not literally AAA: no motion capture, voice acting or story.

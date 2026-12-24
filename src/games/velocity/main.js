@@ -276,7 +276,7 @@ async function results(ms) {
     btns = `<button class="go" id="again">AGAIN</button><button class="lnk" id="next">Next track</button><button class="lnk" id="menu">Menu</button>`;
     submitRecord('velocity_' + id, ms).then(() => topRecords('velocity_' + id, 8)).then(rs => { recCache[id] = rs; const el = ov.querySelector('#lb'); if (el) el.innerHTML = rs.map((r, i) => `<span>${i + 1}</span><span class="${r.uid === Account.user?.uid ? 'me' : ''}">${esc(r.name)}</span><span>${fmtT(r.ms)}</span>`).join('') || '<span></span><span>No times yet</span><span></span>'; }).catch(() => {});
   } else {
-    const p = st.pos, won = p === 1; coins = CO[Math.min(5, p - 1)]; xp = Math.round(XP[Math.min(5, p - 1)] * (st.multi ? 1 : L.xp) + st.driftTotal / 25); if (won && !st.multi) daily('velocity', 'racewins');
+    const p = st.multi ? 1 + st.finishers.filter(f => !f.me && f.ms < ms).length : st.pos, won = p === 1; coins = CO[Math.min(5, p - 1)]; xp = Math.round(XP[Math.min(5, p - 1)] * (st.multi ? 1 : L.xp) + st.driftTotal / 25); if (won && !st.multi) daily('velocity', 'racewins');
     Account.update(d => { d.racer.races++; if (won) d.racer.wins = (d.racer.wins || 0) + 1; });
     const V = racingLine(st.track), rows = [{ name: Account.user?.name || 'You', ms, me: true }, ...st.rivals.map(r => ({ name: r.name, ms: r.done ?? ms + Math.max(120, (st.track.finish * st.track.SP - r.s) / Math.max(40, V.v[r.i | 0] * r.k) * 1000) }))].sort((a, b) => a.ms - b.ms);
     title = won ? 'You win' : `${ORD[p]} place`; sub = `${esc(st.track.def.name)} · ${fmtT(ms)}${st.driftTotal ? ` · ${fmt(st.driftTotal)} drift points` : ''}`;
@@ -342,7 +342,7 @@ function showLobby() {
   ov.querySelector('#leave').onclick = () => { leaveRoomIfAny(); showMenu(); };
 }
 function addFinisher(name, ms, me) { if (st.finishers.some(f => f.name === name && f.ms === ms)) return; st.finishers.push({ name, ms, me }); st.finishers.sort((a, b) => a.ms - b.ms); renderRaceResults(); }
-function renderRaceResults() { const el = ov.querySelector('#raceRes'); if (el) el.innerHTML = st.finishers.map((f, i) => `<span>${i + 1}</span><span class="${f.me ? 'me' : ''}">${esc(f.name)}</span><span>${fmtT(f.ms)}</span>`).join(''); }
+function renderRaceResults() { const el = ov.querySelector('#raceRes'); if (!el) return; const mine = st.finishers.findIndex(f => f.me) + 1; if (mine) ov.querySelector('h2').textContent = mine === 1 ? 'You win' : `${ORD[mine] || mine + 'th'} place`; el.innerHTML = st.finishers.map((f, i) => `<span>${i + 1}</span><span class="${f.me ? 'me' : ''}">${esc(f.name)}</span><span>${fmtT(f.ms)}</span>`).join(''); }
 function updateRemoteCars(dt) {
   for (const pl of st.players.values()) {
     if (!pl.p) continue;

@@ -149,8 +149,9 @@ export class Match {
     if (w.id === 'sniper') spread = a.scoped ? moving * 0.02 + (!mv.grounded ? 0.08 : 0) : 0.06 + moving * 0.05;
     const eye = mv.eye();
     const yaw = mv.yaw + (Math.random() - .5) * 2 * spread, pitch = mv.pitch + a.recoil + (Math.random() - .5) * 2 * spread;
-    const dir = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
-    const res = this.trace(a, eye, dir, w.range);
+    let dir = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)], res = this.trace(a, eye, dir, w.range);
+    // near misses on bots bend onto them (never on real players)
+    if (a.help && !res.actor) { const t = this.nearestBot(a, eye, yaw, pitch, 0.075); if (t) { const c = Math.cos(t.p); dir = [-Math.sin(t.y) * c, Math.sin(t.p), -Math.cos(t.y) * c]; res = this.trace(a, eye, dir, w.range); } }
     a.recoil += w.recoil * (0.6 + Math.random() * 0.5);
     if (a.local) this.onLocalShot?.(w);
     const end = res.point;
@@ -266,8 +267,17 @@ export class Match {
     const point = [o[0] + d[0] * maxT, o[1] + d[1] * maxT, o[2] + d[2] * maxT];
     return { point, actor: hitA, head, dist: maxT, n: hitA ? null : wall?.n };
   }
+  // the bot closest to where you're looking, within a cone, that you can actually see
+  nearestBot(a, eye, yaw, pitch, cone) {
+    let best = null, bs = cone;
+    for (const e of this.actors) {
+      if (!e.isBot || e.dead || e.gone || !this.isEnemy(a, e)) continue; const q = e.mover.p, dx = q[0] - eye[0], dz = q[2] - eye[2], dy = q[1] + (e.mover.crouch ? 0.6 : 1.1) * (e.size || 1) - eye[1], d = Math.hypot(dx, dz); if (d < 0.8 || d > 60) continue;
+      const y = Math.atan2(-dx, -dz), p = Math.atan2(dy, d); let g = y - yaw; g -= Math.round(g / 6.28318) * 6.28318; const n = Math.hypot(Math.max(0, Math.abs(g) - 0.34 / d), Math.max(0, Math.abs(p - pitch) - 0.6 / d)); if (n < bs && this.world.los(eye, [q[0], eye[1] + dy, q[2]])) { bs = n; best = { e, y, p, dy: g, dp: p - pitch, off: n, d }; }
+    }
+    return best;
+  }
   applyHit(from, to, w, head, dist) {
-    const X = from.mods, crit = X && Math.random() < X.crit; let dmg = w.dmg * (head ? w.head * (X?.head || 1) : 1) * (from.over > 0 ? 1.35 : 1) * (from.dmgK || 1) * (X ? X.dmg * (crit ? 3 : 1) : 1);
+    const X = from.mods, crit = X && Math.random() < X.crit; let dmg = w.dmg * (head && !(this.run && from.isBot) ? w.head * (X?.head || 1) : 1) * (from.over > 0 ? 1.35 : 1) * (from.dmgK || 1) * (X ? X.dmg * (crit ? 3 : 1) : 1);
     if (w.falloff && !w.pellets && dist > w.falloff[0]) dmg *= w.falloff[1];
     dmg = Math.round(dmg); if (this.run?.have.exec && from.local && to.kind !== 'boss' && to.hp - dmg < to.maxHp * 0.25) dmg = Math.max(dmg, Math.ceil(to.hp));
     if (from.local) this.onLocalHit?.(to, dmg, head, to.hp + to.shield - dmg <= 0);
