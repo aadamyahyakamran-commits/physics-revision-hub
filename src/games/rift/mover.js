@@ -4,8 +4,8 @@ export const MV = {
   grav: 21, jump: 7.4, stepH: 0.62, R: 0.38, H: 1.8, HC: 1.15,
   accel: 62, stop: 52, air: 13, slideV: 11, slideDrag: 6.2, mantle: 2.1,
 };
-// how fast each mode moves. walk: Shift walks quietly instead of sprinting
-export const PACE = { arena: { run: 6.8, sprint: 9.6, crouch: 3.4 }, breach: { run: 6.3, sprint: 6.3, crouch: 3.1, walk: 3.4 }, royale: { run: 6.4, sprint: 9.4, crouch: 3.2 } };
+// how fast each mode moves. tac: no slides, no tiring, and you can lean
+export const PACE = { arena: { run: 6.8, sprint: 9.6, crouch: 3.4 }, breach: { run: 5.0, sprint: 6.9, crouch: 2.5, tac: true }, royale: { run: 6.4, sprint: 9.4, crouch: 3.2 } };
 
 export class Mover {
   constructor(world, pace = PACE.arena) {
@@ -13,10 +13,10 @@ export class Mover {
     this.p = [0, 0, 0]; this.v = [0, 0, 0]; this.yaw = 0; this.pitch = 0;
     this.grounded = false; this.crouch = false; this.slide = 0; this.slideCd = 0; this.sprint = false; this.stam = 1; this.stamT = 0; this.winded = false; this.walking = false;
     this.wall = null; this.jumpHeld = false; this.crouchHeld = false; this.mantle = null; this.fly = 0; this.coyote = 0; this.buf = 0;
-    this.speedMul = 1; this.airT = 0; this.fallV = 0; this.events = []; this.moveYaw = 0; this.eyeH = 1.62; this.noSprint = false;
+    this.speedMul = 1; this.airT = 0; this.fallV = 0; this.events = []; this.moveYaw = 0; this.eyeH = 1.62; this.noSprint = false; this.lean = 0;
   }
   height() { return this.crouch || this.slide > 0 ? MV.HC : MV.H; }
-  eye() { return [this.p[0], this.p[1] + this.eyeH, this.p[2]]; }
+  eye() { const l = this.lean * 0.42; return [this.p[0] + Math.cos(this.yaw) * l, this.p[1] + this.eyeH - Math.abs(l) * 0.16, this.p[2] - Math.sin(this.yaw) * l]; }
   hspeed() { const v = this.v; return Math.sqrt(v[0] * v[0] + v[2] * v[2]); }
   blocked(p, h) { return this.world.overlap6(p[0] - MV.R, p[1], p[2] - MV.R, p[0] + MV.R, p[1] + h, p[2] + MV.R); }
   floor(p) { return this.world.hf ? this.world.ground(p[0], p[2]) : -1e9; }
@@ -30,12 +30,13 @@ export class Mover {
     if (this.fly) { this.soar(dt, wx, wz, wl, jumpHit); this.setEye(dt); return; }
 
     // sprint: needs forward input, stops while you shoot, aim or crouch
-    const want = !!inp.sprint && !P.walk && inp.fwd > 0.3 && amt > 0.5 && !inp.crouch && !this.noSprint; if (this.winded && this.stam > 0.3) this.winded = false;
-    this.sprint = want && !this.winded && this.slide <= 0 && (this.grounded || this.sprint); this.walking = !!(P.walk && inp.sprint);
-    if (this.sprint && this.grounded) { this.stam -= dt / 7; this.stamT = 0.7; if (this.stam <= 0) { this.stam = 0; this.winded = true; } } else { this.stamT -= dt; if (this.stamT <= 0) this.stam = Math.min(1, this.stam + dt / 3.2); }
+    const want = !!inp.sprint && inp.fwd > 0.3 && amt > 0.5 && !inp.crouch && !this.noSprint; if (this.winded && this.stam > 0.3) this.winded = false;
+    this.sprint = want && !this.winded && this.slide <= 0 && (this.grounded || this.sprint);
+    if (P.tac || inp.lean || this.lean) this.leanBy(dt, inp);
+    if (this.sprint && this.grounded && !P.tac) { this.stam -= dt / 7; this.stamT = 0.7; if (this.stam <= 0) { this.stam = 0; this.winded = true; } } else { this.stamT -= dt; if (this.stamT <= 0) this.stam = Math.min(1, this.stam + dt / 3.2); }
 
     // crouch, or slide when you're moving fast
-    if (crouchHit && this.grounded && this.slide <= 0 && this.slideCd <= 0 && !P.walk && this.hspeed() > P.run * this.speedMul * 1.08) {
+    if (crouchHit && this.grounded && this.slide <= 0 && this.slideCd <= 0 && !P.tac && this.hspeed() > P.run * this.speedMul * 1.08) {
       const hs = this.hspeed(), k = Math.max(hs, MV.slideV * Math.min(1, this.speedMul)) / hs; v[0] *= k; v[2] *= k; this.slide = 1.25; this.slideCd = 0.55; this.events.push('slide');
     }
     if (!inp.crouch) { if ((this.crouch || this.slide > 0) && !this.blocked(this.p, MV.H)) { this.crouch = false; this.slide = 0; } } else if (this.slide <= 0) this.crouch = true;
@@ -50,7 +51,7 @@ export class Mover {
       const hs = this.hspeed() || 1, ns = Math.max(0, hs - MV.slideDrag * dt) / hs; v[0] *= ns; v[2] *= ns; v[0] += wx * amt * 5 * dt; v[2] += wz * amt * 5 * dt;
       const n = this.world.hf?.normal(this.p[0], this.p[2]); if (n && n[1] < 0.985) { v[0] += n[0] * 26 * dt; v[2] += n[2] * 26 * dt; if (n[0] * v[0] + n[2] * v[2] > 0) this.slide = Math.max(this.slide, 0.25); }      // downhill keeps going
     } else if (this.grounded) {
-      const sp = (this.crouch ? P.crouch : this.sprint ? P.sprint : this.walking ? P.walk : P.run) * this.speedMul * amt * (this.world.waterY !== undefined && this.p[1] < this.world.waterY - 0.45 ? 0.65 : 1), back = inp.fwd < -0.2 ? 0.88 : 1; let tx = wx * sp * back, tz = wz * sp * back;
+      const sp = (this.crouch ? P.crouch : this.sprint ? P.sprint : P.run) * this.speedMul * amt * (this.world.waterY !== undefined && this.p[1] < this.world.waterY - 0.45 ? 0.65 : 1), back = inp.fwd < -0.2 ? 0.88 : 1; let tx = wx * sp * back, tz = wz * sp * back;
       toward(v, tx, tz, (wl > 0 ? MV.accel : MV.stop) * dt);
     } else if (wl > 0) {      // in the air you steer, but never gain speed
       const hs = this.hspeed(), cap = Math.max(hs, P.run * this.speedMul); v[0] += wx * MV.air * dt; v[2] += wz * MV.air * dt; const ns = this.hspeed(); if (ns > cap) { v[0] *= cap / ns; v[2] *= cap / ns; }
@@ -58,6 +59,9 @@ export class Mover {
     v[1] -= MV.grav * dt; if (v[1] < -42) v[1] = -42; this.fallV = v[1];
     const hs = this.hspeed(); if (hs > 26) { v[0] *= 26 / hs; v[2] *= 26 / hs; }
     this.move(dt, inp, wx, wz, wl); this.setEye(dt);
+  }
+  leanBy(dt, inp) {      // peek round a corner; a wall beside you stops you leaning into it
+    let t = this.sprint || !this.grounded ? 0 : inp.lean || 0; if (t) { const c = Math.cos(this.yaw) * t, s = -Math.sin(this.yaw) * t, h = this.world.ray([this.p[0], this.p[1] + this.eyeH, this.p[2]], [c, 0, s], 0.62); if (h) t *= Math.max(0, (h.t - 0.2) / 0.42); } this.lean += (t - this.lean) * Math.min(1, dt * 11); if (Math.abs(this.lean) < 0.004) this.lean = 0;
   }
   setEye(dt) { const e = this.crouch || this.slide > 0 ? 1.0 : 1.62; this.eyeH += (e - this.eyeH) * Math.min(1, dt * 14); }
 

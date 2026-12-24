@@ -31,6 +31,12 @@ export class BotBrain {
     out.sort((x, y) => x.dist - y.dist);
     return out;
   }
+  open(p, dx, dz, d, now) { if (now < (this.opT || 0) && this.opP === p) return this.opV; this.opT = now + 0.3; this.opP = p; const q = this.a.mover.p; return this.opV = !this.m.world.ray([q[0], q[1] + 0.8, q[2]], [dx / d, 0, dz / d], d) && this.m.world.clearWalk(q, p); }
+  // boards across the way: hit them until they give
+  smash(dt, inp) {
+    const a = this.a, mv = a.mover; this.wallT = (this.wallT || 0) - dt; if (this.wallT <= 0) { this.wallT = 0.16; const h = this.m.world.ray([mv.p[0], mv.p[1] + 1.1, mv.p[2]], [-Math.sin(mv.yaw), 0, -Math.cos(mv.yaw)], 1.25), i = h?.box.panel; this.board = i !== undefined && this.m.walls.P[i].k === 'boards' ? i : -1; }
+    if (!(this.board >= 0) || !this.m.walls.solid(this.board)) return false; inp.fwd = 0; inp.right = 0; inp.jump = inp.crouch = inp.sprint = false; inp.pitch *= 0.8; this.stuckT = 0; this.hitT = (this.hitT || 0) - dt; if (this.hitT <= 0) { this.hitT = rand(0.45, 0.8); this.m.quickMelee(a); } return true;
+  }
   update(dt) {
     const a = this.a, mv = a.mover, inp = this.inp, now = this.m.time;
     if (a.dead) { inp.fwd = inp.right = 0; inp.jump = false; return inp; }
@@ -116,7 +122,8 @@ export class BotBrain {
       this.target = null;
       // navigate
       if (od?.hold) { inp.fwd = inp.right = 0; inp.jump = inp.crouch = false; this.path = null; return inp; }
-      if (od?.use) { inp.fwd = inp.right = 0; inp.jump = false; a.useWant = true; inp.yaw = mv.yaw; return inp; }
+      if (od?.use) { inp.fwd = inp.right = 0; inp.jump = inp.crouch = false; a.useWant = true; if (od.face) { inp.yaw = mv.yaw + wrap(Math.atan2(mv.p[0] - od.face[0], mv.p[2] - od.face[2]) - mv.yaw) * Math.min(1, 9 * dt); inp.pitch *= 0.8; } else inp.yaw = mv.yaw; return inp; }
+      if (this.m.walls && this.smash(dt, inp)) return inp;
       const dest = (this.lastSeen && now - this.lastSeenT < (od ? 2.5 : 6)) ? this.lastSeen : od ? od.p : null;
       if (od && od.key !== this.odKey) { this.odKey = od.key; this.path = null; this.pathCd = Math.random() * 0.3; }
       if (od && od.k !== 'loot' && od.k !== 'box' && dest === od.p && Math.hypot(od.p[0] - mv.p[0], od.p[2] - mv.p[2]) < 1.3) {      // in position: watch the ways in
@@ -125,7 +132,7 @@ export class BotBrain {
       }
       if (od?.p && dest === od.p) {      // the last few metres, or no path from here (a rooftop, say): walk straight at it
         const dx = od.p[0] - mv.p[0], dz = od.p[2] - mv.p[2], d = Math.hypot(dx, dz); this.beeT = (this.beeT || 0) - dt;
-        if ((d < 4.5 && Math.abs(od.p[1] - mv.p[1]) < 1.3) || this.beeT > 0) {
+        if ((d < 4.5 && Math.abs(od.p[1] - mv.p[1]) < 1.3 && (!this.m.walls || d < 0.5 || this.open(od.p, dx, dz, d, now))) || this.beeT > 0) {
           const y = Math.atan2(-dx, -dz) + (this.dodge || 0); inp.yaw = mv.yaw + wrap(y - mv.yaw) * Math.min(1, 12 * dt); inp.pitch *= 0.9; inp.fwd = Math.abs(wrap(y - mv.yaw)) < 0.8 ? 1 : 0; inp.right = 0; inp.crouch = false; inp.sprint = d > 6; inp.jump = this.stuckT > 0.25; if (this.stuckT > 0.7) { this.stuckT = 0; this.dodge = rand(-1.6, 1.6); } else if (this.dodge) this.dodge *= Math.exp(-dt * 1.2); if (a.ammo[w.id] < w.mag * 0.4) a.startReload(); return inp;
         }
       }
@@ -154,8 +161,8 @@ export class BotBrain {
         inp.fwd = off < 0.6 ? 1 : off < 1.2 && d > 2.5 ? 0.6 : 0;      // slow down to turn instead of orbiting the waypoint
         inp.right = 0; inp.sprint = off < 0.4 && !this.m.run;
         inp.crouch = false;
-        inp.jump = (node.p[1] - mv.p[1] > 0.65 && d < 2.6) || (this.d.burst > 0.7 && d > 6 && mv.grounded && Math.random() < 0.01);
-        if (d < 1.25 || (Math.abs(node.p[1] - mv.p[1]) > 2.5 && d < 1.8)) this.pi++;
+        inp.jump = (!node.walk && node.p[1] - mv.p[1] > 0.65 && d < 2.6) || (this.d.burst > 0.7 && d > 6 && mv.grounded && Math.random() < 0.01);
+        if (d < (node.r || (this.m.walls ? 0.85 : 1.25)) || (Math.abs(node.p[1] - mv.p[1]) > 2.5 && d < 1.8)) this.pi++;
       } else { inp.fwd = 0; inp.jump = false; }
       if (a.ammo[w.id] < w.mag * 0.4) a.startReload();
     }

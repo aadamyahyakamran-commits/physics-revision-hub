@@ -7,6 +7,7 @@ import { metroLayout } from './metro.js';
 import { buildBaked } from './bakedmap.js';
 import { decorate } from './decor.js';
 import { OPEN, buildOpen } from './openmap.js';
+import { INDOOR, buildIndoor } from './indoor.js';
 import { setCharLight } from './chars.js';
 
 export const MAP_DEFS = { facility: facilityLayout, reactor: reactorLayout, metro: metroLayout };
@@ -15,6 +16,7 @@ export const MAP_DEFS = { facility: facilityLayout, reactor: reactorLayout, metr
 const built = new Map();
 export function buildMap(id, scene, quality, renderer) {
   const have = built.get(id);
+  if (INDOOR[id]) { if (have) { scene.add(have.group); have.enter(scene); return have; } const o = buildIndoor(id, scene, quality); built.set(id, o); return o; }
   if (OPEN[id]) { if (have) { scene.add(have.group); have.enter(scene); have.def.pads = have.def.pads.filter(p => !p.until); return have; } const o = buildOpen(id, scene, quality); built.set(id, o); return o; }
   setCharLight({ dir: [0.35, 0.85, 0.4], sun: [0.62, 0.58, 0.52], sky: [0.42, 0.45, 0.52], ground: [0.2, 0.19, 0.18], fog: [0.05, 0.06, 0.07], fogD: 0.004 });
   if (have) {

@@ -5,20 +5,20 @@ import * as THREE from 'three';
 import { WEAPONS } from './data.js';
 import { snd } from './fx.js';
 
-export const WIN = 5, HALF = 4, LEN = { buy: 14, live: 95, set: 38, end: 4.5 }, SET = 3.2, CUT = 5.4;
+export const WIN = 5, HALF = 4, LEN = { buy: 22, live: 110, set: 40, end: 4.5 }, SET = 3.2, CUT = 5.4, WORK = { set: SET, cut: CUT, plate: 2.2, board: 1.5, charge: 1.1 };
 export const SHOP = [
   { k: 'Digit1', w: 'hornet', c: 450 }, { k: 'Digit2', w: 'revolver', c: 800 }, { k: 'Digit3', w: 'smg', c: 1600 }, { k: 'Digit4', w: 'shotgun', c: 1500 }, { k: 'Digit5', w: 'burst', c: 2100 },
   { k: 'Digit6', w: 'rifle', c: 2900 }, { k: 'Digit7', w: 'dmr', c: 2600 }, { k: 'Digit8', w: 'lmg', c: 3200 }, { k: 'Digit9', w: 'sniper', c: 4500 }, { k: 'KeyQ', id: 'light', name: 'Light armour', c: 400, sh: 25 }, { k: 'KeyE', id: 'heavy', name: 'Heavy armour', c: 1000, sh: 50 }, { k: 'KeyF', id: 'abil', name: 'Second ability', c: 250 },
 ];
-const GATES = [[-7, 0, 19.7, 7, 4, 20], [-20.3, 0, 20, -20, 4, 24], [20, 0, 20, 20.3, 4, 24], [-12.3, 0, -28.5, -12, 4, -20], [12, 0, -28.5, 12.3, 4, -20], [-6, 0, -20.2, 6, 4, -19.9]];
 const pick = l => l[(Math.random() * l.length) | 0], dist = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]);
 
 export class Breach {
   constructor(m, cb = {}) {
-    Object.assign(this, { m, cb, phase: 'buy', t: LEN.buy + 4, round: 1, atk: 'a', loss: { a: 0, b: 0 }, plan: 'a', core: { s: 'none', by: null, p: null }, won: null, cut: 0, spec: 0 }); m.rules = this; m.limit = WIN; m.score = { a: 0, b: 0 };
+    Object.assign(this, { m, cb, phase: 'buy', t: LEN.buy + 4, round: 1, atk: 'a', loss: { a: 0, b: 0 }, plan: 'a', core: { s: 'none', by: null, p: null }, won: null, cut: 0, spec: 0 }); m.rules = this; m.limit = WIN; m.score = { a: 0, b: 0 }; this.W = m.walls; this.S = m.world.def.sites;
     this.mesh = coreMesh(); this.mesh.visible = false; m.scene.add(this.mesh); for (const a of m.actors) this.seat(a); if (m.isAuthority) this.begin();
   }
-  seat(a) { a.cr = 800; a.primary = 'none'; a.secondary = 'pistol'; a.slot = 2; a.ch = { q: 1, e: 0 }; a.useT = 0; a.refreshGun(); }
+  seat(a) { a.cr = 800; a.primary = 'none'; a.secondary = 'pistol'; a.slot = 2; a.ch = { q: 1, e: 0 }; a.useT = 0; this.kit(a); a.refreshGun(); }
+  kit(a) { const at = this.attacking(a); a.pl = at ? 0 : 2; a.bc = at ? 1 : 0; a.job = null; }      // two steel plates to defend with, one breach charge to attack with
   dispose() { this.m.scene.remove(this.mesh); }
   attacking(a) { return a.team === this.atk; }
   alive(t) { return this.m.actors.filter(a => a.team === t && !a.dead && !a.gone); }
@@ -28,9 +28,9 @@ export class Breach {
   noAbil(a, k) { if (this.phase === 'buy' || !(a.ch?.[k] > 0)) return true; a.ch[k]--; return false; }
   inSite(p) { const S = this.m.world.def.sites; for (const k of ['a', 'b']) { const s = S[k]; if (p[0] > s[0] && p[2] > s[1] && p[0] < s[2] && p[2] < s[3]) return k; } return null; }
   send(k, d = {}) { this.m.net?.send({ t: 'br', k, ...d }); }
-  pack() { return { phase: this.phase, t: +this.t.toFixed(1), round: this.round, atk: this.atk, loss: this.loss, core: this.core, cut: this.cut, act: this.m.actors.map(a => [a.id, a.cr, a.primary, a.secondary, a.dead ? 1 : 0]) }; }
+  pack() { return { phase: this.phase, t: +this.t.toFixed(1), round: this.round, atk: this.atk, loss: this.loss, core: this.core, cut: this.cut, walls: this.W?.pack(), act: this.m.actors.map(a => [a.id, a.cr, a.primary, a.secondary, a.dead ? 1 : 0]) }; }
   left(a) { if (!a.dead) this.killed(a, null); }
-  unpack(d, same) { Object.assign(this, { phase: d.phase, t: d.t, round: d.round, atk: d.atk, loss: d.loss, core: d.core, cut: d.cut }); for (const [id, cr, p, s, dead] of d.act) { const a = this.m.actors.find(x => x.id === id); if (!a) continue; a.cr = cr; if (a.local) { if (!same && this.phase !== 'buy') { a.dead = true; a.hp = 0; } continue; } a.primary = p; a.secondary = s; if (dead) a.dead = true; a.refreshGun(); } if (this.phase === 'buy') this.gates(); this.showCore(); }
+  unpack(d, same) { Object.assign(this, { phase: d.phase, t: d.t, round: d.round, atk: d.atk, loss: d.loss, core: d.core, cut: d.cut }); if (d.walls) this.W?.unpack(d.walls); for (const [id, cr, p, s, dead] of d.act) { const a = this.m.actors.find(x => x.id === id); if (!a) continue; a.cr = cr; if (a.local) { if (!same && this.phase !== 'buy') { a.dead = true; a.hp = 0; } continue; } a.primary = p; a.secondary = s; if (dead) a.dead = true; a.refreshGun(); } if (this.phase === 'buy') this.gates(); this.showCore(); }
 
   // ---------------- rounds
   begin() {      // host: a new round. Sides swap once, at half time
@@ -38,14 +38,14 @@ export class Breach {
     const d = { round: this.round, atk, t: LEN.buy + (this.round === 1 || half ? 5 : 0), by, sc: m.score, loss: half ? { a: 0, b: 0 } : this.loss }; this.send('new', d); this.fresh(d);
   }
   fresh(d) {
-    const m = this.m, half = d.atk !== this.atk || d.round === 1; Object.assign(this, { round: d.round, atk: d.atk, phase: 'buy', t: d.t, won: null, cut: 0, loss: d.loss, orders: new Map() }); m.score = d.sc; this.core = { s: 'held', by: d.by, p: null };
+    const m = this.m, half = d.atk !== this.atk || d.round === 1; Object.assign(this, { round: d.round, atk: d.atk, phase: 'buy', t: d.t, won: null, cut: 0, loss: d.loss, orders: new Map() }); this.W?.reset(true); m.score = d.sc; this.core = { s: 'held', by: d.by, p: null };
     for (const a of m.actors) {
-      if (half) this.seat(a); else if (a.dead) { a.primary = 'none'; a.secondary = 'pistol'; } const sh = a.dead || half ? 0 : a.shield; a.ch = { q: 1, e: 0 }; a.useT = 0; a.cd.q = a.cd.e = 0; a.lastDead = a.dead;
+      if (half) this.seat(a); else if (a.dead) { a.primary = 'none'; a.secondary = 'pistol'; } const sh = a.dead || half ? 0 : a.shield; a.ch = { q: 1, e: 0 }; a.useT = 0; this.kit(a); a.cd.q = a.cd.e = 0; a.lastDead = a.dead;
       if (!m.owns(a)) { a.dead = false; a.snaps.length = 0; a.refreshGun(); continue; } m.respawn(a, true); a.shield = sh; a.slot = a.primary === 'none' ? 2 : 1; a.refreshGun(); m.onSwitch?.(a); if (a.isBot) this.botBuy(a);
     }
     m.projectiles.forEach(p => m.scene.remove(p.mesh)); m.projectiles.length = 0; m.zones.length = 0; this.gates(); this.showCore(); this.cb.round?.(this, half && d.round > 1);
   }
-  gates() { for (const g of GATES) this.m.addBarrier({ min: g.slice(0, 3), max: g.slice(3), mat: 'barrier', gate: true, noclimb: true }, this.t); }
+  gates() { for (const g of this.m.world.def.gates || []) this.m.addBarrier({ min: g.slice(0, 3), max: g.slice(3), mat: 'barrier', gate: true, noclimb: true }, this.t); }
   go(phase, t) { this.phase = phase; this.t = t; if (phase === 'live') { this.m.world.dynamic = this.m.world.dynamic.filter(b => !b.gate); snd.streak(); this.cb.live?.(); } }
   win(team, why) { if (this.phase === 'end' || this.m.over) return; const s = { ...this.m.score }; s[team]++; this.send('win', { team, why, sc: s }); this.over(team, why, s); }
   over(team, why, sc) {
@@ -75,10 +75,21 @@ export class Breach {
   canSet(a) { return this.phase === 'live' && this.core.s === 'held' && this.core.by === a.id && a.mover.grounded && !!this.inSite(a.mover.p); }
   canCut(a) { return this.phase === 'set' && !this.attacking(a) && dist(a.mover.p, this.core.p) < 1.8 && Math.abs(a.mover.p[1] - this.core.p[1]) < 1.6; }
   use(a, dt) {
-    const want = a.local ? a.useWant && !a.wantFire : a.useWant, S = this.canSet(a), C = this.canCut(a); if (!want || !(S || C)) { if (a.useT > 0) { a.useT = 0; if (a.rig.u && a.rig.act === 'use') a.rig.act = null; } return; }
-    if (!a.useT) { a.useT = 1e-4 + (C ? this.cut : 0); this.send('use', { id: a.id }); this.pose(a); if (a.local) snd.ui?.(); } a.useT += dt; a.mover.v[0] = a.mover.v[2] = 0;
+    const want = a.local ? a.useWant && !a.wantFire : a.useWant, J = want || a.local ? this.job(a) : null, S = J?.k === 'set', C = J?.k === 'cut'; if (a.local) this.mine = J; if (!want) a.done = false; if (!want || !J || a.done || (a.useK && a.useT > 0 && a.useK !== J.k + J.i)) { if (a.useT > 0) { a.useT = 0; if (a.rig.u && a.rig.act === 'use') a.rig.act = null; } return; }
+    if (!a.useT) { a.useK = J.k + J.i; a.useT = 1e-4 + (C ? this.cut : 0); this.send('use', { id: a.id }); this.pose(a); if (a.local) snd.ui?.(); } a.useT += dt; a.mover.v[0] = a.mover.v[2] = 0;
+    if (!S && !C) { a.tapT = (a.tapT || 0) - dt; if (a.tapT <= 0) { a.tapT = 0.42; const v = Math.max(0, 1 - dist(this.m.me.mover.p, a.mover.p) / 22); if (v > 0.03) snd.thud(v, a.local ? 0 : this.m.panTo(a.mover.p)); } if (a.useT >= WORK[J.k]) { a.useT = 0; a.done = true; this.finish(a, J); } return; }
     if (S && a.useT >= SET) { const y = a.mover.yaw, p = [a.mover.p[0] - Math.sin(y) * 0.7, a.mover.p[1], a.mover.p[2] - Math.cos(y) * 0.7].map(v => +v.toFixed(2)); a.useT = 0; this.send('set', { id: a.id, p }); this.set(a.id, p); }
     else if (C) { if (a.useT >= CUT / 2 && this.cut < CUT / 2) { this.cut = CUT / 2; this.send('half'); } if (a.useT >= CUT) { a.useT = 0; this.send('cut', { id: a.id }); this.cutDone(a.id); } }
+  }
+  // what F would do right now for this player
+  job(a) {
+    if (a.dead) return null; if (this.canSet(a)) return { k: 'set', i: '' }; if (this.canCut(a)) return { k: 'cut', i: '' }; const W = this.W; if (!W || this.phase === 'end' || !a.mover.grounded || a.reloadT > 0) return null; const h = W.aim(a); if (!h) return null; const p = h.p, up = W.solid(p.i);
+    if (this.attacking(a)) return a.bc > 0 && up && this.phase !== 'buy' && !W.charges.some(c => c.i === p.i) ? { k: 'charge', i: p.i, h } : null;
+    if (p.k === 'soft' && p.s === 'a' && a.pl > 0) return { k: 'plate', i: p.i }; if (p.k === 'boards' && !up && W.clear(p.i)) return { k: 'board', i: p.i }; return null;
+  }
+  finish(a, J) {
+    const W = this.W; if (J.k === 'plate') { a.pl--; W.ask(J.i, 'c'); } else if (J.k === 'board') W.ask(J.i, 'a');
+    else if (J.k === 'charge') { a.bc--; const p = W.P[J.i], ax = p.a === 'x' ? 2 : 0, h = J.h, q = [0, 1, 2].map(k => +(h.o[k] + h.d[k] * h.t).toFixed(2)), side = h.o[ax] > p.c[ax] ? 1 : -1; q[1] = Math.max(p.b[1] + 0.4, Math.min(p.b[4] - 0.3, q[1])); W.stick(J.i, a.id, q, side); this.m.net?.send({ t: 'wall', k: 'chg', i: J.i, id: a.id, p: q, d: side }); a.job = { k: 'wait', t: this.m.time + 2.7 }; }
   }
   pose(a) { if (a.rig.u) import('./chars.js').then(c => c.doAction(a.rig, 'use', 6)); }
   set(id, p) { this.core = { s: 'set', by: id, p }; this.phase = 'set'; this.t = LEN.set; this.cut = 0; this.orders = new Map(); this.showCore(); const a = this.m.actors.find(x => x.id === id); for (const q of this.m.actors) if (q.team === this.atk) q.cr = Math.min(9000, q.cr + 300); if (a) this.m.charge(a, 12); this.cb.set?.(a, this.inSite(p)); snd.streak(); }
@@ -105,8 +116,8 @@ export class Breach {
   }
   // ---------------- what a bot should be doing: { p, key, use }
   order(a) {
-    const m = this.m, C = this.core, p = a.mover.p, S = m.world.def.sites, O = this.orders ||= new Map(); if (this.phase === 'buy' || this.phase === 'end') return { hold: true, key: 'wait' + this.round };
-    const spot = (k, x0, z0, x1, z1) => { let o = O.get(a.id); if (!o || o.key !== k) { const n = m.world.randomNode(q => q.p[0] > x0 && q.p[0] < x1 && q.p[2] > z0 && q.p[2] < z1 && q.p[1] < 1); O.set(a.id, o = { key: k, p: n.p }); } return o; }, site = k => spot('site' + k, ...S[k]);
+    const m = this.m, C = this.core, p = a.mover.p, S = m.world.def.sites, O = this.orders ||= new Map(); if (this.phase === 'end') return { hold: true, key: 'wait' + this.round }; if (this.phase === 'buy') return this.prep(a) || { hold: true, key: 'wait' + this.round };
+    const spot = (k, x0, z0, x1, z1) => { let o = O.get(a.id); if (!o || o.key !== k) { const n = m.world.randomNode(q => q.p[0] > x0 && q.p[0] < x1 && q.p[2] > z0 && q.p[2] < z1 && q.p[1] < 1.2); O.set(a.id, o = { key: k, p: n.p }); } return o; }, site = k => spot('site' + k, ...S[k]);
     if (C.s === 'set' || C.s === 'cut') {
       if (this.attacking(a)) return spot('guard', C.p[0] - 9, C.p[2] - 9, C.p[0] + 9, C.p[2] + 9); const near = m.actors.filter(x => x.isBot && !x.dead && !this.attacking(x)).sort((x, y) => dist(x.mover.p, C.p) - dist(y.mover.p, C.p))[0];
       if (this.canCut(a) && !m.actors.some(x => x !== a && x.useT > 0 && !this.attacking(x))) return { use: true, key: 'cut', p: C.p }; return near === a ? { p: C.p, key: 'cutgo' } : spot('retake', C.p[0] - 7, C.p[2] - 7, C.p[0] + 7, C.p[2] + 7);
@@ -114,9 +125,21 @@ export class Breach {
     if (this.attacking(a)) {
       if (C.s === 'held' && C.by === a.id) return this.canSet(a) && this.inSite(p) === this.plan && dist(p, site(this.plan).p) < 3.5 ? { use: true, key: 'set', p } : site(this.plan);
       if (C.s === 'down') { const near = m.actors.filter(x => x.isBot && !x.dead && this.attacking(x)).sort((x, y) => dist(x.mover.p, C.p) - dist(y.mover.p, C.p))[0]; if (near === a) return { p: C.p, key: 'fetch' + C.p[0] }; }
-      const i = m.actors.indexOf(a); return i % 5 === 4 ? spot('lurk', -5, -10, 5, 6) : site(this.plan);
+      const i = m.actors.indexOf(a), B = this.blowIn(a); if (B) return B; return i % 5 === 4 && this.t > 45 ? spot('lurk', ...(m.world.def.mid || [-5, -10, 5, 6])) : site(this.plan);
     }
-    const i = m.actors.filter(x => x.team === a.team).indexOf(a), k = i % 5; return k === 4 ? spot('mid', -5, -19, 5, -8) : site(k < 2 ? 'a' : 'b');
+    const i = m.actors.filter(x => x.team === a.team).indexOf(a), k = i % 5; return k === 4 ? spot('mid', ...(m.world.def.mid || [-5, -19, 5, -8])) : site(k < 2 ? 'a' : 'b');
+  }
+  // soft walls round a site, nearest first, with a standing spot on each side
+  soft(k) { const s = this.S[k], c = [(s[0] + s[2]) / 2, 0, (s[1] + s[3]) / 2]; return (this.softs ||= {})[k] ||= this.W.P.filter(p => p.k === 'soft').map(p => { const [u, v] = p.n.map(j => this.m.world.nodes[j].p), i = dist(u, c) < dist(v, c); return { p, d: dist(p.c, c), inn: i ? u : v, out: i ? v : u }; }).sort((x, y) => x.d - y.d).slice(0, 5); }
+  work(a, k, spot, i, key) { const p = this.W.P[i], d = Math.hypot(a.mover.p[0] - spot[0], a.mover.p[2] - spot[2]); if (d < 1.1) return { use: true, key: key + 'u', face: p.c, p: spot }; return { p: spot, key }; }
+  prep(a) {      // defenders put plates up round their site before the attackers get in
+    if (!this.W || this.attacking(a) || !(a.pl > 0) || this.t > (this.round === 1 ? 24 : 20)) return null; const i = this.m.actors.filter(x => x.team === a.team).indexOf(a), k = i % 5 < 2 ? 'a' : 'b', l = this.soft(k), n = i % 5 < 2 ? i % 5 : (i % 5) - 2; if (n > 1) return null;
+    const t = l[n * 2 + (2 - a.pl)]; if (!t || t.p.s !== 'a') { if (a.pl > 0 && t) a.pl--; return null; } return this.work(a, 'plate', t.inn, t.p.i, 'plate' + t.p.i);
+  }
+  blowIn(a) {      // some attackers make their own way in
+    if (!this.W) return null; const m = this.m; if (a.job?.k === 'wait') { if (m.time < a.job.t) return { p: a.job.p || a.mover.p, key: 'clear' }; a.job = { k: 'done' }; } if (a.job?.k === 'done' || !(a.bc > 0) || this.t < 25) return null;
+    if (!a.job) { const l = this.soft(this.plan).filter(q => this.W.solid(q.p.i) && !m.actors.some(x => x !== a && x.job?.i === q.p.i)); a.job = Math.random() < 0.55 && l.length ? { k: 'blow', i: l[(Math.random() * Math.min(3, l.length)) | 0].p.i } : { k: 'done' }; if (a.job.k === 'done') return null; }
+    const q = this.soft(this.plan).find(x => x.p.i === a.job.i); if (!q || !this.W.solid(a.job.i)) { a.job = { k: 'done' }; return null; } return this.work(a, 'charge', q.out, a.job.i, 'blow' + a.job.i);
   }
   clk() { return [this.phase, +this.t.toFixed(1)]; }
   setClk(c) { if (c[0] === 'live' && this.phase === 'buy') this.go('live', c[1]); if (c[0] === this.phase && Math.abs(this.t - c[1]) > 0.4) this.t = c[1]; }

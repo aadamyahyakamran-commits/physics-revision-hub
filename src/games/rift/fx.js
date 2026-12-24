@@ -61,6 +61,9 @@ export const snd = {
   jump() { play('whoosh', { vol: 0.12, rate: 1.4, wet: 0 }); },
   land() { play('land', { vol: 0.4, rate: rv(0.08) }); },
   slide() { play('slide', { vol: 0.35 }); },
+  crash(v, pan, k) { play('boom', { vol: 0.42 * v, rate: k === 'soft' ? 1.7 : 2.3, pan, wet: 0.3 }); play('slide', { vol: 0.7 * v, rate: 0.8, pan, wet: 0.2 }); play('land', { vol: 0.8 * v, rate: k === 'soft' ? 0.8 : 1.7, pan }); },
+  clank(v, pan, big) { play('bolt', { vol: 0.8 * v, rate: big ? 0.55 : 1.1, pan, wet: 0.25 }); play('magin', { vol: 0.8 * v, rate: big ? 0.6 : 0.9, pan, at: 0.09, wet: 0.2 }); },
+  thud(v, pan) { play('land', { vol: 0.7 * v, rate: 1.5 + Math.random() * 0.3, pan, wet: 0.15 }); },
   reload(t = 2) { play('magout', { vol: 0.5, at: t * 0.14 }); play('magin', { vol: 0.6, at: t * 0.62 }); play('bolt', { vol: 0.45, at: t * 0.8 }); },
   ability() { play('ability', { vol: 0.4, wet: 0.3 }); },
   boom(vol = 1, pan = 0) { play('boom', { vol: 0.8 * vol, rate: rv(0.06), pan, wet: 0.35 }); },
@@ -190,10 +193,11 @@ export class FX {
     const rq = new THREE.Quaternion().setFromAxisAngle(this._z, Math.random() * 6.28); this._q.multiply(rq);
     const sc = 0.07 + Math.random() * 0.03;
     this._m.compose(this._v.set(p[0] + n[0] * 0.004, p[1] + n[1] * 0.004, p[2] + n[2] * 0.004), this._q, new THREE.Vector3(sc, sc, sc));
-    this.decals.setMatrixAt(i, this._m);
+    this.decals.setMatrixAt(i, this._m); this.dp ||= new Float32Array(this.MAXD * 3); this.dp.set(p, i * 3);
     this.decals.count = Math.max(this.decals.count, i + 1);
     this.decals.instanceMatrix.needsUpdate = true;
   }
+  wipe(b) { if (!this.dp) return; const z = new THREE.Matrix4().makeScale(0, 0, 0); for (let i = 0; i < this.decals.count; i++) { const o = i * 3, d = this.dp; if (d[o] > b[0] - 0.05 && d[o] < b[3] + 0.05 && d[o + 1] > b[1] && d[o + 1] < b[4] && d[o + 2] > b[2] - 0.05 && d[o + 2] < b[5] + 0.05) this.decals.setMatrixAt(i, z); } this.decals.instanceMatrix.needsUpdate = true; }      // holes in a wall that's gone
   blood(p) { this.spark(p, 12, [1, 0.92, 0.6], 5, 0.3); }      // a clean pop of light, no blood
   flash(obj3d) {
     let f = obj3d.userData.fl;
@@ -230,7 +234,7 @@ export class FX {
   }
   wall(bx, life) {
     const sx = bx.max[0] - bx.min[0], sy = bx.max[1] - bx.min[1], sz = bx.max[2] - bx.min[2];
-    const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), new THREE.MeshStandardMaterial({ color: 0x36dcff, emissive: 0x0f6a85, transparent: true, opacity: 0.7, roughness: 0.2 }));
+    const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), bx.gate ? new THREE.MeshBasicMaterial({ color: 0x9fdcff, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide }) : new THREE.MeshStandardMaterial({ color: 0x36dcff, emissive: 0x0f6a85, transparent: true, opacity: 0.7, roughness: 0.2 }));
     m.position.set((bx.min[0] + bx.max[0]) / 2, (bx.min[1] + bx.max[1]) / 2, (bx.min[2] + bx.max[2]) / 2);
     this.scene.add(m);
     this.items.push({ obj: m, t: 0, life, dispose: true, rise: sy });

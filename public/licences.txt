@@ -6,6 +6,6 @@ Stockfish (GPL v3) - https://github.com/official-stockfish/Stockfish
   The Stockfish engine is used unmodified as a WebAssembly build (stockfish.js / lichess build).
   Its source code is available at the link above under the GNU General Public License v3.
 Firebase JS SDK (Apache 2.0) - https://github.com/firebase/firebase-js-sdk
-Fonts: Chakra Petch, Inter, and in artwork Audiowide, Exo 2, Krona One, Michroma, Orbitron, Righteous, Russo One, Saira, Teko (SIL Open Font License)
+Fonts: Chakra Petch, Inter, and in artwork Audiowide, Exo 2, Krona One, Michroma, Orbitron, Righteous, Russo One, Saira, Saira Condensed, Teko (SIL Open Font License)
 Skies and surface textures: Poly Haven (CC0) - https://polyhaven.com
 Character bodies and animation clips: Quaternius, Universal Base Characters and Universal Animation Library 1 and 2 (CC0) - https://quaternius.com

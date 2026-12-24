@@ -143,6 +143,18 @@ function redDot(sight, big) {
   sight.add(dot, ring);
 }
 
+// scratches, smudges and fine grain on the gun and hands, plus a gunmetal look for the indoor maps
+export const GRIT = { value: 0 }; const WEAR = { value: null };
+function worn(m, k = 1) {
+  if (!WEAR.value) { const t = WEAR.value = new THREE.TextureLoader().load(new URL('../rift/wear.webp', location.href).href); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; } const was = m.onBeforeCompile;
+  m.onBeforeCompile = (s, r) => {
+    was?.call(m, s, r); s.uniforms.uGrit = GRIT; s.uniforms.uWear = WEAR; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vOp, vOn;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvOp = position; vOn = normal;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vOp, vOn; uniform float uGrit; uniform sampler2D uWear; vec3 wearT; vec3 wear(){ vec3 a = abs(vOn), p = vOp * 5.5; return a.x > a.y && a.x > a.z ? texture2D(uWear, p.zy).rgb : a.y > a.z ? texture2D(uWear, p.xz).rgb : texture2D(uWear, p.xy).rgb; }')
+      .replace('#include <color_fragment>', `#include <color_fragment>\nwearT = wear(); { float l = dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15)); diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(l), diffuseColor.rgb, 0.16) * ${k.toFixed(2)} + ${k < 0.4 ? '0.028' : '0.012'}, uGrit * 0.94); diffuseColor.rgb *= 0.62 + wearT.r * 0.76; }`)
+      .replace('float metalnessFactor = vSurf.y;', 'float metalnessFactor = vSurf.y;\nroughnessFactor = clamp(roughnessFactor + (wearT.g - 0.5) * 0.75, 0.08, 1.0); metalnessFactor = clamp(metalnessFactor + uGrit * 0.25 * step(0.15, metalnessFactor), 0.0, 1.0);')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n{ vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx); float hx = dFdx(wearT.b), hy = dFdy(wearT.b), dt = dot(sx, r1); normal = normalize(abs(dt) * normal - sign(dt) * (hx * r1 + hy * r2) * 0.00035); }');
+  }; const key = m.customProgramCacheKey?.() || ''; m.customProgramCacheKey = () => key + 'worn' + k; return m;
+}
 const FPSURF = { GunBody: [0.36, 0.55, 1], GunMetal: [0.28, 0.92, 1], GunGrip: [0.72, 0, 0.8] };
 const fpGeo = new Map(); let fpMat = null;
 function compactFP(g, type, skinned) {
@@ -158,7 +170,7 @@ function compactFP(g, type, skinned) {
     (im ? mg : body).push({ geometry: o.geometry, matrix: M, surf: () => sf }); drop.push(o);
   });
   if (!fpGeo.has(key)) fpGeo.set(key, { body: mergeParts(body), mag: mg.length ? mergeParts(mg) : null });
-  const c = fpGeo.get(key); if (!fpMat) { fpMat = mergedMaterial(0); fpMat.envMapIntensity = 1.2; }
+  const c = fpGeo.get(key); if (!fpMat) { fpMat = worn(mergedMaterial(0), 0.62); fpMat.envMapIntensity = 1.2; }
   for (const o of drop) { if (o === mag || o.children.length) { o.geometry = EMPTY; } else o.removeFromParent(); }
   const a = new THREE.Mesh(c.body, fpMat); a.frustumCulled = false; g.add(a);
   if (c.mag) { const b = new THREE.Mesh(c.mag, fpMat); b.frustumCulled = false; mag.add(b); }
@@ -337,7 +349,7 @@ export function makeFPRig(agent, team) {
       mats[c.name] = c;
     }
   });
-  const handMat = mergedMaterial(0); handMat.envMapIntensity = 1.1;
+  const handMat = worn(mergedMaterial(0), 0.17); handMat.envMapIntensity = 1.1;
   const part = (name, mirror) => {
     const o = armsGLTF.scene.getObjectByName(name).clone(true);
     o.position.set(0, 0, 0); o.rotation.set(0, 0, 0); o.scale.set(1, 1, 1); o.updateMatrixWorld(true);

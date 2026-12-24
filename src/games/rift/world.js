@@ -23,6 +23,7 @@ export class World {
     this.start = new Int32Array(lists.length + 1); this.items = new Int32Array(lists.reduce((k, l) => k + l.length, 0));
     let k = 0; lists.forEach((l, i) => { this.start[i] = k; for (const v of l) this.items[k++] = v; }); this.start[lists.length] = k;
     this.glass = new Uint8Array(n); boxes.forEach((b, i) => { if (b.mat === 'glass') this.glass[i] = 1; });
+    this.off = new Uint8Array(n); this.panel = []; boxes.forEach((b, i) => { if (b.panel !== undefined) this.panel[b.panel] = i; });      // panels can be switched off when they break
     this.stamp = new Uint32Array(n); this.q = 0;
   }
   overlaps(min, max) { return this.overlap6(min[0], min[1], min[2], max[0], max[1], max[2]); }
@@ -34,7 +35,7 @@ export class World {
       const g = cz * gw + cx;
       for (let k = start[g], e = start[g + 1]; k < e; k++) {
         const o = items[k] * 6;
-        if (y0 < bb[o + 4] && y1 > bb[o + 1] && x0 < bb[o + 3] && x1 > bb[o] && z0 < bb[o + 5] && z1 > bb[o + 2]) return this.static[items[k]];
+        if (y0 < bb[o + 4] && y1 > bb[o + 1] && x0 < bb[o + 3] && x1 > bb[o] && z0 < bb[o + 5] && z1 > bb[o + 2] && !this.off[items[k]]) return this.static[items[k]];
       }
     }
     for (const b of this.dynamic) if (x0 < b.max[0] && x1 > b.min[0] && y0 < b.max[1] && y1 > b.min[1] && z0 < b.max[2] && z1 > b.min[2]) return b;
@@ -68,7 +69,7 @@ export class World {
           if (ix) { u = (bb[b] - ox) * ix; v = (bb[b + 3] - ox) * ix; if (u > v) { const w = u; u = v; v = w; } if (u > a0) { a0 = u; ax = 0; } if (v < a1) a1 = v; if (a0 > a1) continue; } else if (ox < bb[b] || ox > bb[b + 3]) continue;
           if (iz) { u = (bb[b + 2] - oz) * iz; v = (bb[b + 5] - oz) * iz; if (u > v) { const w = u; u = v; v = w; } if (u > a0) { a0 = u; ax = 2; } if (v < a1) a1 = v; if (a0 > a1) continue; } else if (oz < bb[b + 2] || oz > bb[b + 5]) continue;
           if (iy) { u = (bb[b + 1] - oy) * iy; v = (bb[b + 4] - oy) * iy; if (u > v) { const w = u; u = v; v = w; } if (u > a0) { a0 = u; ax = 1; } if (v < a1) a1 = v; if (a0 > a1) continue; } else if (oy < bb[b + 1] || oy > bb[b + 4]) continue;
-          if (ax >= 0 && a0 < bt) { bt = a0; bi = i; bax = ax; }
+          if (ax >= 0 && a0 < bt && !this.off[i]) { bt = a0; bi = i; bax = ax; }
         }
         const tn = nx < nz ? nx : nz;
         if (tn > t1 || bt <= tn) break;
@@ -117,13 +118,13 @@ export class World {
   // the island ships with its walking map: a grid of cells with the neighbours you can reach, plus door and stair points
   ground(x, z) { const h = this.hf.at(x, z), w = this.waterY - 0.95; return h > w ? h : w; }      // deep water is waded, never swum
   loadNav(m) {
-    if (this.def.navCache) { Object.assign(this, this.def.navCache); return this.nodes; } const { n, g: G, x, l } = m, b = Uint8Array.from(atob(m.m), c => c.charCodeAt(0)), half = this.hf.half, id = new Int32Array(n * n).fill(-1), nodes = [], D = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]], g = new Map();
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (b[j * n + i]) { const X = -half + (i + 0.5) * G, Z = -half + (j + 0.5) * G; id[j * n + i] = nodes.length; nodes.push({ p: [X, this.hf.at(X, Z), Z], n: [] }); }
+    if (this.def.navCache) { Object.assign(this, this.def.navCache); return this.nodes; } const { n, g: G, x, l } = m, b = Uint8Array.from(atob(m.m), c => c.charCodeAt(0)), half = m.half ?? this.hf.half, at = (X, Z) => this.hf ? this.hf.at(X, Z) : 0, id = new Int32Array(n * n).fill(-1), nodes = [], D = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]], g = new Map();
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (b[j * n + i]) { const X = -half + (i + 0.5) * G, Z = -half + (j + 0.5) * G; id[j * n + i] = nodes.length; nodes.push({ p: [X, at(X, Z), Z], n: [] }); }
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const v = b[j * n + i], a = id[j * n + i]; if (a < 0) continue; for (let k = 0; k < 8; k++) if (v >> k & 1) { const q = id[(j + D[k][1]) * n + i + D[k][0]]; if (q >= 0) nodes[a].n.push({ j: q, c: (k & 1 ? 1.4142 : 1) * G, jump: false }); } }
-    const base = nodes.length, dist = (a, c) => Math.hypot(a[0] - c[0], (a[1] - c[1]) * 2, a[2] - c[2]), join = (a, c) => { const w = dist(nodes[a].p, nodes[c].p); nodes[a].n.push({ j: c, c: w }); nodes[c].n.push({ j: a, c: w }); }; for (const p of x) nodes.push({ p, n: [] }); for (const [a, c] of l) join(base + a, base + c);
+    const base = nodes.length, dist = (a, c) => Math.hypot(a[0] - c[0], (a[1] - c[1]) * 2, a[2] - c[2]), join = (a, c) => { const w = dist(nodes[a].p, nodes[c].p); nodes[a].n.push({ j: c, c: w }); nodes[c].n.push({ j: a, c: w }); }; const T = this.hf ? 0 : 0.5; for (const p of x) nodes.push({ p, n: [], r: T, walk: true }); for (const [a, c] of l) join(base + a, base + c);
     const kf = p => `${Math.round(p[0] / G)},${Math.round(p[2] / G)}`; nodes.forEach((q, i) => { const k = kf(q.p); if (!g.has(k)) g.set(k, []); g.get(k).push(i); });
-    for (let i = base; i < nodes.length; i++) { const p = nodes[i].p, near = []; if (Math.abs(p[1] - this.hf.at(p[0], p[2])) > 0.7) continue; const cx = Math.round(p[0] / G), cz = Math.round(p[2] / G); for (let a = -2; a <= 2; a++) for (let c = -2; c <= 2; c++) for (const q of g.get(`${cx + a},${cz + c}`) || []) if (q < base && this.clearWalk(p, nodes[q].p)) near.push(q); near.sort((a, c) => dist(nodes[a].p, p) - dist(nodes[c].p, p)); for (const q of near.slice(0, 4)) join(i, q); }
-    this.nodes = nodes; this.navGrid = g; this.navS = G; this.def.navCache = { nodes, navGrid: g, navS: G }; return nodes;
+    const flagged = x.some(p => p[3]); for (let i = base; i < nodes.length; i++) { if (flagged && !x[i - base][3]) continue; const p = nodes[i].p, near = []; if (Math.abs(p[1] - at(p[0], p[2])) > 0.7) continue; const cx = Math.round(p[0] / G), cz = Math.round(p[2] / G); for (let a = -2; a <= 2; a++) for (let c = -2; c <= 2; c++) for (const q of g.get(`${cx + a},${cz + c}`) || []) if (q < base && this.clearWalk(p, nodes[q].p)) near.push(q); near.sort((a, c) => dist(nodes[a].p, p) - dist(nodes[c].p, p)); for (const q of near.slice(0, 4)) join(i, q); }
+    this.navBase = base; this.nodes = nodes; this.navGrid = g; this.navS = G; this.def.navCache = { nodes, navGrid: g, navS: G, navBase: base }; return nodes;
   }
   clearWalk(a, b) { const L = Math.hypot(b[0] - a[0], b[2] - a[2]), n = Math.ceil(L / 0.5); for (let i = 1; i < n; i++) { const t = i / n, x = a[0] + (b[0] - a[0]) * t, z = a[2] + (b[2] - a[2]) * t, y = Math.max(a[1] + (b[1] - a[1]) * t, this.hf ? this.hf.at(x, z) : -99); if (this.overlap6(x - 0.4, y + 0.66, z - 0.4, x + 0.4, y + 1.7, z + 0.4)) return false; } return true; }
   buildNav() {
@@ -197,9 +198,14 @@ export class World {
     }
     return best;
   }
+  // indoors the closest point can be behind a wall: take the closest one you can walk straight to
+  nearClear(p) {
+    const S = this.navS, cx = Math.round(p[0] / S), cz = Math.round(p[2] / S), l = []; for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) for (const i of this.navGrid.get(`${cx + x},${cz + z}`) || []) { const q = this.nodes[i].p, d = (q[0] - p[0]) ** 2 + ((q[1] - p[1]) * 1.6) ** 2 + (q[2] - p[2]) ** 2; if (d < 14 && this.nodes[i].n.length) l.push([d, i]); }
+    l.sort((a, b) => a[0] - b[0]); for (let k = 0; k < l.length && k < 14; k++) { const q = this.nodes[l[k][1]].p, h = [q[0] - p[0], 0, q[2] - p[2]], L = Math.hypot(h[0], h[2]); if (L < 0.3 || !this.ray([p[0], p[1] + 0.9, p[2]], [h[0] / L, 0, h[2] / L], L)) return l[k][1]; } for (let k = 0; k < l.length && k < 14; k++) { const q = this.nodes[l[k][1]].p, h = [q[0] - p[0], 0, q[2] - p[2]], L = Math.hypot(h[0], h[2]) || 1; if (!this.ray([p[0], p[1] + 1.5, p[2]], [h[0] / L, 0, h[2] / L], L)) return l[k][1]; } return l.length ? l[0][1] : this.nearestNode(this.nodes, p, 12);
+  }
   path(from, to) {
     const nodes = this.nodes;
-    const a = this.nearestNode(nodes, from), b = this.nearestNode(nodes, to, 12);
+    const near = this.def.indoor ? p => this.nearClear(p) : null, a = near ? near(from) : this.nearestNode(nodes, from), b = near ? near(to) : this.nearestNode(nodes, to, 12);
     if (a < 0 || b < 0) return null;
     const N = nodes.length;
     const g = this._g ||= new Float32Array(N), came = this._came ||= new Int32Array(N), stamp = this._stamp ||= new Uint32Array(N);
@@ -211,7 +217,7 @@ export class World {
     const push = (f, i) => { if (hn >= 16383) return; let k = hn++; while (k > 0) { const q = (k - 1) >> 1; if (HF[q] <= f) break; HF[k] = HF[q]; HI[k] = HI[q]; k = q; } HF[k] = f; HI[k] = i; };
     stamp[a] = run; g[a] = 0; came[a] = -1; push(h(a), a);
     let iter = 0;
-    while (hn && iter++ < 3000) {
+    while (hn && iter++ < 5000) {
       const f = HF[0], cur = HI[0], lf = HF[--hn], li = HI[hn];
       if (hn) { let k = 0; for (;;) { let l = 2 * k + 1; if (l >= hn) break; if (l + 1 < hn && HF[l + 1] < HF[l]) l++; if (HF[l] >= lf) break; HF[k] = HF[l]; HI[k] = HI[l]; k = l; } HF[k] = lf; HI[k] = li; }
       if (f - h(cur) > g[cur] + 1e-3) continue;

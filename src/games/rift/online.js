@@ -11,7 +11,7 @@ import { MAPS } from './data.js';
 const QS = new URLSearchParams(location.search);
 const TEST = (QS.get('server') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10), SERVERS = 6;
 // one set of servers per kind of match
-export const QUEUE = { arena: { base: 'ARENA', seats: 8, humans: 10 }, breach: { base: 'BREACH', seats: 10, humans: 10, mode: 'breach', map: 'terrace' }, royale: { base: 'ROYALE', seats: 16, humans: 14, mode: 'royale', map: 'island' } };
+export const QUEUE = { arena: { base: 'ARENA', seats: 8, humans: 10 }, breach: { base: 'BREACH', seats: 10, humans: 10, mode: 'breach' }, royale: { base: 'ROYALE', seats: 16, humans: 14, mode: 'royale' } };
 const baseOf = q => TEST ? TEST + q[0].toUpperCase() : QUEUE[q].base;
 export const PID = 'p' + Math.random().toString(36).slice(2, 10);
 export const BREAK = 14, AWAY = 45;
@@ -33,7 +33,7 @@ export function createOnline({ G, entry, start, ui }) {
   let timer = 0, sweep = 0;
   const m = () => G.match, humans = () => m()?.actors.filter(a => !a.isBot) || [];
   const teamMode = () => O.cfg?.mode === 'tdm' || O.cfg?.mode === 'breach', Qu = () => QUEUE[O.q];
-  const ARENA = MAPS.filter(x => x.id !== 'island');
+  const ARENA = MAPS.filter(x => !x.only), FOR = mode => MAPS.filter(x => x.for === mode || x.only === mode);
   const send = x => O.room?.send(x), rid = new Map();
 
   function wire(room) {
@@ -58,7 +58,7 @@ export function createOnline({ G, entry, start, ui }) {
         const r = await tryServer(BASE + i); if (!O.on) { O.room?.close(); O.room = null; return false; }
         if (r === 'full') break; if (r === 'taken') { await wait(250 + Math.random() * 400); continue; }
         if (r === 'in') { G.room = O.room; send({ t: 'pjoin', hostOnly: true, r: entry(PID, null), mid: '' }); clearTimeout(timer); timer = setTimeout(() => { if (O.on && !G.match) { O.room?.close(); O.room = null; O.on = false; ui.lost('That server didn\'t answer. Try again.'); } }, 9000); return true; }
-        if (r === 'host') { G.room = O.room; round(O.first || (Qu().mode ? Qu() : { mode: 'tdm', map: Math.random() < 0.5 ? 'terrace' : pick(ARENA).id })); return true; }
+        if (r === 'host') { G.room = O.room; round(O.first || (Qu().mode ? { mode: Qu().mode, map: pick(FOR(Qu().mode)).id } : { mode: 'tdm', map: Math.random() < 0.5 ? 'terrace' : pick(ARENA).id })); return true; }
         break;
       }
       O.on = false; ui.offline(); return false;
@@ -78,7 +78,7 @@ export function createOnline({ G, entry, start, ui }) {
     if (O.room) send({ t: 'start', cfg: O.cfg, roster, mid: O.mid }); start(O.cfg, roster, true);
   }
   const packed = a => ({ id: a.id, name: a.name, team: a.team, isBot: a.isBot, agent: a.agent.id, primary: a.primary, secondary: a.secondary, melee: a.meleeW, skins: a.skins, rp: a.rp || 0, k: a.kills, d: a.deaths, hs: a.headshots, dmg: a.damage, gg: a.gg });
-  function sync(pid) { const g = m(); if (!g) return; tell(pid, { t: 'sync', mid: O.mid, cfg: O.cfg, roster: g.actors.map(packed), score: g.score, time: +g.time.toFixed(1), over: g.over, rules: g.rules?.pack?.(), votes: O.votes && { opts: O.votes.opts, left: left() } }); }
+  function sync(pid) { const g = m(); if (!g) return; tell(pid, { t: 'sync', mid: O.mid, cfg: O.cfg, roster: g.actors.map(packed), score: g.score, time: +g.time.toFixed(1), over: g.over, rules: g.rules?.pack?.(), walls: g.rules ? undefined : g.walls?.pack(), votes: O.votes && { opts: O.votes.opts, left: left() } }); }
   function admit(r) {
     const g = m(); if (!g || !r?.id) return; r.name = String(r.name || 'Guest').slice(0, 18);
     const SEATS = Qu().seats; if (!g.actors.some(a => a.id === r.id)) {
@@ -102,7 +102,7 @@ export function createOnline({ G, entry, start, ui }) {
 
   // ---------------- between matches: everyone votes on what's next
   const left = () => O.votes ? Math.max(0, (O.votes.until - performance.now()) / 1000) : 0;
-  function options() { if (Qu().mode) return [{ mode: Qu().mode, map: Qu().map }]; const cur = O.cfg, all = []; for (const mode of ['tdm', 'gun', 'ffa']) for (const mp of ARENA) if (mp.id !== cur.map) all.push({ mode, map: mp.id }); const o = [pick(all.filter(x => x.mode === 'tdm'))]; while (o.length < 3) { const x = pick(all); if (!o.some(y => y.mode === x.mode)) o.push(x); } return o.sort(() => Math.random() - 0.5); }
+  function options() { if (Qu().mode) return FOR(Qu().mode).slice(0, 3).map(x => ({ mode: Qu().mode, map: x.id })); const cur = O.cfg, all = []; for (const mode of ['tdm', 'gun', 'ffa']) for (const mp of ARENA) if (mp.id !== cur.map) all.push({ mode, map: mp.id }); const o = [pick(all.filter(x => x.mode === 'tdm'))]; while (o.length < 3) { const x = pick(all); if (!o.some(y => y.mode === x.mode)) o.push(x); } return o.sort(() => Math.random() - 0.5); }
   function openVote(opts, secs) { O.votes = { opts, by: new Map(), c: opts.map(() => 0), until: performance.now() + secs * 1000, mine: -1 }; clearTimeout(timer); if (O.host) timer = setTimeout(nextRound, secs * 1000); }
   function ended() { if (!O.host) return; const opts = options(); openVote(opts, BREAK); send({ t: 'voting', opts, left: BREAK }); ui.votes(); }
   function vote(i) { if (!O.votes) return; O.votes.mine = i; if (O.host) count(PID, i); else send({ t: 'vote', hostOnly: true, id: PID, i }); ui.votes(); }
@@ -135,7 +135,7 @@ export function createOnline({ G, entry, start, ui }) {
       case 'pjoin': if (O.host) admit(x.r); return;
       case 'sync': {
         if (O.host) return; clearTimeout(timer); O.hostId = x.from; O.cfg = x.cfg; const same = g && O.mid === x.mid; O.mid = x.mid;
-        if (!same) { start({ ...x.cfg, rules: x.rules }, x.roster, false); } else if (x.rules) g.rules?.unpack?.(x.rules, true);
+        if (!same) { start({ ...x.cfg, rules: x.rules }, x.roster, false); } else if (x.rules) g.rules?.unpack?.(x.rules, true); if (x.walls) m()?.walls?.unpack(x.walls);
         const h = m(); if (same) { for (const a of h.actors) if (!a.local) { a.snaps.length = 0; a.off = null; } for (const a of [...h.actors]) if (!a.local && !x.roster.some(r => r.id === a.id)) h.removeActor(a.id); for (const r of x.roster) if (!h.actors.some(a => a.id === r.id)) h.addActor(r, true); }
         for (const r of x.roster) { const a = h.actors.find(q => q.id === r.id); if (a) { a.kills = r.k || 0; a.deaths = r.d || 0; a.headshots = r.hs || 0; a.damage = r.dmg || 0; if (a.gg !== (r.gg || 0)) { a.gg = r.gg || 0; a.refreshGun(); } } }
         h.score = x.score; h.time = x.time; if (x.over && !h.over) h.end(); if (x.votes) { openVote(x.votes.opts, x.votes.left); ui.votes(); } return;

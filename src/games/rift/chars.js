@@ -31,8 +31,8 @@ function load(n) {
 }
 
 // light shared by every character; each map sets it once
-export const LIGHT = { dir: new THREE.Vector3(0.4, 0.8, 0.45).normalize(), sun: new THREE.Color(1.9, 1.75, 1.5), sky: new THREE.Color(0.75, 0.85, 1.05), ground: new THREE.Color(0.42, 0.38, 0.34), fog: new THREE.Color(0xbcd8ee), fogD: { value: 0 }, exposure: { value: 1 } };
-export function setCharLight(o) { if (o.dir) LIGHT.dir.set(...o.dir).normalize(); for (const k of ['sun', 'sky', 'ground', 'fog']) if (o[k] !== undefined) Array.isArray(o[k]) ? LIGHT[k].setRGB(...o[k]) : LIGHT[k].set(o[k]); if (o.fogD !== undefined) LIGHT.fogD.value = o.fogD; }
+export const LIGHT = { dir: new THREE.Vector3(0.4, 0.8, 0.45).normalize(), sun: new THREE.Color(1.9, 1.75, 1.5), sky: new THREE.Color(0.75, 0.85, 1.05), ground: new THREE.Color(0.42, 0.38, 0.34), fog: new THREE.Color(0xbcd8ee), fogD: { value: 0 }, exposure: { value: 1 }, grit: { value: 0 } };
+export function setCharLight(o) { if (o.dir) LIGHT.dir.set(...o.dir).normalize(); for (const k of ['sun', 'sky', 'ground', 'fog']) if (o[k] !== undefined) Array.isArray(o[k]) ? LIGHT[k].setRGB(...o[k]) : LIGHT[k].set(o[k]); if (o.fogD !== undefined) LIGHT.fogD.value = o.fogD; LIGHT.grit.value = o.grit || 0; }
 const SKIN = `attribute vec4 aP, aN, aC; uniform vec4 uB[44];
 vec3 qr(vec4 q, vec3 v){ return v + 2.0*cross(q.xyz, cross(q.xyz, v) + q.w*v); }`;
 const VS = `${SKIN}
@@ -43,11 +43,11 @@ void main(){
   vec4 W = modelMatrix * vec4(mix(b, a, w), 1.0); vN = mat3(modelMatrix) * n; vW = W.xyz; vV = cameraPosition - W.xyz; vC = aC.rgb * aC.rgb; vG = aC.a;
   gl_Position = projectionMatrix * viewMatrix * W;
 }`;
-const FS = `uniform vec3 uSunD, uSun, uSky, uGround, uTeam, uFog, uTint; uniform float uLit, uRim, uFogD, uFade; varying vec3 vC, vN, vV, vW; varying float vG;
+const FS = `uniform vec3 uSunD, uSun, uSky, uGround, uTeam, uFog, uTint; uniform float uLit, uRim, uFogD, uFade, uGrit; varying vec3 vC, vN, vV, vW; varying float vG;
 void main(){
   vec3 n = normalize(vN), v = normalize(vV); if (uFade < 1.0 && fract(52.98*fract(dot(gl_FragCoord.xy, vec2(.0671,.00584)))) > uFade) discard;
   float d = dot(n, uSunD), wrap = smoothstep(-0.12, 0.42, d) * uLit, glow = vG > 0.5 ? (vG - 0.5) * 2.0 : 0.0, gl = vG > 0.5 ? 0.0 : vG * 2.0;
-  vec3 amb = mix(uGround, uSky, n.y * 0.5 + 0.5); vec3 c = vC * (amb + uSun * wrap);
+  vec3 amb = mix(uGround, uSky, n.y * 0.5 + 0.5), K = mix(vC, vec3(dot(vC, vec3(0.3, 0.55, 0.15))), uGrit * 0.42) * (1.0 - uGrit * 0.14); vec3 c = K * (amb + uSun * wrap);
   vec3 h = normalize(uSunD + v); float sp = pow(max(dot(n, h), 0.0), 8.0 + 90.0 * gl) * (0.06 + 0.7 * gl * gl) * uLit; c += uSun * sp;
   float f = 1.0 - max(dot(n, v), 0.0); f = f * f * f; c += (uSky * (0.18 + 0.22 * gl) * (0.4 + 0.6 * max(n.y + 0.3, 0.0)) + uTeam * uRim) * f; c += vC * glow * 2.6; c = mix(c, uTint, 0.0);
   float D = length(vV); c = mix(uFog, c, exp(-D * D * uFogD * uFogD)); gl_FragColor = vec4(c, 1.0);
@@ -65,7 +65,7 @@ const TEAM = { a: new THREE.Color(0x2f9bff), b: new THREE.Color(0xff3b4e) };
 
 export function makeChar(agent, side, { shadow = false } = {}) {
   const id = meta.agents[agent.id] ? agent.id : 'volt', J = meta.agents[id].J, uB = new Float32Array(176), root = new THREE.Group();
-  const u = { uB: { value: uB }, uSunD: { value: LIGHT.dir }, uSun: { value: LIGHT.sun }, uSky: { value: LIGHT.sky }, uGround: { value: LIGHT.ground }, uFog: { value: LIGHT.fog }, uFogD: LIGHT.fogD, uLit: { value: 1 }, uTeam: { value: TEAM[side] || TEAM.a }, uRim: { value: side === 'b' ? 1.5 : 0.35 }, uFade: { value: 1 }, uTint: { value: new THREE.Color(1, 1, 1) } };
+  const u = { uB: { value: uB }, uSunD: { value: LIGHT.dir }, uSun: { value: LIGHT.sun }, uSky: { value: LIGHT.sky }, uGround: { value: LIGHT.ground }, uFog: { value: LIGHT.fog }, uFogD: LIGHT.fogD, uGrit: LIGHT.grit, uLit: { value: 1 }, uTeam: { value: TEAM[side] || TEAM.a }, uRim: { value: side === 'b' ? 1.5 : 0.35 }, uFade: { value: 1 }, uTint: { value: new THREE.Color(1, 1, 1) } };
   const mat = MAT.clone(); mat.uniforms = u; const mesh = new THREE.Mesh(geos.get(id + '_lo'), mat); mesh.frustumCulled = false; root.add(mesh); if (!mesh.geometry.index) load(id + '_lo').then(g => { mesh.geometry = g; load(id); });
   if (shadow) { mesh.castShadow = true; mesh.customDepthMaterial = new THREE.ShaderMaterial({ vertexShader: DEPTH, fragmentShader: DFS, uniforms: { uB: u.uB } }); }
   const blob = new THREE.Mesh(blobGeo, blobMat); blob.position.y = 0.03; blob.renderOrder = 1; root.add(blob);
@@ -136,6 +136,7 @@ export function animateChar(r, s, dt) {
     turn(q, 1, 0, P * 0.15 - bend); turn(q, 2, 0, P * 0.38 - bend + kk * 0.5); turn(q, 3, 0, P * 0.62 - bend + kk); turn(q, 4, 0, P * 0.8 + kk * 0.5); turn(q, 5, 0, P * 0.92);
     for (let i = 6; i < 14; i++) turn(q, i, 0, P * 0.62 - bend + kk);
     if (r.act) { r.actT += dt; const c = clips[r.act], L = r.actD || c.t, a = r.actT / L; if (a >= 1) r.act = null; else { actW = ss(a / 0.12) * ss((1 - a) / 0.15); sample(c, a * c.t, false, A2, Ob); mixInto(q, A2, actW, 6, 14); mixInto(q, A2, actW * 0.5, 2, 5); } }
+    if (s.lean) for (let i = 1; i < 14; i++) turn(q, i, 0, 0, -s.lean * (i < 2 ? 0.2 : 0.34));
   } else if (s.dead) r.kick = 0;
   if (s.glide) { const u = s.dive ? 0.15 : 1.15; for (const i of [7, 8, 9]) { q[i * 4] = q[i * 4 + 1] = q[i * 4 + 2] = 0; q[i * 4 + 3] = 1; turn(q, i, 0, 0, u); } for (const i of [11, 12, 13]) { q[i * 4] = q[i * 4 + 1] = q[i * 4 + 2] = 0; q[i * 4 + 3] = 1; turn(q, i, 0, 0, -u); } }
   // ---- joints
