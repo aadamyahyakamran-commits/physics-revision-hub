@@ -30,5 +30,23 @@ let onLevel = null; export const onLevelUp = f => { onLevel = f; };
 export function addXP(n) {
   if (!(n > 0)) return; const a = levelOf().level;
   Account.update(d => { d.lvlxp = (d.lvlxp || 0) + Math.round(n); });
-  const b = levelOf().level; if (b > a) { const c = 50 * (b - a); Account.addCoins(c); onLevel?.(b, c); }
+  const b = levelOf().level; if (b > a) { const c = 50 * (b - a); Account.addCoins(c); grantUnlocks(); onLevel?.(b, c); }
+}
+
+// ---------------- the unlock road: every few levels gives you something real in one of the games
+// [level, game, id, what it says]. Paints, boards and tracers are switched on by level; skins and dark matter are handed over once.
+const GN = { rift: 'Fields', velocity: 'Motion', skyfront: 'Aerodynamics', starforge: 'Stellar', gambit: 'Logic' };
+export const UNLOCKS = [
+  [2, 'velocity', 'rose', 'Rose car paint'], [3, 'rift', 'rifle_circuit', 'Circuit skin for the Arc Rifle'], [4, 'skyfront', 'ice', 'Ice blue tracers'], [5, 'starforge', 'dark3', '3 free dark matter'], [6, 'gambit', 'ocean', 'Ocean board'],
+  [7, 'velocity', 'midnight', 'Midnight car paint'], [8, 'rift', 'smg_tiger', 'Tiger skin for the Viper SMG'], [10, 'skyfront', 'toxic', 'Toxic green tracers'], [12, 'starforge', 'dark8', '8 free dark matter'], [14, 'gambit', 'rosewood', 'Rosewood board'], [16, 'velocity', 'copper', 'Copper car paint'],
+  [18, 'rift', 'katana_sakura', 'Sakura skin for the Arc Blade'], [20, 'skyfront', 'violet', 'Violet tracers'], [23, 'velocity', 'chrome', 'Chrome car paint'], [26, 'rift', 'rifle_galaxy', 'Galaxy skin for the Arc Rifle'], [29, 'starforge', 'dark25', '25 free dark matter'], [32, 'gambit', 'frost', 'Frost board'], [36, 'skyfront', 'gold', 'Gold tracers'], [42, 'velocity', 'blackgold', 'Black gold car paint'], [50, 'rift', 'rifle_prism', 'Prism skin for the Arc Rifle'],
+];
+export const levelFor = (game, id) => UNLOCKS.find(u => u[1] === game && u[2] === id)?.[0] || 0;
+export const hasUnlock = (game, id) => levelOf().level >= levelFor(game, id);
+export const nextUnlocks = (n = 1) => { const l = levelOf().level; return UNLOCKS.filter(u => u[0] > l).slice(0, n).map(([level, game, id, text]) => ({ level, game, id, text, where: GN[game] })); };
+export const unlocksAt = l => UNLOCKS.filter(u => u[0] === l).map(u => `${u[3]} (${GN[u[1]]})`);
+// hand over the one-time things for every level reached so far (skins, dark matter)
+export function grantUnlocks() {
+  const l = levelOf().level, had = Account.data.granted || 0, due = UNLOCKS.filter(u => u[0] <= l && u[0] > had); if (l <= had) return;
+  Account.update(d => { for (const [, game, id] of due) { if (game === 'rift' && !d.shooter.inventory.includes(id)) d.shooter.inventory.push(id); if (game === 'starforge') d.darkGift = (d.darkGift || 0) + +id.slice(4); } d.granted = l; });
 }

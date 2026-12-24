@@ -3,7 +3,7 @@
 import { Account } from './account.js';
 import { esc, fmt, avatarHTML, mountHeader } from './ui.js';
 import { volume, blip, Music } from './audio.js';
-import { levelOf, rankName, dailies, onDailyDone, onLevelUp } from './progress.js';
+import { levelOf, rankName, dailies, onDailyDone, onLevelUp, nextUnlocks, unlocksAt, grantUnlocks } from './progress.js';
 import './shell.css';
 
 const I = {
@@ -43,19 +43,21 @@ export function mountShell({ topic = '', home = '../index.html', accent = '#c6ff
     bar.querySelector('.dot').hidden = dailies().every(d => d.done);
   });
   onDailyDone(c => pop('CHALLENGE COMPLETE', c.text, `+${c.xp} XP · +${c.coins} coins`));
-  onLevelUp((l, c) => { pop('LEVEL ' + l, rankName(l), `+${c} coins`, true); [523, 659, 784, 1047].forEach((f, i) => blip(f, 0.35, { at: i * 0.08, vol: 0.1, wet: 0.3 })); });
+  onLevelUp((l, c) => { const got = unlocksAt(l); pop('LEVEL ' + l, got[0] ? 'Unlocked: ' + got[0] : rankName(l), `+${c} coins`, true); [523, 659, 784, 1047].forEach((f, i) => blip(f, 0.35, { at: i * 0.08, vol: 0.1, wet: 0.3 })); });
+  Account.ready?.then(() => setTimeout(grantUnlocks, 0));
   return {
     bar, header: hdr,
     hide(v) { bar.classList.toggle('hide', v); if (v) close(); },
   };
 }
 function drawDaily() {
-  bar.querySelector('.gpop.daily').innerHTML = `<h4>Today's challenges</h4>` + dailies().map(d => `<div class="dl ${d.done ? 'ok' : ''}"><span>${esc(d.text)}<small>${{ rift: 'Fields', velocity: 'Motion', skyfront: 'Aerodynamics', starforge: 'Stellar', gambit: 'Logic' }[d.game]}</small></span><em>${d.done ? 'Done' : `${fmt(d.have)}/${fmt(d.n)}`}</em><i><u style="width:${d.have / d.n * 100}%"></u></i></div>`).join('') + `<p>New ones every day. Each is worth 200 XP and 75 coins.</p>`;
+  bar.querySelector('.gpop.daily').innerHTML = `<h4>Today's challenges</h4>` + dailies().map(d => `<div class="dl ${d.done ? 'ok' : ''}"><span>${esc(d.text)}<small>${{ rift: 'Fields', velocity: 'Motion', skyfront: 'Aerodynamics', starforge: 'Stellar', gambit: 'Logic' }[d.game]}</small></span><em>${d.done ? 'Done' : `${fmt(d.have)}/${fmt(d.n)}`}</em><i><u style="width:${d.have / d.n * 100}%"></u></i></div>`).join('') + `<p>New ones every day. Each is worth 200 XP and 75 coins.</p><h4 class="nh">Next unlocks</h4>` + (nextUnlocks(4).map(u => `<div class="nu"><b>${u.level}</b><span>${esc(u.text)}<small>${u.where}</small></span></div>`).join('') || '<p>You have everything. Wow.</p>');
 }
 export function pop(title, text, sub = '', big = false) {
   if (!pops) return; const p = document.createElement('div'); p.className = 'gp' + (big ? ' big' : '');
   p.innerHTML = `<b>${esc(title)}</b><span>${esc(text)}</span><em>${esc(sub)}</em>`; pops.append(p); setTimeout(() => p.classList.add('out'), 3600); setTimeout(() => p.remove(), 4200);
 }
+const xpTo = l => { let x = 0; for (let i = 1; i < l; i++) x += levelOf(x).need; return x; };
 // animated XP line for result screens; call after addXP(gain) with the xp from before
 export function xpLine(before, gain) {
   const a = levelOf(before), b = levelOf(before + gain), id = 'x' + Math.random().toString(36).slice(2, 7);
@@ -64,7 +66,8 @@ export function xpLine(before, gain) {
     if (b.level > a.level) { u.style.width = '100%'; setTimeout(() => { u.style.transition = 'none'; u.style.width = '0'; n.textContent = b.level; void u.offsetWidth; u.style.transition = ''; u.style.width = b.into / b.need * 100 + '%'; }, 900); }
     else u.style.width = b.into / b.need * 100 + '%';
   }, 350);
-  return `<div class="xpl" id="${id}"><span>LEVEL <b>${a.level}</b></span><i><u style="width:${a.into / a.need * 100}%"></u></i><em>+${fmt(gain)} XP</em></div>`;
+  const nx = nextUnlocks()[0], togo = nx ? xpTo(nx.level) - (before + gain) : 0;
+  return `<div class="xpl" id="${id}"><span>LEVEL <b>${a.level}</b></span><i><u style="width:${a.into / a.need * 100}%"></u></i><em>+${fmt(gain)} XP</em></div>${nx ? `<div class="xpn">${fmt(Math.max(0, togo))} XP to <b>${esc(nx.text)}</b> at level ${nx.level}</div>` : ''}`;
 }
 
 // ---------------------------------------------------------------- gamepad
