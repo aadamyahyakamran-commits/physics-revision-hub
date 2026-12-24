@@ -4,6 +4,7 @@ const TAU = Math.PI * 2;
 const wrap = a => { while (a > Math.PI) a -= TAU; while (a < -Math.PI) a += TAU; return a; };
 const rand = (a, b) => a + Math.random() * (b - a);
 
+const fireOk = b => b.burstT > 0 || b.reactT < 0.08 && b.pauseT <= 0;
 export class BotBrain {
   constructor(actor, match, diff) {
     this.a = actor; this.m = match; this.d = diff;
@@ -45,7 +46,7 @@ export class BotBrain {
       this.lastPos = [...mv.p];
       if (!this.target && inp.fwd > 0 && moved < 0.05) this.stuckT += 0.1; else this.stuckT = 0;
     }
-    const w = a.weapon();
+    const w = a.weapon(), od = this.m.rules?.order?.(a); a.useWant = false; inp.sprint = false;
     // blades run straight at you, and take the stairs if you're on another floor or they get stuck
     if (this.rush && this.target) { const y = this.target.mover.p[1] - mv.p[1], sp = mv.hspeed(); this.rushS = sp < 1.5 && Math.hypot(this.target.mover.p[0] - mv.p[0], this.target.mover.p[2] - mv.p[2]) > 2.4 ? (this.rushS || 0) + dt : Math.max(0, (this.rushS || 0) - dt * 2); if (this.rushS > 0.5) { this.detourT = now + 1.6; this.rushS = 0; } if (Math.abs(y) > 1.1) this.detourT = Math.max(this.detourT || 0, now + 0.25); }
     if (this.target && !this.target.dead && !(this.rush && this.detourT > now)) {
@@ -74,7 +75,7 @@ export class BotBrain {
       const probe = [mv.p[0] + cy * this.strafe * 1.4, mv.p[1] + 0.3, mv.p[2] - sy * this.strafe * 1.4];
       this.probeT = (this.probeT || 0) - dt; const chk = this.probeT <= 0; if (chk) this.probeT = 0.12;
       if (chk && !this.m.world.ray(probe, [0, -1, 0], 3.5)) { this.strafe = -this.strafe; this.strafeT = 0.6; }
-      inp.right = this.strafe;
+      inp.right = hd > 14 && fireOk(this) ? 0 : this.strafe;
       inp.fwd = hd > (this.m.run ? 13 : 28) ? 1 : hd < (this.m.run ? 5 : 9) ? -0.6 : 0;   // in Overrun they keep coming
       if (inp.fwd) { const f = inp.fwd > 0 ? 1 : -1; const pr = [mv.p[0] - sy * f * 1.4, mv.p[1] + 0.3, mv.p[2] - cy * f * 1.4]; if (chk) this.ledge = !this.m.world.ray(pr, [0, -1, 0], 3.5); if (this.ledge) inp.fwd = 0; } else this.ledge = false;
       if (w.id === 'sniper') inp.fwd = hd < 18 ? -1 : 0;
@@ -84,7 +85,7 @@ export class BotBrain {
       if (hd < 2.3 && this.reactT <= 0 && this.meleeT <= 0 && offYaw < 0.5) { this.meleeT = rand(0.6, 1.4); if (Math.random() < 0.55 + this.d.burst * 0.3) this.m.quickMelee(a); }
       this.jumpT -= dt;
       inp.jump = false;
-      if (this.jumpT <= 0) { inp.jump = this.d.burst > 0.5 && Math.random() < 0.5; this.jumpT = rand(1.2, 3.5); }
+      if (this.jumpT <= 0) { inp.jump = !this.m.rules && this.d.burst > 0.5 && Math.random() < 0.3; this.jumpT = rand(1.2, 3.5); }
       this.crouchT -= dt;
       if (this.crouchT <= 0) { inp.crouch = Math.random() < 0.18 && hd > 10; this.crouchT = rand(0.6, 1.8); }
       // fire control with bursts
@@ -112,7 +113,14 @@ export class BotBrain {
       a.wantFire = false;
       this.target = null;
       // navigate
-      const dest = (this.lastSeen && now - this.lastSeenT < 6) ? this.lastSeen : null;
+      if (od?.hold) { inp.fwd = inp.right = 0; inp.jump = inp.crouch = false; this.path = null; return inp; }
+      if (od?.use) { inp.fwd = inp.right = 0; inp.jump = false; a.useWant = true; inp.yaw = mv.yaw; return inp; }
+      const dest = (this.lastSeen && now - this.lastSeenT < (od ? 2.5 : 6)) ? this.lastSeen : od ? od.p : null;
+      if (od && od.key !== this.odKey) { this.odKey = od.key; this.path = null; this.pathCd = Math.random() * 0.3; }
+      if (od && dest === od.p && Math.hypot(od.p[0] - mv.p[0], od.p[2] - mv.p[2]) < 1.3) {      // in position: watch the ways in
+        this.scanT = (this.scanT || 0) - dt; if (this.scanT <= 0) { this.scanT = rand(1.2, 3); let by = mv.yaw, bs = 0; for (let i = 0; i < 6; i++) { const y = Math.random() * TAU, h = this.m.world.ray(mv.eye(), [-Math.sin(y), 0, -Math.cos(y)], 40), d = h ? h.t : 40; if (d > bs) { bs = d; by = y; } } this.scanY = by; }
+        inp.yaw = mv.yaw + wrap((this.scanY ?? mv.yaw) - mv.yaw) * Math.min(1, 5 * dt); inp.pitch *= 0.9; inp.fwd = inp.right = 0; inp.jump = false; inp.crouch = this.d.burst > 0.6 && ((a.idx * 7) % 3 === 0); if (a.ammo[w.id] < w.mag * 0.6) a.startReload(); return inp;
+      }
       this.pathCd = (this.pathCd || 0) - dt; if (this.m.run && this.path && now - (this.pathAt || 0) > 2.2 && this.pathCd <= 0) this.path = null;
       if ((!this.path || this.pi >= this.path.length || this.stuckT > 1.2) && this.pathCd <= 0 && this.m.pathBudget > 0) {
         this.pathCd = 0.6; this.m.pathBudget--; this.pathAt = now;
@@ -136,7 +144,7 @@ export class BotBrain {
         inp.pitch *= 0.9;
         const off = Math.abs(wrap(want - mv.yaw));
         inp.fwd = off < 0.6 ? 1 : off < 1.2 && d > 2.5 ? 0.6 : 0;      // slow down to turn instead of orbiting the waypoint
-        inp.right = 0;
+        inp.right = 0; inp.sprint = off < 0.4 && !this.m.run;
         inp.crouch = false;
         inp.jump = (node.p[1] - mv.p[1] > 0.65 && d < 2.6) || (this.d.burst > 0.7 && d > 6 && mv.grounded && Math.random() < 0.01);
         if (d < 1.25 || (Math.abs(node.p[1] - mv.p[1]) > 2.5 && d < 1.8)) this.pi++;

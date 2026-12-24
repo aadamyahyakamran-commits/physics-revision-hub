@@ -1,0 +1,16 @@
+<!doctype html><meta charset=utf8><style>body{margin:0;background:#bcd8ee}canvas{display:block}</style><script type=module>
+import * as THREE from 'three';
+import * as C from '../src/games/rift/chars.js'; import * as R3 from '../src/games/rift/rig3d.js'; import { AGENTS, WEAPONS } from '../src/games/rift/data.js';
+const P = new URLSearchParams(location.search), W = 1500, H = 900, r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); r.setSize(W, H); r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = .8; document.body.append(r.domElement);
+const sc = new THREE.Scene(); sc.background = new THREE.Color(0xa9cdea); sc.add(new THREE.HemisphereLight(0xffffff, 0x887766, 2), new THREE.DirectionalLight(0xffffff, 2.5));
+await R3.loadAssets(); await C.loadChars(['volt', 'wraith', 'bastion', 'hawk', 'pulse', 'blaze']); C.useGrips(R3.HANDS, R3.reloadPose, t => WEAPONS[t]?.slot === 2 ? 2 : 0);
+const poses = { stand: [{}, { speed: 4.6, move: 0 }, { speed: 4.6, move: 1.57 }, { speed: 4.6, move: 3.1 }, { speed: 7.5, sprint: true, move: 0 }, { crouch: true, speed: 0 }, { slide: true, speed: 9 }, { air: true, vy: 3, speed: 5 }, { pitch: .7 }, { pitch: -.7 }, { reload: .3 }, { glide: true, air: true }],
+  more: [{ dead: true, T: 2 }, { mantle: 1, T: .2 }, { act: 'drink', T: .7 }, { act: 'throw', T: .6 }, { act: 'use', T: .9 }, { emote: 'dance', T: .4 }, { swing: .35, gun: 'katana' }, { gun: 'knife' }, { gun: 'pistol' }, { gun: 'shotgun', reload: .5 }, { gun: 'sniper', scoped: true }, { crouch: true, speed: 1.5, move: .8, gun: 'smg' }] }[P.get('set') || 'stand'];
+const ids = P.get('id') ? [P.get('id')] : ['volt', 'wraith', 'bastion', 'hawk', 'pulse', 'blaze'], cam = new THREE.PerspectiveCamera(24, W / H, .1, 60), yaw = +(P.get('yaw') ?? 2.5);
+const n = poses.length, cols = 6; cam.position.set(0, 1.15, 12.6); cam.lookAt(0, .95 - (n > 6 ? 0 : 0), 0);
+poses.forEach((o, i) => {
+  const a = AGENTS.find(x => x.id === ids[i % ids.length]), rig = C.makeChar(a, i % 5 == 4 ? 'b' : 'a'); sc.add(rig.root); C.setLod(rig, !P.get('lo')); const g = o.gun || ['rifle', 'smg', 'lmg', 'dmr', 'burst', 'rifle'][i % 6]; C.charGun(rig, R3.makeWorldGun(g), g);
+  const s = { p: [((i % cols) - (cols - 1) / 2) * 1.42, i < cols ? 1.18 : -1.18, 0], yaw, pitch: 0, speed: 0, move: 0, swing: 0, reload: 0, vy: 0, ...o }; if (o.act) C.doAction(rig, o.act); for (let t = 0; t < (o.T || .75); t += 1 / 60) C.animateChar(rig, s, 1 / 60);
+});
+r.render(sc, cam); document.title = 'done'; window.done = 1;
+</script>

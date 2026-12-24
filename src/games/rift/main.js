@@ -12,15 +12,19 @@ import { getQuality, getQualityName, setQuality, dropQuality, fpsWatch } from '.
 import { AGENTS, WEAPONS, PRIMARIES, SECONDARIES, MELEES, SKINS, skinById, RARITY, CRATES, rollSkin, DUPE_REFUND, MAPS, DIFFS } from './data.js';
 import { buildMap } from './maps.js';
 import { World } from './world.js';
-import { Match, makeBots, matchLimit, LADDER } from './game.js';
+import { Match, makeBots, matchLimit, LADDER, ULTS } from './game.js';
 import { FX, Casings, snd, audioCtx, bakeSounds } from './fx.js';
 import { makeCharacter, setRigGun, animateRig, makeGun, makeViewmodel, tickSkins } from './models.js';
 import { skinTexture } from './textures.js';
 import * as R3 from './rig3d.js';
+import * as CH from './chars.js';
 import { createChat } from './chat.js';
 import { Overrun, PERKS } from './overrun.js';
 import { draft, icon, best, saveBest, versus, scoreTable, closeDraft } from '../../core/run.js';
 import { warmBaked, bakedProgress } from './bakedmap.js';
+import { skyEnv, fetchOpen } from './openmap.js';
+import { Breach } from './breach.js';
+import { breachHUD, setPics } from './modehud.js';
 import { createOnline, playersOnline, PID, MODE_NAME, AWAY } from './online.js';
 import './style.css';
 
@@ -58,7 +62,7 @@ const adsToggle = () => { const a = settings().ads; return a === 'toggle' || (a 
 guardZoom();
 
 // ---------------- menu scene (agent on a pedestal)
-const menu = { scene: new THREE.Scene(), rig: null, gun: null, tab: 'play', mode: localStorage.getItem('rift_mode') || 'tdm', map: 'facility', diff: 'normal', size: 5, preview: 'agent', yaw: 0, look: 0 };
+const menu = { scene: new THREE.Scene(), rig: null, gun: null, tab: 'play', mode: localStorage.getItem('rift_mode') || 'tdm', q: localStorage.getItem('rift_q') || 'breach', map: 'facility', diff: 'normal', size: 5, preview: 'agent', yaw: 0, look: 0 };
 const menuLight = new THREE.Group();
 {
   // the agent stands in the atrium of the real map, lit like a photo shoot
@@ -67,10 +71,10 @@ const menuLight = new THREE.Group();
   const rim2 = new THREE.SpotLight(0x36b8ff, 110, 14, 0.8, 0.8); rim2.position.set(3.2, 2.4, -3); rim2.target.position.set(0, 1.2, 0);
   menuLight.add(key, key.target, rim, rim.target, rim2, rim2.target, new THREE.HemisphereLight(0xcfd8ff, 0x3a3040, 0.7)); menu.rimLight = rim;
 }
-const MENU_POS = new THREE.Vector3(1.2, 0, -6.2);
+const MENU_POS = new THREE.Vector3(0.6, 0, 13.4);
 function menuWorld() {
-  menu.scene = new THREE.Scene(); menu.mapObj = buildMap('facility', menu.scene, Q, renderer);
-  menuLight.position.copy(MENU_POS); menu.scene.add(menuLight); if (menu.rig) menu.scene.add(menu.rig.root); if (menu.gun) menu.scene.add(menu.gun);
+  menu.scene = new THREE.Scene(); menu.mapObj = buildMap('terrace', menu.scene, Q, renderer); menu.scene.environment = skyEnv(renderer); grade(true);
+  menuLight.position.copy(MENU_POS); menu.scene.add(menuLight); for (const l of menuLight.children) if (l.isSpotLight) l.visible = false; if (menu.rig) menu.scene.add(menu.rig.root); if (menu.gun) menu.scene.add(menu.gun);
 }
 const menuCam = new THREE.PerspectiveCamera(34, 1, 0.05, 120);
 function setMenuAgent() {
@@ -78,7 +82,8 @@ function setMenuAgent() {
   if (menu.gun) { menu.scene.remove(menu.gun); menu.gun = null; }
   const agent = AGENTS.find(a => a.id === sd().agent) || AGENTS[0];
   const prim = sd().primary || 'rifle';
-  if (R3.ready) { menu.rig = R3.makeAgentRig(agent, 'a'); R3.setGun(menu.rig, prim, skinById(sd().equipped[prim])?.look); }
+  if (CH.ready) { menu.rig = CH.makeChar(agent, 'a'); CH.setLod(menu.rig, true); CH.charGun(menu.rig, R3.makeWorldGun(prim, skinById(sd().equipped[prim])?.look), prim); }
+  else if (R3.ready) { menu.rig = R3.makeAgentRig(agent, 'a'); R3.setGun(menu.rig, prim, skinById(sd().equipped[prim])?.look); }
   else { menu.rig = makeCharacter(agent, 'a', null); setRigGun(menu.rig, prim, skinById(sd().equipped[prim])?.look); }
   menu.scene.add(menu.rig.root);
   menu.rimLight.color.set(agent.color).lerp(new THREE.Color(0xffffff), 0.15);
@@ -104,19 +109,22 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (G.runEnd && ['Space', 'Enter', 'KeyR'].includes(e.code)) { e.preventDefault(); if (!e.repeat && performance.now() > G.runEnd) runAgain(); return; }
   if (!G.match && e.code === 'Enter') { const go = ui.querySelector('#go'); if (go) { e.preventDefault(); go.click(); return; } }
-  if (G.match && !G.match.over && (e.code === 'Enter' || e.code === 'NumpadEnter' || (e.code === 'KeyY' && G.match.cfg.mode === 'tdm'))) {
+  if (G.match && !G.match.over && (e.code === 'Enter' || e.code === 'NumpadEnter' || (e.code === 'KeyY' && G.match.teams))) {
     e.preventDefault(); keys[e.code] = false; chat.open(e.code === 'KeyY' ? 'team' : 'all'); return;
   }
+  if (G.match && locked && G.mh?.open && !e.repeat) { const r = G.mh.key(e.code); if (r) { e.preventDefault(); r === 'ok' ? snd.pad() : snd.empty(); return; } }
   if (G.match && locked) {
     if (['Space', 'Tab', 'ControlLeft', 'KeyQ', 'KeyE'].includes(e.code)) e.preventDefault();
     const me = G.match.me;
     if (e.code === 'Digit1') me.switchTo(1);
     if (e.code === 'Digit2') me.switchTo(2);
     if (e.code === 'Digit3') me.switchTo(3);
-    if (e.code === 'KeyF') G.match.quickMelee(me);
+    if (e.code === 'KeyB' && G.mh?.toggle) G.mh.toggle();
+    if (e.code === 'KeyF' && !G.mh?.usable?.(me) && !(G.match.rules?.canSet?.(me) || G.match.rules?.canCut?.(me))) G.match.quickMelee(me);
     if (e.code === 'KeyR') me.startReload();
     if (e.code === 'KeyQ') G.match.useAbility(me, 'q');
     if (e.code === 'KeyE') G.match.useAbility(me, 'e');
+    if (e.code === 'KeyZ') { if (!G.match.useUlt(me)) snd.empty(); }
     if (e.code === 'KeyV') { G.match.thirdPerson = !G.match.thirdPerson; me.rig.root.visible = G.match.thirdPerson; }
     if (e.code === 'KeyH' || e.code === 'KeyG') { if (!G.match.useMed(me)) snd.empty(); }
   }
@@ -128,7 +136,7 @@ addEventListener('wheel', e => { if (G.match && locked) { const st = wheelStep(e
 canvas.addEventListener('mousedown', e => {
   if (!G.match) return;
   if (!locked) { lockPointer(); return; }
-  if (e.button === 0) mouse.l = true;
+  if (e.button === 0) { mouse.l = true; if (G.match.me.dead && G.match.rules) G.match.rules.spec++; }
   if (e.button === 2) { mouse.r = adsToggle() ? !mouse.r : true; const me = G.match.me; if (me.weapon().id === 'sniper' && me.reloadT <= 0) me.scoped = !me.scoped; }
 });
 addEventListener('mouseup', e => { if (e.button === 0) mouse.l = false; if (e.button === 2 && !adsToggle()) mouse.r = false; });
@@ -150,7 +158,7 @@ const G = { match: null, world: null, map: null, fx: null, room: null, look: { y
 
 const chat = createChat({
   ui, getRoom: () => G.room,
-  me: () => G.match ? { name: G.match.me.name, team: G.match.cfg.mode === 'tdm' ? G.match.me.team : null } : { name: myName(), team: null }, quick: () => !!G.online?.on,
+  me: () => G.match ? { name: G.match.me.name, team: G.match.teams ? G.match.me.team : null } : { name: myName(), team: null }, quick: () => !!G.online?.on,
   teamOf: a => a.team,
   onOpenChange: open => { if (open) { for (const k in keys) keys[k] = false; mouse.l = mouse.r = false; } },
 });
@@ -161,19 +169,22 @@ G.online = createOnline({
     system: t => chat.system(t), votes: () => drawVotes(), msg: x => gameMsg(x),
     joined: n => { G.hud?.streak({ name: 'NEW PLAYER', text: `${n} joined the fight` }); snd.streak(); },
     lost: t => { toast(t); G.room = null; endMatchCleanup(); document.exitPointerLock?.(); showMenu('play'); },
-    offline: () => { toast('Couldn\'t reach the match server, so this one is bots only'); menu.mode = 'tdm'; menu.size = 4; ui.querySelector('.joining')?.remove(); quickPlay(); },
+    offline: () => { toast('Couldn\'t reach the match server, so this one is bots only'); menu.mode = G.online.q === 'arena' ? 'tdm' : G.online.q; menu.size = 5; ui.querySelector('.joining')?.remove(); quickPlay(); },
   },
 });
-function playOnline() {
-  audioCtx(); ui.querySelector('.joining')?.remove(); const j = document.createElement('div'); j.className = 'mapload joining'; j.innerHTML = '<div><b>FINDING A MATCH</b><span>Looking for players</span><i><u style="width:35%"></u></i></div>'; ui.append(j); lockPointer(); G.online.join();
+function playOnline(q = menu.q) {
+  if (typeof q !== 'string') q = menu.q; localStorage.setItem('rift_q', q);
+  audioCtx(); ui.querySelector('.joining')?.remove(); const j = document.createElement('div'); j.className = 'mapload joining'; j.innerHTML = '<div><b>FINDING A MATCH</b><span>Looking for players</span><i><u style="width:35%"></u></i></div>'; ui.append(j); lockPointer(); G.online.join(q);
 }
 
+// the outdoor maps want a clean, bright picture; the indoor ones keep their moody grade
+function grade(open) { const u = post.u, s = (k, a, b) => { u[k].value = open ? a : b; }; s('uExp', 1.12, 0.95); s('uSat', 1.18, 1.04); s('uCon', 0.10, 0.24); s('uVig', 0.08, 0.3); s('uGrain', 0, 0.022); s('uBloom', 0.32, 0.55); s('uCA', 0, Q.level === 'low' ? 0 : 0.8); u.uLo.value.set(...(open ? [0.99, 1, 1.03] : [0.94, 1, 1.05])); u.uHi.value.set(...(open ? [1.02, 1, 0.98] : [1.04, 1, 0.95])); post.mBright.uniforms.th.value = open ? 1.25 : 0.95; }
 function startMatch(cfg, roster, myId, isAuthority) {
   endMatchCleanup();
   if (menu.mapObj) { menu.mapObj.group.removeFromParent(); }
   scene = new THREE.Scene(); bakeSounds();
   G.map = buildMap(cfg.map, scene, Q, renderer);
-  setRoom(cfg.map === 'metro' ? 1.9 : cfg.map === 'reactor' ? 1.6 : 1.1, 3, 0.5);
+  setRoom(G.map.baked.open ? 0.35 : cfg.map === 'metro' ? 1.9 : cfg.map === 'reactor' ? 1.6 : 1.1, 3, 0.5);
   G.world = new World(G.map.boxes, G.map.def);
   G.world.buildNav();
   G.fx = new FX(scene);
@@ -191,12 +202,12 @@ function startMatch(cfg, roster, myId, isAuthority) {
   else { G.fpRig = null; G.vm = makeViewmodel(me.agent); }
   vmScene.add(G.vm);
   G.casings = new Casings(vmScene);
-  vmScene.environment = scene.environment;
+  const open = !!G.map.baked.open; if (open) { scene.environment = skyEnv(renderer); scene.environmentIntensity = 0.75; } vmScene.environmentIntensity = open ? 0.42 : 1; vmScene.environment = open ? skyEnv(renderer) : scene.environment; if (open) { vmScene.children[0].intensity = 1.1; vmSun.intensity = 2.6; } grade(open);
   refreshVM();
   m.onSwitch = a => { if (a.local) refreshVM(); };
   m.vmMuzzle = () => { G.vm.updateMatrixWorld(true); const p = G.vmGun.userData.muzzle.getWorldPosition(new THREE.Vector3()); return vmToWorld(p); };
   m.onLocalShot = w => {
-    snd.shot(w.id, 1); G.kick = Math.min(1, G.kick + (w.id === 'sniper' ? 1 : 0.35)); G.fx.flash(G.vmGun.userData.muzzle);
+    snd.shot(w.id, 1); G.kick = Math.min(1, G.kick + (w.id === 'sniper' ? 1 : 0.35)); if (m.thirdPerson) { G.shake = Math.min(1, (G.shake || 0) + 0.12); const mz = me.rig.gun?.userData.muzzle; if (mz) G.fx.flash(mz); return; } G.fx.flash(G.vmGun.userData.muzzle);
     G.fx.muzzleLight(m.vmMuzzle(), w.id === 'sniper' || w.id === 'shotgun' ? 1.6 : 1);
     // brass out of the ejection port, light on the hands
     const mz = G.vmGun.userData.muzzle, gq = G.vmGun.getWorldQuaternion(new THREE.Quaternion());
@@ -209,6 +220,7 @@ function startMatch(cfg, roster, myId, isAuthority) {
   m.onLocalHit = (to, dmg, head, kills) => { head ? snd.head() : snd.hit(); const c = to.mover.p; G.hud?.hit(dmg, head, kills, [c[0], c[1] + (head ? 1.75 : 1.25), c[2]], camera, tmpV); if (Pad.on) Pad.rumble(0.25, 40); };
   m.onLocalHurt = (from, dmg) => { snd.hurt(); G.hurtA = Math.min(0.7, (G.hurtA || 0) + dmg / 110); G.shake = Math.min(1, (G.shake || 0) + dmg / 120); G.hud?.hurt(from); if (Pad.on) Pad.rumble(0.7, 90); };
   m.onLocalSpawn = yaw => { G.look.yaw = yaw; G.look.pitch = 0; G.kc = null; mouse.dx = mouse.dy = 0; };
+  m.onUlt = () => { snd.streak(); G.hud?.hint(`<kbd>Z</kbd> ${ULTS[me.agent.id].name} is ready`, 4000); }; m.onUlted = (a, u) => { if (a.local) { snd.streak(); if (a.agent.id === 'volt') { snd.zap(); G.flash = 0.35; } } else if (m.isEnemy(me, a)) G.hud?.medal(u.name.toUpperCase(), a.name, 'enemy'); };
   m.onStreak = r => { snd.streak(); if (r.id === 'storm') { snd.zap(); G.flash = 0.35; } G.hud?.streak(r); };
   m.onKill = (k, v, head) => {
     if (k?.local && v !== k) {
@@ -228,12 +240,21 @@ function startMatch(cfg, roster, myId, isAuthority) {
   m.onEnd = () => { if (m.isAuthority) { const bots = m.actors.filter(a => a.isBot); for (const b of bots.slice(0, 2)) chat.botSay(b, 'end', 0.7); } showEnd(); if (m.cfg.online) G.online.ended(); };
   G.runEnd = 0; G.drafting = false; if (cfg.mode === 'run') { m.runBest = best('rift_overrun'); new Overrun(m, runCB(m)); }
   if (isAuthority && cfg.mode !== 'run') setTimeout(() => { const b = m.actors.filter(a => a.isBot); if (b.length) chat.botSay(b[(Math.random() * b.length) | 0], 'start', 0.8); }, 1500);
+  G.mh = null; if (cfg.mode === 'breach') new Breach(m, breachCB(m)); if (cfg.rules) m.rules?.unpack(cfg.rules); if (m.rules) refreshVM();
   G.look.yaw = me.mover.yaw;
   buildHUD();
   ui.querySelector('.screen')?.remove(); ui.querySelector('.lobby')?.remove();
   shell.hide(true); resize(); Music.play('rift', 0.5);
   lockPointer();
 }
+// ---------------- breach
+const breachCB = m => { const me = m.me, mine = t => t === me.team; return {
+  round: (R, swap) => { if (G.match !== m) return; G.kc = null; G.mh?.banner(swap ? 'SWITCHING SIDES' : 'ROUND ' + R.round, R.attacking(me) ? 'You attack' : 'You defend', 'g'); setTimeout(() => { if (G.match === m && R.phase === "buy") G.mh?.toggle(true); }, 1100); refreshVM(); snd.streak(); Music.intensity(0.3); },
+  live: () => Music.intensity(0.7), got: () => G.hud?.hint('You picked up the Core', 2500), dropped: v => { if (mine(v.team)) G.hud?.hint('The Core was dropped', 3000); },
+  set: (a, s) => { G.mh?.banner('CORE SET', `Site ${(s || 'a').toUpperCase()} · 38 seconds`, m.rules.attacking(me) ? 'w' : 'l'); Music.intensity(1); },
+  blow: d => { G.shake = Math.max(G.shake || 0, Math.max(0, 1.6 - d / 40)); if (d < 40) G.flash = 0.5 * (1 - d / 40); },
+  won: (t, why) => { const w = mine(t); G.mh?.banner(w ? 'ROUND WON' : 'ROUND LOST', why, w ? 'w' : 'l'); w ? snd.win() : snd.lose(); if (w) { G.xp += 120; G.earned += 12; } },
+}; };
 // ---------------- overrun
 const runCB = m => ({
   wave: (n, c, kind) => { G.hud?.streak({ name: kind === 'boss' ? 'BOSS WAVE' : 'WAVE ' + n, text: kind === 'boss' ? 'Something big is coming' : kind === 'blade' ? `${c} blades. Keep your distance` : `${c} incoming` }); kind === 'boss' ? snd.boom() : snd.streak(); Music.intensity(kind === 'boss' ? 1 : 0.7); },
@@ -310,9 +331,9 @@ function vmToWorld(p) {
 function buildHUD() {
   G.hud?.remove();
   const h = G.hud = createHUD({ parent: ui, match: G.match, map: G.map, colour: settings().xc });
-  chat.attach(h.chat);
+  chat.attach(h.chat); if (G.match.cfg.mode === 'breach') { gunPics(); G.mh = breachHUD(h, G.match, G.match.rules); }
   const baked = G.map.baked, name = MAPS.find(x => x.id === G.match.cfg.map)?.name || '';
-  const go = () => { if (G.match.cfg.mode === 'run') { h.hint(isTrackpad() ? '<kbd>X</kbd> or click to shoot <kbd>Q</kbd><kbd>E</kbd> abilities <kbd>H</kbd> medkit <kbd>Shift</kbd> slide' : '<kbd>Shift</kbd> slide <kbd>Space</kbd> ×2 double jump <kbd>Q</kbd><kbd>E</kbd> abilities <kbd>H</kbd> medkit', 8000); return; } const mode = { tdm: 'Team Deathmatch', ffa: 'Free for all', gun: 'Gun Game' }[G.match.cfg.mode]; h.streak({ name: mode.toUpperCase(), text: { tdm: `${name} · first team to ${G.match.limit}`, ffa: `${name} · first to ${G.match.limit}`, gun: `${name} · a new weapon every kill, first through all ${LADDER.length} wins` }[G.match.cfg.mode] }); if (sd().matches < 3) setTimeout(() => G.hud === h && h.hint('<kbd>Shift</kbd> slide &nbsp; <kbd>Space</kbd> ×2 double jump &nbsp; <kbd>Q</kbd> <kbd>E</kbd> abilities &nbsp; <kbd>H</kbd> medkit'), 3200); };
+  const go = () => { if (G.match.cfg.mode === 'run') { h.hint(isTrackpad() ? '<kbd>X</kbd> or click to shoot <kbd>Q</kbd><kbd>E</kbd> abilities <kbd>H</kbd> medkit <kbd>Shift</kbd> sprint' : '<kbd>Shift</kbd> sprint <kbd>C</kbd> while sprinting to slide <kbd>Q</kbd><kbd>E</kbd> abilities <kbd>H</kbd> medkit', 8000); return; } if (G.match.cfg.mode === 'breach') { const R = G.match.rules; G.mh.banner('ROUND ' + R.round, R.attacking(G.match.me) ? 'You attack' : 'You defend', 'g'); G.mh.toggle(true); return; } const mode = { tdm: 'Team Deathmatch', ffa: 'Free for all', gun: 'Gun Game' }[G.match.cfg.mode]; h.streak({ name: mode.toUpperCase(), text: { tdm: `${name} · first team to ${G.match.limit}`, ffa: `${name} · first to ${G.match.limit}`, gun: `${name} · a new weapon every kill, first through all ${LADDER.length} wins` }[G.match.cfg.mode] }); if (sd().matches < 3) setTimeout(() => G.hud === h && h.hint('<kbd>Shift</kbd> sprint &nbsp; <kbd>C</kbd> slide &nbsp; <kbd>Q</kbd> <kbd>E</kbd> abilities &nbsp; <kbd>Z</kbd> ultimate &nbsp; <kbd>H</kbd> medkit'), 3200); };
   if (baked && !baked.ready) {
     const ov = document.createElement('div'); ov.className = 'mapload'; ov.innerHTML = `<div><b>${esc(name.toUpperCase())}</b><span>Loading the map</span><i><u></u></i></div>`; h.el.appendChild(ov);
     const tick = () => { if (!ov.isConnected) return; ov.querySelector('u').style.width = Math.round(bakedProgress() * 100) + '%'; if (!baked.ready) setTimeout(tick, 150); };
@@ -326,9 +347,9 @@ function updateHUD(dt) {
 }
 function scoreboardHTML() {
   const m = G.match;
-  const rows = [...m.actors].sort((a, b) => (m.cfg.mode === 'tdm' ? (a.team === m.me.team ? 0 : 1) - (b.team === m.me.team ? 0 : 1) : m.cfg.mode === 'gun' ? b.gg - a.gg : 0) || b.kills - a.kills || a.deaths - b.deaths);
+  const rows = [...m.actors].sort((a, b) => (m.teams ? (a.team === m.me.team ? 0 : 1) - (b.team === m.me.team ? 0 : 1) : m.cfg.mode === 'gun' ? b.gg - a.gg : 0) || b.kills - a.kills || a.deaths - b.deaths);
   return `<div class="sb"><table><tr><th>Player</th><th>Agent</th><th class="n">K</th><th class="n">D</th><th class="n">HS</th><th class="n">DMG</th></tr>
-    ${rows.map(a => `<tr class="${a.local ? 'me' : ''} t${m.cfg.mode === 'tdm' ? (a.team === m.me.team ? 'a' : 'b') : ''}"><td>${esc(a.name)}${a.isBot ? ' <span style="color:var(--dim)">bot</span>' : ''}</td><td>${esc(a.agent.name)}</td><td class="n">${a.kills}</td><td class="n">${a.deaths}</td><td class="n">${a.headshots}</td><td class="n">${a.damage}</td></tr>`).join('')}</table></div>`;
+    ${rows.map(a => `<tr class="${a.local ? 'me' : ''} t${m.teams ? (a.team === m.me.team ? 'a' : 'b') : ''}"><td>${esc(a.name)}${a.isBot ? ' <span style="color:var(--dim)">bot</span>' : ''}</td><td>${esc(a.agent.name)}</td><td class="n">${a.kills}</td><td class="n">${a.deaths}</td><td class="n">${a.headshots}</td><td class="n">${a.damage}</td></tr>`).join('')}</table></div>`;
 }
 
 function showPause() {
@@ -362,10 +383,10 @@ function rankLine(rp, d, live) { const t = tierOf(rp); return `<div class="rank"
 function showEnd() {
   const m = G.match, me = m.me;
   document.exitPointerLock?.();
-  const mode = m.cfg.mode, board = [...m.actors].sort((a, b) => mode === 'gun' ? b.gg - a.gg || b.kills - a.kills : b.kills - a.kills);
-  const won = mode === 'tdm' ? m.score[me.team] > m.score[me.team === 'a' ? 'b' : 'a'] : board[0] === me;
+  const mode = m.cfg.mode, team = m.teams, board = [...m.actors].sort((a, b) => mode === 'gun' ? b.gg - a.gg || b.kills - a.kills : b.kills - a.kills);
+  const won = team ? m.score[me.team] > m.score[me.team === 'a' ? 'b' : 'a'] : board[0] === me;
   const coins = G.earned + 40 + (won ? 60 : 0), before = Account.data.lvlxp || 0, xp = G.xp + 150 + (won ? 250 : 0);
-  Account.update(d => { d.shooter.matches++; if (won) d.shooter.wins++; }); if (won) { track('rift', 'wins'); if (mode === 'gun') track('rift', 'gunwin'); }
+  G.mh?.toggle?.(false); Account.update(d => { d.shooter.matches++; if (won) d.shooter.wins++; }); if (won) { track('rift', 'wins'); if (mode === 'gun') track('rift', 'gunwin'); }
   Account.addCoins(coins); addXP(xp); Music.intensity(0.2);
   won ? snd.win() : snd.lose();
   const on = !!m.cfg.online, others = m.actors.filter(a => !a.isBot && !a.local).length, live = on && (others > 0 || G.stats.pk + G.stats.pd > 0), rp0 = sd().rp || 0, drp = live ? Math.max(-rp0, (won ? 20 : -8) + G.stats.pk * 3 - G.stats.pd) : 0;
@@ -373,7 +394,7 @@ function showEnd() {
   const mvp = board[0], acc = [['Kills', me.kills], ['Deaths', me.deaths], ['Headshots', me.headshots], ['Damage', fmt(me.damage)], ['Best streak', G.stats.best]];
   const p = document.createElement('div'); p.className = 'endscr';
   p.innerHTML = `<div class="endbox ${won ? 'w' : 'l'}"><h2>${won ? 'VICTORY' : 'DEFEAT'}</h2>
-    <div class="esub">${mode === 'tdm' ? `<b class="a">${m.score[me.team]}</b> <i>to</i> <b class="b">${m.score[me.team === 'a' ? 'b' : 'a']}</b>` : `You finished ${board.indexOf(me) + 1} of ${board.length}`} <span>MVP ${esc(mvp.name)} · ${mvp.kills} kills</span></div>
+    <div class="esub">${team ? `<b class="a">${m.score[me.team]}</b> <i>to</i> <b class="b">${m.score[me.team === 'a' ? 'b' : 'a']}</b>` : `You finished ${board.indexOf(me) + 1} of ${board.length}`} <span>MVP ${esc(mvp.name)} · ${mvp.kills} kills</span></div>
     <div class="estats">${acc.map(([k, v]) => `<div><b>${v}</b>${k}</div>`).join('')}</div>${on ? rankLine(rp0 + drp, drp, live) : xpLine(before, xp)}<div class="ecoin">+${coins} coins</div>${on ? '<div class="vote"></div>' : ''}
     <div class="esb">${scoreboardHTML().replace('class="sb"', 'class="sb st"')}</div>
     <div class="ebtn">${on ? '' : G.room ? (G.room.isHost ? '<button class="btn go" id="again">Back to lobby</button>' : '<span style="color:var(--dim)">Waiting for host…</span>') : '<button class="btn go" id="again">Play again</button>'}<button class="btn" id="menu">Main menu</button></div></div>`;
@@ -395,7 +416,7 @@ let acc = 0, last = performance.now(), netT = 0;
 function gameFrame(dt) {
   const m = G.match, me = m.me;
   const s = settings();
-  if (vmScene.environment !== scene.environment) vmScene.environment = scene.environment;
+  if (!G.map.baked.open && vmScene.environment !== scene.environment) vmScene.environment = scene.environment;
   // look
   const zoom = me.scoped ? WEAPONS.sniper.zoom : ((mouse.r || Pad.lt > 0.4) && me.weapon().id !== 'sniper' && !me.weapon().melee ? me.weapon().zoom : 1);
   const sens = 0.0022 * s.sens * (isTrackpad() ? 1.5 : 1) / zoom;
@@ -411,7 +432,7 @@ function gameFrame(dt) {
   const pd = Pad.poll(); if (pd.on) padInput(pd, dt, m, me, zoom, s);
   const inp = {
     fwd: (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) + (pd.on ? -pd.ly : 0), right: (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + (pd.on ? pd.lx : 0),
-    jump: !!keys.Space || !!pd.b[0], crouch: !!(keys.ControlLeft || keys.KeyC || keys.ShiftLeft || pd.b[1]), yaw: G.look.yaw, pitch: G.look.pitch, fire: ((locked && (mouse.l || !!keys.KeyX)) || pd.rt > 0.4) && !me.dead && !m.over,
+    jump: !!keys.Space || !!pd.b[0], crouch: !!(keys.ControlLeft || keys.KeyC || pd.b[1]), sprint: !!(keys.ShiftLeft || keys.ShiftRight || pd.b[10]), yaw: G.look.yaw, pitch: G.look.pitch, use: !!keys.KeyF || !!pd.b[2], fire: ((locked && (mouse.l || !!keys.KeyX)) || pd.rt > 0.4) && !me.dead && !m.over,
   };
   const aimDown = mouse.r || pd.lt > 0.4;
   me.ads = aimDown && !me.weapon().melee;
@@ -419,8 +440,9 @@ function gameFrame(dt) {
   if (G.drafting) acc = 0; while (acc >= STEP) { acc -= STEP; m.step(STEP, inp); }
   // recoil pushes view up and recovers
   G.look.pitch += me.recoil * 0.0;
+  G.map.tick?.(m.time);
   // movement events -> sounds / camera
-  for (const ev of me.mover.events) { if (ev === 'jump' || ev === 'djump' || ev === 'walljump') snd.jump(); if (ev === 'land') { snd.land(); G.dip = 0.12; } if (ev === 'slide') snd.slide(); if (ev === 'pad') snd.pad(); }
+  for (const ev of me.mover.events) { if (ev === 'jump' || ev === 'mantle') snd.jump(); if (ev === 'land') { snd.land(); G.dip = 0.12; } if (ev === 'slide') snd.slide(); if (ev === 'pad') snd.pad(); }
   me.mover.events.length = 0;
   for (const a of m.actors) if (!a.local) a.mover.events.length = 0;
   m.animate(dt);
@@ -440,19 +462,24 @@ function gameFrame(dt) {
   // camera tilt: lean into strafes, away from walls when wall-running, a little more when sliding
   const vRight = mv.v[0] * Math.cos(G.look.yaw) - mv.v[2] * Math.sin(G.look.yaw);
   const vFwd = -mv.v[0] * Math.sin(G.look.yaw) - mv.v[2] * Math.cos(G.look.yaw);
-  let targetRoll = -Math.max(-1, Math.min(1, vRight / 11)) * (mv.grounded ? 0.05 : 0.035);
-  if (mv.slide > 0) targetRoll *= 1.8;
-  if (mv.wall) targetRoll = (mv.wall.n[0] * Math.cos(G.look.yaw) - mv.wall.n[2] * Math.sin(G.look.yaw)) * -0.16;
+  let targetRoll = -Math.max(-1, Math.min(1, vRight / 11)) * 0.022; if (mv.slide > 0) targetRoll -= 0.05;
   targetRoll -= Math.max(-0.02, Math.min(0.02, mouse.lastDx * 0.0006));
   G.roll += (targetRoll - G.roll) * Math.min(1, dt * 10);
   const targetLean = Math.max(-1, Math.min(1, vFwd / 11)) * (mv.grounded ? 0.012 : 0) + (mv.slide > 0 ? -0.03 : 0);
   G.lean = (G.lean || 0) + (targetLean - (G.lean || 0)) * Math.min(1, dt * 6);
   G.kick *= Math.exp(-dt * 12);
-  if (m.thirdPerson && !me.dead) {
-    const back = [Math.sin(G.look.yaw) * 3.5, 1.2, Math.cos(G.look.yaw) * 3.5];
-    camera.position.set(eye[0] + back[0], eye[1] + 0.3 + back[1] - G.look.pitch * 2, eye[2] + back[2]);
+  const tp = m.thirdPerson && !me.scoped, yawR = G.look.yaw + me.recoilY, pitR = G.look.pitch + me.recoil; G.tpA = (G.tpA || 0) + ((me.ads ? 1 : 0) - (G.tpA || 0)) * Math.min(1, dt * 12); m.camRay = null;
+  if (tp && !me.dead) {
+    // over the right shoulder; walls push the camera in, and shots go where the crosshair points
+    const fly = mv.fly ? 1 : 0; G.flyA = (G.flyA || 0) + (fly - (G.flyA || 0)) * Math.min(1, dt * 3); const A = G.tpA, sy = Math.sin(yawR), cy = Math.cos(yawR), cp = Math.cos(pitR), sp2 = Math.sin(pitR), side = 0.62 - A * 0.08, back = 3.1 - A * 1.35 + G.flyA * 3.2, d = [-sy * cp, sp2, -cy * cp], pv = [mv.p[0], mv.p[1] + mv.eyeH + 0.12 + G.flyA * 0.5, mv.p[2]];
+    const s1 = m.world.ray(pv, [cy, 0, -sy], side + 0.25), sd = s1 ? Math.max(0, s1.t - 0.25) : side, q = [pv[0] + cy * sd, pv[1], pv[2] - sy * sd], h1 = m.world.ray(q, [-d[0], -d[1], -d[2]], back + 0.25), b1 = h1 ? Math.max(0.35, h1.t - 0.25) : back; G.tpB = (G.tpB ?? back); G.tpB = b1 < G.tpB ? b1 : G.tpB + (b1 - G.tpB) * Math.min(1, dt * 8);
+    camera.position.set(q[0] - d[0] * G.tpB, q[1] - d[1] * G.tpB, q[2] - d[2] * G.tpB); const o = G.tpB * 0.9; m.camRay = { o: [camera.position.x + d[0] * o, camera.position.y + d[1] * o, camera.position.z + d[2] * o], d }; me.rig.u && (me.rig.u.uFade.value = me.voidT > 0 ? 0.45 : G.tpB < 1 ? 0.35 : 1);
   } else camera.position.set(eye[0], eye[1] - G.dip + (mv.grounded ? Math.sin(G.bob * 2) * 0.025 : 0), eye[2]);
-  camera.rotation.set(G.look.pitch + me.recoil - G.lean, G.look.yaw, G.roll, 'YXZ');
+  camera.rotation.set(pitR - (tp ? 0 : G.lean), yawR, tp ? 0 : G.roll, 'YXZ');
+  // out of the round: ride along with someone who is still in it
+  G.specT = null; if (me.dead && m.rules?.specTarget && !(G.kc && G.kc.t < 1.9)) {
+    const s = G.specT = m.rules.specTarget(); if (s) { const q = s.mover, y = G.spY = G.spA === s ? G.spY + (((q.yaw - G.spY + 9.42478) % 6.28318 + 6.28318) % 6.28318 - 3.14159) * Math.min(1, dt * 10) : q.yaw, pt = q.pitch * 0.7 - 0.08; G.spA = s; const pv = [q.p[0] + Math.cos(y) * 0.5, q.p[1] + 1.75, q.p[2] - Math.sin(y) * 0.5], d = [-Math.sin(y) * Math.cos(pt), Math.sin(pt), -Math.cos(y) * Math.cos(pt)], h = m.world.ray(pv, d.map(v => -v), 3.4), r = h ? Math.max(0.4, h.t - 0.3) : 3.1; camera.position.set(pv[0] - d[0] * r, pv[1] - d[1] * r, pv[2] - d[2] * r); camera.rotation.set(pt, y, 0, 'YXZ'); }
+  } else
   // killcam: pull back over your body and swing round to whoever got you
   if (me.dead && G.kc) {
     const kc = G.kc; kc.t += dt; const e = 1 - Math.pow(1 - Math.min(1, kc.t / 0.9), 3), b = me.mover.p, k = kc.k && kc.k !== me ? kc.k : null, kp = k ? k.mover.p : [b[0], b[1], b[2] - 3];
@@ -461,13 +488,14 @@ function gameFrame(dt) {
     camera.position.set(from[0] + dir[0] * r, from[1] + dir[1] * r, from[2] + dir[2] * r);
     tmpV.set(kp[0], kp[1] + 1.3, kp[2]); camera.up.set(0, 1, 0); const q0 = camera.quaternion.clone(); camera.lookAt(tmpV); const q1 = camera.quaternion.clone(); camera.quaternion.copy(q0).slerp(q1, e);
   }
+  if (G.FREE) { camera.position.set(G.FREE[0], G.FREE[1], G.FREE[2]); camera.rotation.set(G.FREE[4], G.FREE[3], 0, 'YXZ'); if (G.vm) G.vm.visible = false; }
   if (G.shake > 0.002) { const k = G.shake * G.shake * 0.012; camera.rotation.x += (Math.random() - 0.5) * k; camera.rotation.y += (Math.random() - 0.5) * k; G.shake *= Math.exp(-dt * 14); }
   const fovBase = s.fov * 0.78;
-  const wantFov = fovBase / zoom + Math.min(10, Math.max(0, sp - 11.5) * 0.7);
+  const wantFov = fovBase / zoom + Math.min(7, Math.max(0, sp - 7) * 1.5);
   camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 12); camera.updateProjectionMatrix();
   // viewmodel motion
   if (G.vm) {
-    G.vm.visible = !me.dead && !me.scoped && !m.thirdPerson;
+    G.vm.visible = !me.dead && !me.scoped && !m.thirdPerson && !mv.fly;
     const bx = mv.grounded ? Math.sin(G.bob) * 0.012 * Math.min(1, sp / 6) : 0, by = mv.grounded ? Math.abs(Math.cos(G.bob)) * 0.012 * Math.min(1, sp / 6) : 0;
     const reload = me.reloadT > 0 ? Math.sin(Math.min(1, me.reloadT / me.weapon().reload) * Math.PI) : 0;
     const ads = me.ads && !me.scoped && !me.weapon().melee ? 1 : 0;
@@ -477,10 +505,11 @@ function gameFrame(dt) {
       const a = G.vmAds, w0 = me.weapon().id;
       if (G.fpRig.fp) R3.fpReload(G.fpRig, me.reloadT > 0 ? 1 - me.reloadT / me.weapon().reload : 0);
       const tilt = G.fpRig.reloadTilt || 0;
-      if (G.fpRig.fp) G.vm.position.set(bx * 1.4 - tilt * 0.05, by + tilt * 0.06 - (mv.slide > 0 ? 0.04 : 0), G.kick * 0.06 - tilt * 0.02);
+      if (G.fpRig.fp) G.vm.position.set(bx * 1.4 - tilt * 0.05, by + tilt * 0.06 - (mv.slide > 0 ? 0.04 : 0) - (G.run || 0) * 0.05, G.kick * 0.06 - tilt * 0.02);
       else G.vm.position.set(0.1 - a * 0.215 + bx, -1.45 + a * 0.085 + by - reload * 0.12 - (mv.slide > 0 ? 0.04 : 0), -0.07 + G.kick * 0.07 + a * 0.04);
       G.sway = (G.sway || 0) + ((Math.max(-40, Math.min(40, mouse.lastDx)) * 0.0012 * (1 - a)) - (G.sway || 0)) * Math.min(1, dt * 10);
-      if (G.fpRig.fp) G.vm.rotation.set(G.kick * 0.1, -0.03 + a * 0.03 + G.sway, -G.roll * 1.2 + (mv.slide > 0 ? 0.2 : 0));
+      G.run = (G.run || 0) + ((mv.sprint && !me.weapon().melee ? 1 : 0) - (G.run || 0)) * Math.min(1, dt * 11); const rn = G.run;
+      if (G.fpRig.fp) G.vm.rotation.set(G.kick * 0.1 - rn * 0.28 + Math.abs(Math.sin(G.bob)) * rn * 0.05, -0.03 + a * 0.03 + G.sway + rn * 0.5, -G.roll * 1.2 + (mv.slide > 0 ? 0.2 : 0) + rn * 0.12);
       else G.vm.rotation.set(G.kick * 0.1 + reload * 0.45, -0.03 + a * 0.03 + G.sway, -G.roll * 1.2 + (mv.slide > 0 ? 0.2 : 0));
       // aim down sights: slide the gun so the eye looks straight through the sight (red dot on the crosshair)
       // the forearm runs back towards the eye when aiming and fills half the screen, so tuck it away
@@ -508,17 +537,17 @@ function gameFrame(dt) {
     }
   }
   camera.updateMatrixWorld();
-  updateHUD(dt);
+  G.mh?.frame?.(dt); updateHUD(dt);
   // network
   if (G.room) {
     netT += dt;
     if (netT > 0.05) {
       netT = 0;
       const st = me.state();
-      G.room.send({ t: 'st', T: Math.round(performance.now()), id: me.id, p: st.p.map(v => +v.toFixed(2)), v: mv.v.map(v => +v.toFixed(1)), yaw: +st.yaw.toFixed(3), pitch: +st.pitch.toFixed(3), crouch: st.crouch, slide: st.slide, air: st.air, hp: Math.round(me.hp), slot: me.slot, dead: me.dead, rl: me.reloadT > 0 ? 1 : 0 });
+      G.room.send({ t: 'st', T: Math.round(performance.now()), id: me.id, p: st.p.map(v => +v.toFixed(2)), v: mv.v.map(v => +v.toFixed(1)), yaw: +st.yaw.toFixed(3), pitch: +st.pitch.toFixed(3), crouch: st.crouch, slide: st.slide, air: st.air, fly: mv.fly || 0, hp: Math.round(me.hp), slot: me.slot, dead: me.dead, rl: me.reloadT > 0 ? 1 : 0 });
       if (G.room.isHost) {
         const l = m.actors.filter(a => a.isBot).map(a => { const s2 = a.state(); return [a.id, ...s2.p.map(v => +v.toFixed(2)), +s2.yaw.toFixed(3), +s2.pitch.toFixed(3), (s2.crouch ? 1 : 0) | (s2.slide ? 2 : 0) | (s2.air ? 4 : 0) | (a.reloadT > 0 ? 8 : 0), Math.round(a.hp), a.slot, a.dead ? 1 : 0]; });
-        G.room.send({ t: 'bots', T: Math.round(performance.now()), l, time: +m.time.toFixed(1), score: m.score });
+        G.room.send({ t: 'bots', T: Math.round(performance.now()), l, time: +m.time.toFixed(1), score: m.score, rt: m.rules ? +m.rules.t.toFixed(1) : undefined, rp: m.rules?.phase });
       }
     }
   }
@@ -550,7 +579,7 @@ function frame(now) {
     if (menu.rig && menu.preview === 'agent') {
       const y = 0.25 + Math.sin(t * 0.35) * 0.12 + menu.look;
       const ms = { p: [MENU_POS.x, 0, MENU_POS.z], yaw: y + Math.PI, pitch: Math.sin(t * 0.7) * 0.04 - 0.12, speed: 0, crouch: false, slide: false, air: false, wall: 0, dead: false, swing: 0, reload: 0 };
-      if (menu.rig.glb) R3.animateAgent(menu.rig, ms, dt); else animateRig(menu.rig, ms, dt);
+      if (menu.rig.u) CH.animateChar(menu.rig, ms, dt); else if (menu.rig.glb) R3.animateAgent(menu.rig, ms, dt); else animateRig(menu.rig, ms, dt);
     }
     if (menu.gun) { menu.gun.rotation.y = t * 0.7 + menu.look; tickSkins(t); }
     const w = stage.clientWidth, h = stage.clientHeight, a = w / h; menuCam.aspect = a; menuCam.updateProjectionMatrix();
@@ -572,6 +601,8 @@ function frame(now) {
 }
 
 // ---------------- menus
+const QCARDS = [['breach', 'Breach', '5v5 rounds. Buy, set the Core, one life', 'terrace'], ['arena', 'Arena', 'Fast respawns: team fights, gun game', 'facility']];
+if (!QCARDS.some(x => x[0] === menu.q)) menu.q = 'breach';
 function showMenu(tab = menu.tab) {
   chat.detach(); if (!G.room) chat.clear();
   menu.tab = tab; if (!menu.mapObj || !menu.mapObj.group.parent || menu.mapObj.group.parent !== menu.scene) menuWorld();
@@ -584,22 +615,22 @@ function showMenu(tab = menu.tab) {
   const d = sd();
   const agent = AGENTS.find(a => a.id === d.agent) || AGENTS[0];
   const navs = [['play', 'Online'], ['practice', 'Practice'], ['friends', 'Friends'], ['agents', 'Agents'], ['loadout', 'Loadout'], ['crates', 'Crates'], ['settings', 'Settings']];
-  const MODES = [['tdm', 'Team Deathmatch', 'Two teams, first to 40'], ['gun', 'Gun Game', 'New weapon every kill'], ['ffa', 'Free for all', 'Everyone is a target'], ['run', 'Overrun', 'Waves of bots, a new perk after each one']];
+  const MODES = [['breach', 'Breach', 'Rounds, credits, set the Core'], ['tdm', 'Team Deathmatch', 'Two teams, first to 40'], ['gun', 'Gun Game', 'New weapon every kill'], ['ffa', 'Free for all', 'Everyone is a target'], ['run', 'Overrun', 'Waves of bots, a new perk after each one']];
   let body = '';
-  if (tab === 'play') body = `<h2 class="olh">Fight real players</h2><p class="olp">Everyone lands in the same match. Bots only sit in empty seats and step out as people join.</p>
-      <div class="oln"><i></i><span>Checking who's on</span></div>
+  if (tab === 'play') body = `<h2 class="olh">Fight real players</h2><p class="olp">Bots only sit in empty seats and step out as people join.</p>
+      <div class="qs">${QCARDS.map(([k, l, t, map]) => `<button data-q="${k}" class="qc ${menu.q === k ? 'on' : ''}" style="background-image:linear-gradient(0deg,#0a1020e8 8%,#0a102000 75%),url(../thumbs/map_${map}.jpg)"><b>${l}</b><span>${t}</span><em></em></button>`).join('')}</div>
       <span class="lbl">Your name</span><input class="input" id="nick" maxlength="18" value="${esc(myName())}" spellcheck="false">
       ${rankLine(d.rp || 0, null, false)}
       <span class="lbl">Highest rated</span><div class="rl"></div>`;
   if (tab === 'practice') body = `<span class="lbl">Mode</span><div class="mcards">${MODES.map(([k, l, t]) => `<button data-set="mode" data-v="${k}" class="mcard ${menu.mode === k ? 'on' : ''}"><b>${l}</b><span>${t}</span></button>`).join('')}</div>
       <span class="lbl">Map</span><div class="maps">${MAPS.map(mp => `<button data-set="map" data-v="${mp.id}" class="mapc ${menu.map === mp.id ? 'on' : ''}" style="background-image:linear-gradient(0deg,#05060be0,#05060b22 60%),url(../thumbs/map_${mp.id}.jpg)"><b>${mp.name}</b></button>`).join('')}</div>
       ${menu.mode === 'run' ? `<div class="rbst"><b>${fmt(best('rift_overrun'))}</b><span>best score${d.bestWave ? ` · wave ${d.bestWave}` : ''}</span></div><div class="rl"></div>` : `<span class="lbl">Bots</span><div class="seg" data-g="diff">${Object.entries(DIFFS).map(([k, v]) => `<button data-v="${k}" class="${menu.diff === k ? 'on' : ''}">${v.name}</button>`).join('')}</div>
-      <span class="lbl">${menu.mode === 'tdm' ? 'Team size' : 'Players'}</span><div class="seg" data-g="size">${(menu.mode === 'tdm' ? [2, 3, 4, 5] : [4, 6, 8]).map(n => `<button data-v="${n}" class="${menu.size === n ? 'on' : ''}">${menu.mode === 'tdm' ? n + 'v' + n : n}</button>`).join('')}</div>`}`;
+      <span class="lbl">${menu.mode === 'tdm' || menu.mode === 'breach' ? 'Team size' : 'Players'}</span><div class="seg" data-g="size">${(menu.mode === 'tdm' || menu.mode === 'breach' ? [2, 3, 4, 5] : [4, 6, 8]).map(n => `<button data-v="${n}" class="${menu.size === n ? 'on' : ''}">${menu.mode === 'tdm' || menu.mode === 'breach' ? n + 'v' + n : n}</button>`).join('')}</div>`}`;
   if (tab === 'friends') body = `<div class="card2"><span class="lbl">Host a room</span><p style="margin:0 0 10px;color:var(--dim);font-size:13.5px">Friends join with a code. Just you and them, or add bots. Two of you makes it a 1v1.</p><button class="btn go" id="host" style="width:100%">Create room</button>
       <span class="lbl" style="margin-top:14px">Join a room</span><form id="jf" style="display:flex;gap:8px"><input class="input" id="code" maxlength="5" placeholder="CODE" style="flex:1;text-transform:uppercase;letter-spacing:3px;font-weight:700"><button class="btn">Join</button></form></div>`;
   if (tab === 'agents') body = `<div class="agents">${AGENTS.map(a => `<button class="ag ${a.id === d.agent ? 'on' : ''}" data-ag="${a.id}" style="--c:#${a.color.toString(16).padStart(6, '0')}"><b>${a.name}</b><span>${a.role}</span></button>`).join('')}</div>
     <div class="card2"><b style="font:700 20px var(--head)">${agent.name}</b> <span style="color:var(--dim)">${agent.role}</span><p style="margin:6px 0 0;color:#c9cdd9;font-size:14px">${agent.blurb}</p>
-      ${['q', 'e'].map(k => `<div class="abil"><kbd>${k.toUpperCase()}</kbd><div><b>${agent[k].name}</b> <span style="color:var(--dim);font-size:12px">${agent[k].cd}s</span><p>${agent[k].desc}</p></div></div>`).join('')}</div>`;
+      ${['q', 'e'].map(k => `<div class="abil"><kbd>${k.toUpperCase()}</kbd><div><b>${agent[k].name}</b> <span style="color:var(--dim);font-size:12px">${agent[k].cd}s</span><p>${agent[k].desc}</p></div></div>`).join('')}<div class="abil"><kbd>Z</kbd><div><b>${ULTS[agent.id].name}</b> <span style="color:var(--dim);font-size:12px">ultimate, charges as you play</span><p>${ULTS[agent.id].desc}</p></div></div></div>`;
   if (tab === 'loadout') {
     const prim = d.primary || 'rifle';
     const wsel = menu.lw || prim;
@@ -631,7 +662,7 @@ function showMenu(tab = menu.tab) {
     <div class="mpanel">${body}</div>
     <div class="magent"><b>${esc(agent.name)}</b><span>${esc(agent.role)}</span><div>${['q', 'e'].map(k => `<i title="${esc(agent[k].name)}">${abilIcon(agent[k].id)}</i>`).join('')}</div></div>
     <div class="mgo"><div class="mst"><div><b>${fmt(d.kills)}</b>kills</div><div><b>${(d.kills / Math.max(1, d.deaths)).toFixed(2)}</b>K/D</div><div><b>${d.wins}</b>wins</div></div>
-      <button class="deploy" id="go">${tab === 'practice' ? `<b>PRACTICE</b><span>${MODES.find(m => m[0] === menu.mode)[1]} · ${MAPS.find(m => m.id === menu.map).name} · bots</span>` : '<b>PLAY ONLINE</b><span>Join the live match</span>'}</button></div>`;
+      <button class="deploy" id="go">${tab === 'practice' ? `<b>PRACTICE</b><span>${MODES.find(m => m[0] === menu.mode)[1]} · ${MAPS.find(m => m.id === menu.map).name} · bots</span>` : `<b>PLAY ONLINE</b><span>${QCARDS.find(x => x[0] === menu.q)[1]}</span>`}</button></div>`;
   ui.appendChild(s);
   s.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { snd.ui(); showMenu(b.dataset.tab); });
   s.querySelectorAll('[data-set]').forEach(b => b.onclick = () => { snd.ui(); const g = b.dataset.set, v = b.dataset.v; if (g === 'mode') { menu.mode = v; localStorage.setItem('rift_mode', v); menu.size = v === 'tdm' ? 5 : 8; } else { menu.map = v; warmBaked(v, Q.level === 'low'); } showMenu(tab); });
@@ -652,7 +683,8 @@ function showMenu(tab = menu.tab) {
   s.querySelector('#go')?.addEventListener('click', tab === 'practice' ? quickPlay : playOnline);
   if (tab === 'play') {
     scoreTable(s.querySelector('.rl'), 'rift_rank', 0, 5); s.querySelector('#nick').onchange = e => { const v = e.target.value.trim(); if (v && v !== myName()) Account.rename(v); e.target.value = myName(); };
-    const poll = async () => { const el = s.querySelector('.oln'); if (!el?.isConnected) return; const n = await playersOnline(); if (!el.isConnected) return; el.classList.toggle('live', n > 0); el.querySelector('span').textContent = n == null ? 'Servers are open' : n === 0 ? 'Nobody on right now. Start one and others will drop in' : n === 1 ? '1 player in a match right now' : `${n} players in a match right now`; setTimeout(poll, 10000); }; poll();
+s.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { snd.ui(); menu.q = b.dataset.q; localStorage.setItem('rift_q', menu.q); showMenu(tab); });
+    const poll = async () => { if (!s.isConnected) return; await Promise.all(QCARDS.map(async ([k]) => { const n = await playersOnline(k), e = s.querySelector(`[data-q="${k}"] em`); if (e) { e.textContent = n ? `${n} playing` : ''; e.classList.toggle('live', n > 0); } })); setTimeout(poll, 10000); }; poll();
   }
   s.querySelectorAll('[data-ag]').forEach(b => b.onclick = () => { Account.update(d2 => { d2.shooter.agent = b.dataset.ag; }); setMenuAgent(); showMenu('agents'); });
   s.querySelectorAll('[data-eq]').forEach(b => b.onclick = () => { const w = menu.lw || d.primary || 'rifle'; Account.update(d2 => { if (b.dataset.eq) d2.shooter.equipped[w] = b.dataset.eq; else delete d2.shooter.equipped[w]; }); if (b.dataset.eq) setMenuGun(skinById(b.dataset.eq)); else setMenuAgent(); showMenu('loadout'); });
@@ -674,12 +706,19 @@ function quickPlay() {
   const cfg = { mode: menu.mode, map: menu.map, diff: menu.diff };
   const me = myRosterEntry('me', 'a');
   if (menu.mode === 'run') return startMatch(cfg, [me, ...makeBots(Q.level === 'low' ? 7 : 9, () => 'b')], 'me', true);
-  const n = menu.mode === 'tdm' ? menu.size * 2 - 1 : menu.size - 1;
-  const bots = makeBots(n, i => menu.mode === 'tdm' ? (i < menu.size - 1 ? 'a' : 'b') : 'f' + i);
-  if (menu.mode !== 'tdm') me.team = 'me';
+  const tm = menu.mode === 'tdm' || menu.mode === 'breach'; if (menu.mode === 'breach') cfg.map = 'terrace';
+  const n = tm ? menu.size * 2 - 1 : menu.size - 1;
+  const bots = makeBots(n, i => tm ? (i < menu.size - 1 ? 'a' : 'b') : 'f' + i);
+  if (!tm) me.team = 'me';
   startMatch(cfg, [me, ...bots], 'me', true);
 }
 
+// little side-on pictures of the guns for the buy menu and pickups, drawn once
+let picsDone = false; function gunPics() {
+  if (picsDone || !R3.ready) return; picsDone = true; const W = 220, H = 88, rt = new THREE.WebGLRenderTarget(W, H, { samples: 4 }), sc = new THREE.Scene(), cam = new THREE.OrthographicCamera(-1, 1, 0.4, -0.4, 0.1, 10), px = new Uint8Array(W * H * 4), out = {}; sc.environment = skyEnv(renderer); sc.add(new THREE.HemisphereLight(0xffffff, 0x99aabb, 2.2)); const box = new THREE.Box3(), c = new THREE.Vector3(), s = new THREE.Vector3(), cc = renderer.getClearColor(new THREE.Color()), ca = renderer.getClearAlpha();
+  for (const id of Object.keys(WEAPONS)) { const g = R3.makeWorldGun(id, null); sc.add(g); g.updateMatrixWorld(true); box.setFromObject(g).getCenter(c); box.getSize(s); const k = Math.max(s.z / 2, s.y / 2 * W / H) * 1.06; cam.left = -k; cam.right = k; cam.top = k * H / W; cam.bottom = -cam.top; cam.updateProjectionMatrix(); cam.position.set(c.x + 4, c.y, c.z); cam.lookAt(c); renderer.setRenderTarget(rt); renderer.setClearColor(0, 0); renderer.autoClear = true; renderer.clear(); renderer.render(sc, cam); renderer.readRenderTargetPixels(rt, 0, 0, W, H, px); const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const x = cv.getContext('2d'), im = x.createImageData(W, H); for (let y = 0; y < H; y++) for (let i = 0; i < W; i++) { const a = (y * W + i) * 4, b = ((H - 1 - y) * W + i) * 4, al = px[a + 3]; for (let q = 0; q < 3; q++) im.data[b + q] = Math.min(255, Math.pow(px[a + q] / 255, 1 / 2.2) * 255 * 1.15 + 18); im.data[b + 3] = al; } x.putImageData(im, 0, 0); out[id] = cv.toDataURL(); sc.remove(g); }
+  renderer.setRenderTarget(null); renderer.setClearColor(cc, ca); rt.dispose(); setPics(out);
+}
 // ---------------- crates
 function openCrate(c) {
   if (!Account.spendCoins(c.price)) { toast('Not enough coins'); return; }
@@ -746,12 +785,13 @@ function gameMsg(msg) {
       case 'st': if (m) { const a = m.actors.find(x => x.id === msg.id); if (a && !a.local) { m.snap(a, msg, msg.T || performance.now()); a.hp = msg.hp; if (a.slot !== msg.slot) { a.slot = msg.slot; a.refreshGun(); } netReload(a, msg.rl); if (!msg.dead && a.dead) { a.dead = false; a.mover.p = [...msg.p]; } } } break;
       case 'bots': if (m && !m.isAuthority) {
         for (const r of msg.l) { const a = m.actors.find(x => x.id === r[0]); if (!a) continue; m.snap(a, { p: [r[1], r[2], r[3]], yaw: r[4], pitch: r[5], crouch: !!(r[6] & 1), slide: !!(r[6] & 2), air: !!(r[6] & 4) }, msg.T || performance.now()); a.hp = r[7]; if (a.slot !== r[8]) { a.slot = r[8]; a.refreshGun(); } netReload(a, r[6] & 8); if (!r[9] && a.dead) { a.dead = false; a.mover.p = [r[1], r[2], r[3]]; } }
-        m.time = msg.time; m.score = msg.score;
+        m.time = msg.time; m.score = msg.score; if (msg.rp === 'live' && m.rules?.phase === 'buy') m.rules.go('live', msg.rt); if (msg.rt !== undefined && m.rules && msg.rp === m.rules.phase && Math.abs(m.rules.t - msg.rt) > 0.4) m.rules.t = msg.rt;
       } break;
       case 'shot': if (m) { const a = m.actors.find(x => x.id === msg.from); if (a && !a.local) m.shotFx(a, msg.b, { n: msg.n, hitActor: msg.hitActor }); } break;
       case 'hit': if (m) { const to = m.actors.find(x => x.id === msg.to), fr = m.actors.find(x => x.id === msg.from); if (to && m.owns(to)) m.damage(to, msg.dmg, fr, msg.head, msg.w); } break;
       case 'kill': if (m) m.kill(msg.victim, msg.killer, msg.head, msg.w); break;
       case 'abil': if (m) m.remoteAbility(msg); break;
+      case 'br': case 'ry': m?.rules?.msg?.(msg); break;
       case 'melee': if (m) { const a = m.actors.find(x => x.id === msg.from); if (a && !a.local) { const w = WEAPONS[msg.w]; if (w) { a.swingT = a.swingDur = 60 / w.rpm; a.swingW = w.id; snd.swing(w.id, 0.5); } } } break;
       case 'chat': chat.push(msg); break;
       case 'end': if (m && !m.over) { m.score = msg.score; m.end(); } break;
@@ -792,10 +832,10 @@ function showLobby() {
   l.innerHTML = `<div class="pbox"><h2>LOBBY</h2>
     <div class="code">${esc(G.room?.code || '')}</div><p style="margin:0;color:var(--dim)">${host ? 'Share this code with friends. Turn bots on below if you want them.' : 'Waiting for the host to start…'}</p>
     <div class="card2">${players.map(p => `<div style="display:flex;justify-content:space-between;padding:4px 0"><b>${esc(p.name)}</b><span style="color:var(--dim)">${esc(AGENTS.find(a => a.id === p.agent)?.name || '')}</span></div>`).join('') || '<span style="color:var(--dim)">Connecting…</span>'}</div>
-    ${host ? `<span class="lbl">Mode</span><div class="seg" data-g="mode">${[['tdm', 'Team Deathmatch'], ['gun', 'Gun Game'], ['ffa', 'Free for all']].map(([k, t]) => `<button data-v="${k}" class="${cfg.mode === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+    ${host ? `<span class="lbl">Mode</span><div class="seg" data-g="mode">${[['breach', 'Breach'], ['tdm', 'Team Deathmatch'], ['gun', 'Gun Game'], ['ffa', 'Free for all']].map(([k, t]) => `<button data-v="${k}" class="${cfg.mode === k ? 'on' : ''}">${t}</button>`).join('')}</div>
     <span class="lbl">Map</span><div class="seg" data-g="map">${MAPS.map(mp => `<button data-v="${mp.id}" class="${cfg.map === mp.id ? 'on' : ''}">${mp.name}</button>`).join('')}</div>
     <span class="lbl">Bots</span><div class="seg" data-g="diff">${Object.entries(DIFFS).map(([k, v]) => `<button data-v="${k}" class="${cfg.diff === k ? 'on' : ''}">${v.name}</button>`).join('')}</div>
-    <span class="lbl">${cfg.mode === 'tdm' ? 'Team size (filled with bots)' : 'Total players (filled with bots)'}</span><div class="seg" data-g="fill">${(cfg.mode === 'tdm' ? [0, 2, 3, 4, 5] : [0, 4, 6, 8]).map(n => `<button data-v="${n}" class="${cfg.fill === n ? 'on' : ''}">${n === 0 ? 'No bots' : n}</button>`).join('')}</div>
+    <span class="lbl">${cfg.mode === 'tdm' || cfg.mode === 'breach' ? 'Team size (filled with bots)' : 'Total players (filled with bots)'}</span><div class="seg" data-g="fill">${(cfg.mode === 'tdm' || cfg.mode === 'breach' ? [0, 2, 3, 4, 5] : [0, 4, 6, 8]).map(n => `<button data-v="${n}" class="${cfg.fill === n ? 'on' : ''}">${n === 0 ? 'No bots' : n}</button>`).join('')}</div>
     <button class="btn go" id="start">START MATCH</button>` : ''}
     <button class="btn ghost" id="leave">Leave room</button></div>`;
   ui.appendChild(l);
@@ -804,9 +844,9 @@ function showLobby() {
   l.querySelector('#leave').onclick = () => { G.room?.send({ t: 'bye' }); G.room?.close(); G.room = null; l.remove(); showMenu('friends'); };
   l.querySelector('#start')?.addEventListener('click', () => {
     const humans = [myRosterEntry(G.room.id, 'a'), ...[...G.lobby.players.values()].map(p => ({ id: p.id, name: p.name, agent: p.agent, primary: p.primary, secondary: p.secondary, melee: p.melee, skins: p.skins || {} }))];
-    humans.forEach((h, i) => { h.team = cfg.mode === 'tdm' ? (i % 2 ? 'b' : 'a') : 'p' + i; });
+    humans.forEach((h, i) => { h.team = cfg.mode === 'tdm' || cfg.mode === 'breach' ? (i % 2 ? 'b' : 'a') : 'p' + i; });
     let bots = [];
-    if (cfg.mode === 'tdm') {
+    if (cfg.mode === 'breach') cfg.map = 'terrace'; if (cfg.mode === 'tdm' || cfg.mode === 'breach') {
       const na = humans.filter(h => h.team === 'a').length, nb = humans.filter(h => h.team === 'b').length;
       const fa = Math.max(0, cfg.fill - na), fb = Math.max(0, cfg.fill - nb);
       bots = makeBots(fa + fb, i => i < fa ? 'a' : 'b');
@@ -819,12 +859,13 @@ function showLobby() {
 }
 
 // ---------------- boot
-Promise.all([Account.ready, R3.loadAssets()]).then(() => {
+CH.useGrips(R3.HANDS, R3.reloadPose, t => WEAPONS[t]?.slot === 2 ? 2 : 0);
+Promise.all([Account.ready, R3.loadAssets(), Account.ready.then(() => CH.loadChars([sd().agent || 'volt']).catch(e => console.warn('characters failed to load', e)))]).then(() => {
   const d = sd();
   if (!d.primary) Account.update(x => { x.shooter.primary = 'rifle'; });
   setMenuAgent();
   showMenu('play');
-  setTimeout(() => warmBaked('facility', Q.level === 'low'), 400);
+  setTimeout(() => { if (CH.ready) CH.loadChars(AGENTS.map(a => a.id)); }, 400);
 });
 requestAnimationFrame(frame);
 // drag the agent round in the menu

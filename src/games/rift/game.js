@@ -1,6 +1,7 @@
 // Match simulation: actors, weapons, damage, abilities, scoring.
 import * as THREE from 'three';
-import { Mover } from './mover.js';
+import { Mover, PACE } from './mover.js';
+import * as CH from './chars.js';
 import { WEAPONS, AGENTS, BOT_NAMES, skinById, SECONDARIES, MELEES } from './data.js';
 import { makeCharacter, setRigGun, animateRig } from './models.js';
 import * as R3 from './rig3d.js';
@@ -12,6 +13,8 @@ const rand = (a, b) => a + Math.random() * (b - a);
 export const LADDER = ['rifle', 'smg', 'burst', 'shotgun', 'lmg', 'dmr', 'hornet', 'revolver', 'sniper', 'pistol', 'katana', 'knife'];
 // killstreak rewards for real players
 export const matchLimit = (mode, seats) => mode === 'gun' ? LADDER.length : mode === 'ffa' ? (seats <= 2 ? 10 : 20) : seats <= 2 ? 10 : seats <= 4 ? 20 : 40;
+// charged by time and kills, one per agent, on Z
+export const ULTS = { volt: { name: 'Arc Storm', desc: 'Lightning hits every enemy near you.' }, wraith: { name: 'Void Walk', desc: 'Vanish for 5 seconds. Faster, and nothing can hurt you, but you can\'t shoot.' }, bastion: { name: 'Fortress', desc: 'Raise walls all round you and gain 75 shield.' }, hawk: { name: 'Sky Strike', desc: 'Call three blasts down where you aim.' }, pulse: { name: 'Second Heart', desc: 'Fully heal your whole team and add 50 shield.' }, blaze: { name: 'Overdrive', desc: 'More damage, speed and fire rate for 10 seconds.' } };
 export const STREAKS = { 3: { id: 'scan', name: 'RECON SWEEP', text: 'Enemies revealed for 6s' }, 5: { id: 'over', name: 'OVERDRIVE', text: 'More damage, speed and fire rate for 10s' }, 8: { id: 'storm', name: 'ARC STORM', text: 'Lightning hits every enemy in sight' } };
 
 const _pv = new THREE.Matrix4(), _fr = new THREE.Frustum(), _cp = new THREE.Vector3(), _sp = new THREE.Sphere();
@@ -25,7 +28,7 @@ export class Actor {
     this.meleeW = WEAPONS[o.melee] ? o.melee : 'knife';
     this.swingT = 0; this.swingDur = 0.4; this.swingW = null; this.burstLeft = 0;
     this.skins = o.skins || {};
-    this.mover = new Mover(m.world);
+    this.mover = new Mover(m.world, PACE[m.cfg.mode] || PACE.arena); this.recoilY = 0; this.ult = 0; this.voidT = 0; this.sprintOut = 0; this.landK = 0;
     this.maxHp = 100; this.mods = null; this.size = 1; this.dmgK = 1; this.speedK = 1; this.gone = false;   // mods = Overrun perks
     this.hp = 100; this.shield = 0; this.dead = false; this.respawnT = 0; this.protect = 0;
     this.slot = 1; this.ammo = { [this.primary]: WEAPONS[this.primary].mag, [this.secondary]: WEAPONS[this.secondary].mag };
@@ -35,7 +38,7 @@ export class Actor {
     this.scoped = false;
     // blue = your side, red = enemies, whichever team you're on
     this.side = this.local || (m.teams && this.team === m.myTeam) ? 'a' : 'b';
-    this.rig = R3.ready ? R3.makeAgentRig(this.agent, this.side) : makeCharacter(this.agent, this.side, null);
+    this.rig = CH.ready ? CH.makeChar(this.agent, this.side, { shadow: m.shadows }) : R3.ready ? R3.makeAgentRig(this.agent, this.side) : makeCharacter(this.agent, this.side, null);
     this.idx = m.actors.length; this.simT = 0; this.animT = 0; this.over = 0; this.gg = 0; this.inView = true;
     m.scene.add(this.rig.root);
     this.refreshGun();
@@ -43,15 +46,15 @@ export class Actor {
     if (this.isBot && m.isAuthority) this.brain = new BotBrain(this, m, m.diff);
     this.stepT = 0;
   }
-  weapon() { if (this.m.cfg.mode === 'gun') return WEAPONS[LADDER[Math.min(this.gg, LADDER.length - 1)]]; return WEAPONS[this.slot === 1 ? this.primary : this.slot === 2 ? this.secondary : this.meleeW]; }
+  weapon() { if (this.m.cfg.mode === 'gun') return WEAPONS[LADDER[Math.min(this.gg, LADDER.length - 1)]]; if (this.inv) return this.inv.gun(this); return WEAPONS[this.slot === 1 && this.primary !== 'none' ? this.primary : this.slot === 3 ? this.meleeW : this.secondary]; }
   magOf(w) { return this.mods ? Math.round(w.mag * this.mods.mag) : w.mag; }
   refreshGun() {
     const w = this.weapon();
     const sk = skinById(this.skins[w.id]);
-    if (this.rig.glb) R3.setGun(this.rig, w.id, sk?.look); else setRigGun(this.rig, w.id, sk?.look);
+    if (this.rig.u) CH.charGun(this.rig, w.id === 'none' ? null : R3.makeWorldGun(w.id, sk?.look), w.id); else if (this.rig.glb) R3.setGun(this.rig, w.id, sk?.look); else setRigGun(this.rig, w.id, sk?.look);
     this.rig.root.visible = !this.local || this.m.thirdPerson;
   }
-  switchTo(slot) { if (this.slot === slot || this.dead || this.m.cfg.mode === 'gun') return; this.slot = slot; this.reloadT = 0; this.fireCd = 0.35; this.scoped = false; this.refreshGun(); this.m.onSwitch?.(this); }
+  switchTo(slot) { if (this.inv ? !this.inv.has(slot) : slot === 1 && this.primary === 'none') return; if (this.slot === slot || this.useT > 0 || this.dead || this.m.cfg.mode === 'gun') return; this.slot = slot; this.reloadT = 0; this.fireCd = 0.35; this.scoped = false; this.refreshGun(); this.m.onSwitch?.(this); }
   startReload() {
     const w = this.weapon();
     if (w.melee || this.reloadT > 0 || this.ammo[w.id] >= this.magOf(w)) return;
@@ -60,18 +63,18 @@ export class Actor {
   }
   spawn(p, yaw) {
     const mv = this.mover;
-    mv.p = [...p]; mv.v = [0, 0, 0]; mv.yaw = yaw; mv.pitch = 0; mv.wall = null; mv.slide = 0; mv.crouch = false;
+    mv.p = [...p]; mv.v = [0, 0, 0]; mv.yaw = yaw; mv.pitch = 0; mv.wall = null; mv.slide = 0; mv.crouch = false; mv.mantle = null; mv.fly = 0; mv.stam = 1; mv.winded = false; this.voidT = 0; this.recoil = this.recoilY = 0; this.shots = 0;
     this.hp = this.maxHp; this.shield = 0; this.dead = false; this.protect = 1.6;
-    this.ammo = {}; for (const w of [this.primary, this.secondary, this.weapon().id]) this.ammo[w] = this.magOf(WEAPONS[w]);
+    this.ammo = {}; for (const w of [this.primary, this.secondary, this.weapon().id]) if (WEAPONS[w]) this.ammo[w] = this.magOf(WEAPONS[w]);
     this.swingT = 0; this.burstLeft = 0; this.over = 0;
-    this.reloadT = 0; this.healT = 0; this.grapple = null; this.cd.q = Math.min(this.cd.q, 2); this.cd.e = Math.min(this.cd.e, 2);
+    this.reloadT = 0; this.healT = 0; this.grapple = null; if (!this.m.rules) { this.cd.q = Math.min(this.cd.q, 2); this.cd.e = Math.min(this.cd.e, 2); }
     this.med = Math.max(this.med || 0, 1); // field medkits: at least one per life, max 3
-    if (this.slot !== 1) { this.slot = 1; this.refreshGun(); }
-    this.rig.root.rotation.x = 0; if (this.rig.model) this.rig.model.rotation.set(0, 0, 0);
+    if (this.slot !== 1 && !this.m.rules) { this.slot = 1; this.refreshGun(); }
+    this.rig.root.rotation.x = 0; if (this.rig.model) this.rig.model.rotation.set(0, 0, 0); if (this.rig.u) CH.stopAction(this.rig);
   }
   state() {
-    const mv = this.mover;
-    return { p: mv.p, yaw: mv.yaw, pitch: mv.pitch, speed: mv.hspeed(), crouch: mv.crouch, slide: mv.slide > 0, air: !mv.grounded && !mv.wall, wall: mv.wall ? 1 : 0, dead: this.dead, swing: this.swingT > 0 ? 1 - this.swingT / this.swingDur : 0, reload: this.reloadT > 0 && !this.weapon().melee ? Math.min(1, 1 - this.reloadT / this.weapon().reload) : 0, swingKind: WEAPONS[this.swingW]?.swing || 'punch', melee: !!this.weapon().melee };
+    const mv = this.mover, sp = mv.hspeed(); let mw = sp > 0.4 ? Math.atan2(-mv.v[0], -mv.v[2]) - mv.yaw : 0; mw -= Math.round(mw / 6.28318) * 6.28318;
+    return { move: mw, sprint: mv.sprint || (this.net && sp > 8), vy: mv.v[1], mantle: mv.mantle ? 1 : 0, glide: mv.fly > 0, scoped: this.scoped || this.ads, fire: this.wantFire, emote: this.emote, floor: this.floorY, p: mv.p, yaw: mv.yaw, pitch: mv.pitch, speed: mv.hspeed(), crouch: mv.crouch, slide: mv.slide > 0, air: !mv.grounded, wall: mv.wall ? 1 : 0, dead: this.dead, swing: this.swingT > 0 ? 1 - this.swingT / this.swingDur : 0, reload: this.reloadT > 0 && !this.weapon().melee ? Math.min(1, 1 - this.reloadT / this.weapon().reload) : 0, swingKind: WEAPONS[this.swingW]?.swing || 'punch', melee: !!this.weapon().melee };
   }
 }
 
@@ -79,12 +82,12 @@ export class Match {
   constructor({ scene, world, fx, cfg, roster, myId, isAuthority, net, low = false }) {
     Object.assign(this, { scene, world, fx, cfg, myId, isAuthority, net });
     this.diff = cfg.diff;
-    this.teams = cfg.mode === 'tdm' || cfg.mode === 'run';
+    this.teams = cfg.mode === 'tdm' || cfg.mode === 'run' || cfg.mode === 'breach'; this.shadows = !low; this.rules = null;
     this.myTeam = roster.find(r => r.id === myId)?.team;
     this.botEvery = low ? 3 : 2; this.tick = 0; this.frameN = 0; this.camera = null;
     this.actors = [];
     this.time = 0; this.over = false; this.feed = []; this.score = { a: 0, b: 0 };
-    this.projectiles = []; this.zones = []; this.tempPads = [];
+    this.projectiles = []; this.zones = []; this.tempPads = []; this.strikes = [];
     this.thirdPerson = false;
     for (const r of roster) this.addActor(r);
     this.me = this.actors.find(a => a.id === myId);
@@ -95,12 +98,12 @@ export class Match {
   // late: someone taking a seat while the match is running. They stay out of sight until we hear where they are
   addActor(r, late = false) {
     const a = new Actor(this, { ...r, local: r.id === this.myId });
-    this.actors.push(a); if (!a.local && !this.owns(a)) { a.dead = a.gone = true; } if (late && this.owns(a)) this.respawn(a, true);
+    this.actors.push(a); if (!a.local && !this.owns(a)) { a.dead = a.gone = true; } if (this.rules?.seat) { this.rules.seat(a); if (late) a.dead = true; } else if (late && this.owns(a)) this.respawn(a, true);
     return a;
   }
   removeActor(id) {
     const i = this.actors.findIndex(a => a.id === id);
-    if (i < 0) return;
+    if (i < 0) return; this.rules?.left?.(this.actors[i]);
     this.scene.remove(this.actors[i].rig.root);
     this.actors.splice(i, 1);
   }
@@ -112,8 +115,9 @@ export class Match {
   }
   isEnemy(a, b) { return this.teams ? a.team !== b.team : a !== b; }
   spawnPoint(a) {
-    const sp = this.world.def.spawns;
-    let pool = !this.teams ? [...sp.a, ...sp.b, ...this.world.nodes.filter((_, i) => i % 37 === 0).map(n => n.p)] : sp[a.team];
+    if (this.rules?.spawnFor) return this.rules.spawnFor(a);
+    const sp = this.world.def.spawns, fr = this.world.def.free || [];
+    let pool = !this.teams ? [...sp.a, ...sp.b, ...fr, ...this.world.nodes.filter((_, i) => i % 37 === 0).map(n => n.p)] : [...sp[a.team], ...(this.time > 5 ? fr : [])];
     // farthest from enemies
     let best = pool[0], bd = -1;
     for (const p of pool) {
@@ -143,7 +147,7 @@ export class Match {
   fire(a) {
     const w = a.weapon();
     if (w.melee) return this.swing(a, w);
-    if (a.reloadT > 0 || a.fireCd > 0 || a.dead) return false;
+    if (a.reloadT > 0 || a.fireCd > 0 || a.dead || a.voidT > 0 || a.mover.mantle || a.mover.fly || a.sprintOut > 0) return false;
     if (w.pellets) return this.fireShotgun(a, w);
     if (a.ammo[w.id] <= 0) { if (a.local) snd.empty(); a.startReload(); a.fireCd = 0.25; return false; }
     if (!w.auto && a.firedHeld && !(w.burst && a.burstLeft > 0)) return false;
@@ -151,16 +155,17 @@ export class Match {
     a.ammo[w.id]--; a.fireCd = 60 / w.rpm * (a.over > 0 ? 0.75 : 1) / (a.mods?.rate || 1); a.shots++;
     if (w.burst) { if (a.burstLeft > 0) a.burstLeft--; else a.burstLeft = w.burst - 1; if (a.burstLeft === 0) a.fireCd = w.burstCd; }
     const mv = a.mover;
-    const moving = Math.min(1, mv.hspeed() / 7);
-    let spread = w.spread + moving * w.moveSpread + (!mv.grounded && !mv.wall ? w.airSpread : 0) + Math.min(a.shots, 10) * w.recoil * 0.25;
-    if (mv.crouch && mv.grounded) spread *= 0.7;
+    // stand still (or crouch) and the gun goes where you point; run or jump and it doesn't
+    const strict = this.cfg.mode === 'breach' ? 1.5 : 1, moving = Math.min(1, Math.max(0, mv.hspeed() / mv.pace.run - 0.32) / 0.6);
+    let spread = w.spread + moving * w.moveSpread * strict + (!mv.grounded ? w.airSpread * strict : 0) + Math.min(a.shots, 8) * w.recoil * 0.07;
+    if (mv.crouch && mv.grounded) spread *= 0.75; if (a.ads) spread *= 0.6;
     if (w.id === 'sniper') spread = a.scoped ? moving * 0.02 + (!mv.grounded ? 0.08 : 0) : 0.06 + moving * 0.05;
     const eye = mv.eye();
-    const yaw = mv.yaw + (Math.random() - .5) * 2 * spread, pitch = mv.pitch + a.recoil + (Math.random() - .5) * 2 * spread;
+    const sr = Math.sqrt(Math.random()) * spread, sa = Math.random() * 6.28318, A = this.aimOf(a, eye), yaw = A[0] + Math.cos(sa) * sr, pitch = A[1] + Math.sin(sa) * sr;
     let dir = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)], res = this.trace(a, eye, dir, w.range);
     // near misses on bots bend onto them (never on real players)
     if (a.help && !res.actor) { const t = this.nearestBot(a, eye, yaw, pitch, 0.075); if (t) { const c = Math.cos(t.p); dir = [-Math.sin(t.y) * c, Math.sin(t.p), -Math.cos(t.y) * c]; res = this.trace(a, eye, dir, w.range); } }
-    a.recoil += w.recoil * (0.6 + Math.random() * 0.5);
+    this.kickGun(a, w);
     if (a.local) this.onLocalShot?.(w);
     const end = res.point;
     this.shotFx(a, end, res);
@@ -169,16 +174,25 @@ export class Match {
     if (a.ammo[w.id] === 0) setTimeout(() => a.startReload(), 150);
     return true;
   }
+  // where a shot goes before spread: your view plus recoil. In third person it converges on what the crosshair covers
+  aimOf(a, eye) {
+    const mv = a.mover, c = a.local && this.thirdPerson ? this.camRay : null; if (!c) return [mv.yaw + a.recoilY, mv.pitch + a.recoil];
+    const h = this.trace(a, c.o, c.d, 300), d = [h.point[0] - eye[0], h.point[1] - eye[1], h.point[2] - eye[2]]; return [Math.atan2(-d[0], -d[2]), Math.atan2(d[1], Math.hypot(d[0], d[2]))];
+  }
+  // recoil: climbs for the first shots, then sways side to side in the same pattern every time, so it can be learned
+  kickGun(a, w) {
+    const n = a.shots, k = (a.ads ? 0.78 : 1) * (a.mover.crouch ? 0.85 : 1) * (a.isBot ? 0.25 : 1), climb = w.climb || 8; a.recoil += w.recoil * (n <= climb ? 1 : 0.12) * k; if (w.auto && n > 4) a.recoilY += (w.side || w.recoil * 0.7) * Math.sin((n - 4) * 0.62) * k; a.kickT = 0.13; if (a.rig.u) a.rig.kick = 1;
+  }
   fireShotgun(a, w) {
     if (a.ammo[w.id] <= 0) { if (a.local) snd.empty(); a.startReload(); a.fireCd = 0.25; return false; }
     if (a.firedHeld) return false;
     a.firedHeld = true; a.ammo[w.id]--; a.fireCd = 60 / w.rpm / (a.mods?.rate || 1);
     const mv = a.mover, eye = mv.eye();
-    const cone = (a.ads ? w.adsSpread : w.spread) + (!mv.grounded && !mv.wall ? w.airSpread : 0);
-    const hits = new Map();
+    const cone = (a.ads ? w.adsSpread : w.spread) + (!mv.grounded ? w.airSpread : 0);
+    const hits = new Map(), AA = this.aimOf(a, eye);
     for (let i = 0; i < w.pellets; i++) {
       const r = Math.sqrt(Math.random()) * cone, th = Math.random() * Math.PI * 2;
-      const yaw = mv.yaw + Math.cos(th) * r, pitch = mv.pitch + a.recoil + Math.sin(th) * r;
+      const yaw = AA[0] + Math.cos(th) * r, pitch = AA[1] + Math.sin(th) * r;
       const dir = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
       const res = this.trace(a, eye, dir, w.range);
       this.shotFx(a, res.point, res, i > 0);
@@ -197,7 +211,7 @@ export class Match {
   }
   // melee: hit the closest enemy inside the reach cone (with line of sight); backstabs and lunges
   swing(a, w, quick = false) {
-    if (a.fireCd > 0 || a.dead || (a.swingT > 0 && !quick)) return false;
+    if (a.fireCd > 0 || a.dead || a.voidT > 0 || a.mover.fly || (a.swingT > 0 && !quick)) return false;
     if (!w.auto && a.firedHeld && !quick) return false;
     a.firedHeld = true;
     const dur = 60 / w.rpm;
@@ -295,11 +309,11 @@ export class Match {
   }
   owns(a) { return a.local || (a.isBot && this.isAuthority); }
   damage(to, dmg, from, head, weapon) {
-    if (to.dead || to.protect > 0 || this.over) return;
+    if (to.dead || to.protect > 0 || to.voidT > 0 || this.over || this.rules?.safe?.(to)) return;
     if (to.shield > 0) { const s = Math.min(to.shield, dmg); to.shield -= s; dmg -= s; }
     to.hp -= dmg;
     if (from) { from.damage += dmg; to.lastHitBy = from.id; }
-    if (to.local) this.onLocalHurt?.(from, dmg);
+    if (to.rig.u) to.rig.flinch = 1; if (to.local) this.onLocalHurt?.(from, dmg);
     if (to.isBot && to.brain && from && !to.brain.target && from !== to) { to.brain.lastSeen = [...from.mover.p]; to.brain.lastSeenT = this.time; }
     if (to.hp <= 0 && to.local && this.run?.lastChance()) return;
     if (to.hp <= 0) {
@@ -317,22 +331,37 @@ export class Match {
     if (k && k !== v) {
       k.kills++; k.streak++; if (head) k.headshots++; if (!this.run) k.med = Math.min(3, (k.med || 0) + 1);
       if (this.cfg.mode === 'gun' && k.gg < LADDER.length) { k.gg++; const nw = k.weapon(); k.ammo[nw.id] = nw.mag; k.reloadT = 0; k.fireCd = 0.25; k.scoped = false; k.refreshGun(); this.onSwitch?.(k); }
-      if (!k.isBot && !this.run && STREAKS[k.streak] && this.owns(k)) this.streakReward(k, STREAKS[k.streak]);
+      if (!this.run) this.charge(k, 16);
       if (this.cfg.mode === 'tdm') this.score[k.team]++;
     } else if (this.cfg.mode === 'tdm') this.score[v.team === 'a' ? 'b' : 'a']++;
     this.feed.unshift({ k: k?.name || '', kt: k?.team, v: v.name, vt: v.team, head, w: weapon, t: this.time, mine: k?.local || v.local });
     this.feed = this.feed.slice(0, 6);
-    this.lastPts = this.run?.killed(v, k, head); this.onKill?.(k, v, head);
+    this.lastPts = this.run?.killed(v, k, head); this.rules?.killed(v, k, head, weapon); this.onKill?.(k, v, head);
     if (this.isAuthority) this.checkEnd();
   }
   checkEnd() {
-    if (this.over || this.cfg.mode === 'run') return;
+    if (this.over || this.cfg.mode === 'run' || this.rules) return;
     const top = Math.max(...this.actors.map(a => a.kills));
     const reached = !this.teams ? (this.cfg.mode === 'gun' ? this.actors.some(a => a.gg >= LADDER.length) : top >= this.limit) : Math.max(this.score.a, this.score.b) >= this.limit;
     if (reached || this.time >= this.duration) { this.end(); this.net?.send({ t: 'end', score: this.score }); }
   }
   end() { if (this.over) return; this.over = true; this.onEnd?.(); }
 
+  // ---------- ultimates
+  charge(a, n) { const was = a.ult; a.ult = Math.min(100, a.ult + n); if (a.local && was < 100 && a.ult >= 100) this.onUlt?.(); }
+  useUlt(a) {
+    if (a.dead || a.ult < 100 || this.over || this.run || a.mover.fly || this.rules?.frozen?.(a)) return false; a.ult = 0; const mv = a.mover, eye = mv.eye(), A = this.aimOf(a, eye), d = [-Math.sin(A[0]) * Math.cos(A[1]), Math.sin(A[1]), -Math.cos(A[0]) * Math.cos(A[1])], h = this.trace(a, eye, d, 90);
+    let p = h.point; const dn = this.world.ray([p[0] - d[0] * 0.3, p[1] + 0.3, p[2] - d[2] * 0.3], [0, -1, 0], 40); if (dn) p = [p[0], p[1] + 0.3 - dn.t, p[2]]; const id = a.agent.id; this.runUlt(a, id, p, mv.yaw); this.net?.send({ t: 'abil', id: 'ult', k: id, from: a.id, p: p.map(v => +v.toFixed(2)), yaw: +mv.yaw.toFixed(3) }); this.onUlted?.(a, ULTS[id]); return true;
+  }
+  runUlt(a, id, p, yaw) {
+    const mine = this.owns(a), c = a.mover.p, eye = a.mover.eye();
+    if (id === 'volt') { if (mine) for (const e of this.actors) { if (e.dead || e.gone || !this.isEnemy(a, e)) continue; const q = [e.mover.p[0], e.mover.p[1] + 1.2, e.mover.p[2]], L = Math.hypot(q[0] - eye[0], q[2] - eye[2]); if (L > 26 && !(L < 45 && this.world.los(eye, q))) continue; const r = this.world.ray(q, [0, 1, 0], 14); this.fx.bolt?.([q[0], q[1] + (r ? r.t : 12), q[2]], q); this.applyHit(a, e, { id: 'storm', dmg: 85, head: 1 }, false, 0); } this.fx.sphere(eye, 9, 0xc6ff2e, 0.5, 0.35); snd.boom(); }
+    else if (id === 'wraith') { a.voidT = 5; this.fx.sphere(eye, 1.4, 0x9b7bff, 0.5); }
+    else if (id === 'bastion') { const s = 3.1, y = c[1], mk = (x0, z0, x1, z1) => this.addBarrier({ min: [c[0] + x0, y, c[2] + z0], max: [c[0] + x1, y + 2.4, c[2] + z1], mat: 'barrier' }, 11); mk(-s, -s - 0.15, s, -s + 0.15); mk(-s, s - 0.15, s, s + 0.15); mk(-s - 0.15, -s, -s + 0.15, s); mk(s - 0.15, -s, s + 0.15, s); if (mine) a.shield = Math.min(150, a.shield + 75); this.fx.sphere(eye, 3, 0x36dcff, 0.5, 0.4); }
+    else if (id === 'hawk') { for (let i = 0; i < 3; i++) this.strikes.push({ t: 1 + i * 0.45, p: [p[0] + [0, 2.6, -2.4][i], p[1], p[2] + [0, -2.2, 2.6][i]], a, warn: false }); }
+    else if (id === 'pulse') { for (const e of this.actors) if (!e.dead && !this.isEnemy(a, e)) { this.fx.sphere(e.mover.eye(), 1.3, 0x5dffb0, 0.6, 0.4); if (this.owns(e)) { e.hp = e.maxHp; e.shield = Math.min(150, e.shield + 50); } } if (!this.teams && mine) a.hp = a.maxHp; }
+    else if (id === 'blaze') { a.over = 10; this.fx.ring(c, 0xff5a1a, 4); }
+  }
   // ---------- killstreaks
   streakReward(a, r) {
     if (r.id === 'scan') { for (const e of this.actors) if (this.isEnemy(a, e)) e.revealUntil = this.time + 6; }
@@ -363,7 +392,7 @@ export class Match {
     return true;
   }
   useAbility(a, key) {
-    if (a.dead || a.cd[key] > 0 || this.over) return false;
+    if (a.dead || a.cd[key] > 0 || this.over || a.mover.fly || a.voidT > 0 || this.rules?.noAbil?.(a, key)) return false;
     const ab = a.agent[key];
     a.cd[key] = ab.cd * (a.mods?.cd ?? 1);
     const mv = a.mover, eye = mv.eye();
@@ -434,7 +463,7 @@ export class Match {
   remoteAbility(m) {
     const a = this.actors.find(x => x.id === m.from);
     if (!a) return;
-    if (m.id === 'streak') { if (m.k === 'over') a.over = 10; }
+    if (m.id === 'streak') { if (m.k === 'over') a.over = 10; } else if (m.id === 'ult') { this.runUlt(a, m.k, m.p, m.yaw); this.onUlted?.(a, ULTS[m.k]); }
     else if (m.id === 'wall') this.addBarrier(m.box, 8);
     else if (m.id === 'pad') this.addPad(m.p, m.flat, 12);
     else if (m.id === 'recon') { for (const e of this.actors) if (this.isEnemy(a, e)) e.revealUntil = this.time + m.until; }
@@ -468,7 +497,8 @@ export class Match {
     this.time += dt; this.tick++;
     for (const a of this.actors) {
       a.fireCd -= dt; a.protect -= dt; a.cd.q = Math.max(0, a.cd.q - dt); a.cd.e = Math.max(0, a.cd.e - dt);
-      a.recoil *= Math.exp(-dt * 7);
+      a.kickT -= dt; const rk = Math.exp(-dt * (a.kickT > 0 ? 0.6 : 9)); a.recoil *= rk; a.recoilY *= rk; if (a.voidT > 0) a.voidT -= dt; if (!this.run && !a.dead) this.charge(a, dt * 0.5);
+      if (a.mover.sprint) a.sprintOut = 0.14; else if (a.sprintOut > 0) a.sprintOut -= dt;
       if (a.swingT > 0) a.swingT -= dt; if (a.quickT > 0) a.quickT -= dt;
       if (a.pendingHit) { a.pendingHit.t -= dt; if (a.pendingHit.t <= 0) { const ph = a.pendingHit; a.pendingHit = null; const d = Math.hypot(ph.e.mover.p[0] - a.mover.p[0], ph.e.mover.p[2] - a.mover.p[2]); if (d < ph.w.reach + 0.6 && !a.dead) this.meleeHit(a, ph.e, ph.w); } }
       if (a.burstLeft > 0 && a.fireCd <= 0 && this.owns(a)) { if (a.weapon().burst) this.fire(a); else a.burstLeft = 0; }
@@ -478,7 +508,7 @@ export class Match {
       if (a.over > 0) a.over -= dt;
       if (!this.owns(a)) continue;
       if (a.dead) {
-        a.respawnT -= dt; if (this.run) { if (a.isBot && a.respawnT <= 0) a.gone = true; continue; }
+        if (this.rules) continue; a.respawnT -= dt; if (this.run) { if (a.isBot && a.respawnT <= 0) a.gone = true; continue; }
         if (a.respawnT <= 0) this.respawn(a);
         continue;
       }
@@ -490,7 +520,8 @@ export class Match {
         sdt = a.simT; a.simT = 0;
         inp = a.brain.update(sdt);
       }
-      a.mover.speedMul = a.weapon().speedMul * (a.scoped ? 0.55 : 1) * (a.over > 0 ? 1.15 : 1) * a.speedK * (a.mods?.speed || 1);
+      if (this.rules?.frozen?.(a)) inp = { ...inp, fwd: 0, right: 0, jump: false, fire: false, sprint: false };
+      a.mover.noSprint = a.wantFire || a.ads || a.scoped || a.reloadT > 0 && this.cfg.mode !== 'royale' && a.weapon().slot === 1 && a.weapon().id === 'lmg'; a.mover.speedMul = (a.voidT > 0 ? 1.35 : 1) * a.weapon().speedMul * (a.scoped ? 0.55 : a.ads ? 0.72 : 1) * (a.over > 0 ? 1.15 : 1) * a.speedK * (a.mods?.speed || 1);
       // grapple pull
       if (a.grapple) {
         const g = a.grapple, mv = a.mover; g.t += sdt;
@@ -499,14 +530,15 @@ export class Match {
         else { for (let i = 0; i < 3; i++) mv.v[i] += d[i] / L * 70 * sdt; mv.v[1] += 22 * sdt * 0.8; const sp = Math.hypot(...mv.v); if (sp > 26) mv.v = mv.v.map(x => x * 26 / sp); mv.grounded = false; }
       }
       a.mover.step(sdt, inp);
-      if (a.local && localInput.fire) a.wantFire = true; else if (a.local) a.wantFire = false;
-      if (a.wantFire) this.fire(a);
+      if (a.local) a.wantFire = !!inp.fire;
+      a.useWant = a.local ? !!inp.use : a.useWant; if (a.wantFire && !(a.useT > 0)) this.fire(a);
       // fire zones
       for (const z of this.zones) if (this.isEnemy(z.owner, a) && Math.hypot(a.mover.p[0] - z.p[0], a.mover.p[2] - z.p[2]) < z.r && Math.abs(a.mover.p[1] - z.p[1]) < 2) { a.burn = (a.burn || 0) + 30 * sdt; if (a.burn >= 5) { this.damage(a, 5, z.owner, false, 'fire'); a.burn = 0; } }
       // falling out of the map
       if (a.mover.p[1] < this.world.def.killY) this.damage(a, 999, null, false, 'fall');
     }
-    this.run?.step(dt);
+    this.run?.step(dt); this.rules?.step(dt);
+    for (let i = this.strikes.length - 1; i >= 0; i--) { const s = this.strikes[i]; s.t -= dt; if (!s.warn && s.t < 0.95) { s.warn = true; this.fx.ring(s.p, 0xffa531, 4.6); } if (s.t <= 0) { this.strikes.splice(i, 1); this.fx.bolt?.([s.p[0], s.p[1] + 40, s.p[2]], s.p); this.fx.sphere([s.p[0], s.p[1] + 1, s.p[2]], 4.6, 0xffa531, 0.45, 0.55); this.fx.spark([s.p[0], s.p[1] + 0.5, s.p[2]], 40, [1, 0.7, 0.3], 12); snd.boom(); if (this.owns(s.a)) for (const e of this.actors) { if (e.dead || !this.isEnemy(s.a, e)) continue; const d = Math.hypot(e.mover.p[0] - s.p[0], e.mover.p[2] - s.p[2]); if (d < 4.6 && Math.abs(e.mover.p[1] - s.p[1]) < 5) this.applyHit(s.a, e, { id: 'strike', dmg: Math.round(95 * (1 - d / 9)), head: 1 }, false, 0); } } }
     // projectiles
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i];
@@ -545,7 +577,7 @@ export class Match {
           for (let j = 0; j < 3; j++) mv.p[j] = A.p[j] + (C.p[j] - A.p[j]) * f + (j === 1 ? 0 : v[j] * ex); mv.yaw = A.yaw + dy * f; mv.pitch = A.pitch + (C.pitch - A.pitch) * f;
         }
         mv.crouch = n.crouch; mv.slide = n.slide ? 1 : 0; mv.grounded = !n.air;
-        mv.v = n.v || [0, 0, 0];
+        mv.v = n.v || [0, 0, 0]; mv.fly = n.fly || 0;
       }
       if (a.local && !this.thirdPerson) { a.rig.root.visible = a.inView = false; continue; }
       let vis = true, far = 0;
@@ -553,7 +585,7 @@ export class Match {
       a.inView = vis; a.animT += dt;
       a.rig.root.visible = vis;
       if (vis && (far < 144 || ((this.frameN + a.idx) & 1) === 0)) {
-        if (a.rig.glb) R3.animateAgent(a.rig, a.state(), a.animT); else animateRig(a.rig, a.state(), a.animT);
+        if (a.rig.u) { const s = a.state(), g = a.rig; CH.setLod(g, far < (this.shadows ? 420 : 80)); g.u.uFade.value = a.voidT > 0 ? (this.isEnemy(this.me || a, a) ? 0.12 : 0.45) : 1; if (s.air) { if (far < 900 && ((this.frameN + a.idx) & 3) === 0) { const h = this.world.ray([mv.p[0], mv.p[1] + 0.3, mv.p[2]], [0, -1, 0], 14); a.floorY = h ? mv.p[1] + 0.3 - h.t : undefined; } } else a.floorY = undefined; if (this.world.def.sun && far < 3600 && ((this.frameN + a.idx * 3) % 14 === 0 || g.lit === undefined)) g.lit = this.world.ray([mv.p[0], mv.p[1] + 1.1, mv.p[2]], this.world.def.sun, 40) ? 0.08 : 1; if (g.lit !== undefined) g.u.uLit.value += (g.lit - g.u.uLit.value) * Math.min(1, a.animT * 8); CH.animateChar(g, s, a.animT); } else if (a.rig.glb) R3.animateAgent(a.rig, a.state(), a.animT); else animateRig(a.rig, a.state(), a.animT);
         a.animT = 0;
       } else if (vis) { a.rig.root.position.set(mv.p[0], mv.p[1], mv.p[2]); }
       // footsteps for nearby enemies
@@ -565,7 +597,7 @@ export class Match {
   }
   panTo(p) { const mv = this.me?.mover; if (!mv) return 0; const x = p[0] - mv.p[0], z = p[2] - mv.p[2], L = Math.hypot(x, z) || 1; return Math.max(-0.85, Math.min(0.85, (x * Math.cos(mv.yaw) - z * Math.sin(mv.yaw)) / L)); }
   dispose() {
-    for (const a of this.actors) this.scene.remove(a.rig.root);
+    this.rules?.dispose?.(); for (const a of this.actors) this.scene.remove(a.rig.root);
     for (const p of this.projectiles) this.scene.remove(p.mesh);
   }
 }

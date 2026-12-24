@@ -16,6 +16,15 @@ Older notes (previous versions of each game) are in this file's git history.
 | topics/stellar | Starforge, clicker | src/games/starforge |
 | topics/logic | Gambit, chess | src/games/gambit |
 
+## In progress: the shooter rebuilt round Valorant and Fortnite (25 December)
+
+**Stage 1, live**
+- Six new agents (own designs, new outfits), new movement (sprint with stamina, slide, mantle), recoil you can learn, accuracy when you stop, one ultimate per agent on Z.
+- Breach: 5v5 rounds with a buy phase, credits, two sites, set or shut down the Core. New sunny map, Terrace. Online with its own servers, or against bots in Practice.
+- Arena keeps team deathmatch, gun game and free for all, with fast respawns.
+
+**Next**: Royale, the last-one-standing island mode.
+
 ## Done: PvP shooter, plain chess, Apex GP (24 December, later)
 
 Asked for: PvP in the shooter, chess put back to normal chess, the racer kept, and a second racer that's realistic F1 with very good graphics.

@@ -297,7 +297,7 @@ export function makeFPArms(agent, team) {
 const D2R = Math.PI / 180;
 // gun-local grip centres in Blender units (x, forward, up) -> three (x, up, -forward)
 const pg = (y = -0.005, z = -0.065, ang = 17, zr = -0.034) => ({ p: [0, y + zr * Math.sin(ang * D2R), z + 0.035 + zr * Math.cos(ang * D2R)], ang });
-const HANDS = {
+export const HANDS = {
   rifle: { r: pg(), l: { p: [0, 0.3, -0.01], ang: 12, kind: 'v' } },
   smg: { r: pg(-0.02), l: { p: [0, 0.255, 0.035], kind: 'h' } },
   sniper: { r: pg(-0.02, -0.065, 22), l: { p: [0, 0.4, 0.035], kind: 'h' } },
@@ -319,9 +319,10 @@ export const MELEE_POSE = { knife: [0.5, 0.25, -0.3], katana: [0.95, 0.12, -0.45
 export const ELBOW_R = new THREE.Vector3(0.36, -0.55, 0.05), ELBOW_L = new THREE.Vector3(-0.45, -0.62, -0.25), ELBOW_LP = new THREE.Vector3(-0.25, -0.62, -0.05);
 export const FPT = { HIP, HIP_P, HIP_M, ELBOW_R, ELBOW_L, ELBOW_LP, MELEE_POSE };
 
+const SLEEVE = { volt: 0xa8cc18, wraith: 0x4a2f9e, bastion: 0xd5dbe3, hawk: 0xe07018, pulse: 0xe6eaec, blaze: 0x2a222b };
 export function hasFPArms() { return !!armsGLTF; }
 export function makeFPRig(agent, team) {
-  const plate = new THREE.Color(agent.color).lerp(new THREE.Color(0x2a2d33), 0.9);
+  const plate = new THREE.Color(agent.color).lerp(new THREE.Color(0x2a2d33), 0.55);
   const mats = {};
   armsGLTF.scene.traverse(o => {
     if (!o.isMesh) return;
@@ -330,7 +331,7 @@ export function makeFPRig(agent, team) {
       const c = m.clone();
       if (c.name === 'GlovePlate') { c.color.copy(plate); c.metalness = 0.6; c.roughness = 0.34; }
       if (c.name === 'ArmGlow') { const t = new THREE.Color(TEAM[team] || 0x7ff6ff); c.color.copy(t); c.emissive = t; c.emissiveIntensity = 0.6; c.toneMapped = false; }
-      if (c.name === 'Sleeve') { c.color.set(agent.accent).lerp(new THREE.Color(0x16181d), 0.9); c.roughness = 0.92; }
+      if (c.name === 'Sleeve') { c.color.set(SLEEVE[agent.id] || agent.accent); c.roughness = 0.92; }
       if (c.name === 'Glove') { c.roughness = 0.62; }
       if (c.name === 'ArmMetal') { c.metalness = 0.9; c.roughness = 0.3; }
       mats[c.name] = c;

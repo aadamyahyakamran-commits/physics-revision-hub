@@ -1,190 +1,97 @@
-// Movement shared by the player and bots: Source-style air strafing + auto bunny-hop,
-// slides, wall-runs, double jump and step-up on stairs.
+// Movement shared by the player and bots: snappy ground control, sprint with stamina, slides, mantling
+// over ledges, and (island only) skydiving and gliding. Works over boxes and over a terrain heightfield.
 export const MV = {
-  grav: 24, jump: 7.9, djump: 7.2, run: 11, crouch: 5, accel: 18, airAccel: 110, airCap: 1.8,
-  friction: 10, stop: 5, maxH: 32, slideBoost: 5.5, slideFric: 0.5, stepH: 0.62,
-  R: 0.4, H: 1.8, HC: 1.05,
+  grav: 21, jump: 7.4, stepH: 0.62, R: 0.38, H: 1.8, HC: 1.15,
+  accel: 62, stop: 52, air: 13, slideV: 11, slideDrag: 6.2, mantle: 2.1,
 };
+// how fast each mode moves. walk: Shift walks quietly instead of sprinting
+export const PACE = { arena: { run: 6.8, sprint: 9.6, crouch: 3.4 }, breach: { run: 6.3, sprint: 6.3, crouch: 3.1, walk: 3.4 }, royale: { run: 6.4, sprint: 9.4, crouch: 3.2 } };
 
 export class Mover {
-  constructor(world) {
-    this.world = world;
-    this.p = [0, 0, 0]; this.v = [0, 0, 0];
-    this.yaw = 0; this.pitch = 0;
-    this.grounded = false; this.crouch = false; this.slide = 0; this.slideCd = 0;
-    this.wall = null; this.wallT = 0; this.wallCd = 0; this.jumps = 1; this.jumpHeld = false;
-    this.speedMul = 1; this.landed = 0; this.airT = 0; this.events = [];
+  constructor(world, pace = PACE.arena) {
+    this.world = world; this.pace = pace;
+    this.p = [0, 0, 0]; this.v = [0, 0, 0]; this.yaw = 0; this.pitch = 0;
+    this.grounded = false; this.crouch = false; this.slide = 0; this.slideCd = 0; this.sprint = false; this.stam = 1; this.stamT = 0; this.winded = false; this.walking = false;
+    this.wall = null; this.jumpHeld = false; this.crouchHeld = false; this.mantle = null; this.fly = 0; this.coyote = 0; this.buf = 0;
+    this.speedMul = 1; this.airT = 0; this.fallV = 0; this.events = []; this.moveYaw = 0; this.eyeH = 1.62; this.noSprint = false;
   }
   height() { return this.crouch || this.slide > 0 ? MV.HC : MV.H; }
-  eye() { return [this.p[0], this.p[1] + (this.crouch || this.slide > 0 ? 0.92 : 1.62), this.p[2]]; }
+  eye() { return [this.p[0], this.p[1] + this.eyeH, this.p[2]]; }
   hspeed() { const v = this.v; return Math.sqrt(v[0] * v[0] + v[2] * v[2]); }
   blocked(p, h) { return this.world.overlap6(p[0] - MV.R, p[1], p[2] - MV.R, p[0] + MV.R, p[1] + h, p[2] + MV.R); }
+  floor(p) { return this.world.hf ? this.world.hf.at(p[0], p[2]) : -1e9; }
 
   step(dt, inp) {
-    const v = this.v;
-    this.yaw = inp.yaw; this.pitch = inp.pitch;
-    const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
-    // forward = -z rotated by yaw
-    const fx = -sy, fz = -cy, rx = cy, rz = -sy;
-    let wx = fx * inp.fwd + rx * inp.right, wz = fz * inp.fwd + rz * inp.right;
-    const wl = Math.hypot(wx, wz);
-    if (wl > 0) { wx /= wl; wz /= wl; }
-    this.slideCd -= dt; this.wallCd -= dt;
+    const v = this.v, P = this.pace; this.yaw = inp.yaw; this.pitch = inp.pitch;
+    const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw); let wx = -sy * inp.fwd + cy * inp.right, wz = -cy * inp.fwd - sy * inp.right; const wl = Math.sqrt(wx * wx + wz * wz), amt = Math.min(1, wl); if (wl > 0) { wx /= wl; wz /= wl; this.moveYaw = Math.atan2(-inp.right, inp.fwd); }
+    this.slideCd -= dt; this.buf -= dt; this.coyote -= dt;
+    const jumpHit = inp.jump && !this.jumpHeld, crouchHit = inp.crouch && !this.crouchHeld; this.jumpHeld = !!inp.jump; this.crouchHeld = !!inp.crouch; if (jumpHit) this.buf = 0.14;
+    if (this.mantle) { this.climb(dt); this.setEye(dt); return; }
+    if (this.fly) { this.soar(dt, wx, wz, wl, jumpHit); this.setEye(dt); return; }
 
-    // crouch / slide
-    const wantCrouch = !!inp.crouch;
-    if (wantCrouch && !this.crouch && this.slide <= 0) {
-      if (this.grounded && this.hspeed() > 7.5 && this.slideCd <= 0) {
-        this.slide = 1.05; this.slideCd = 1.1;
-        const hs = this.hspeed();
-        const k = (hs + MV.slideBoost) / hs; v[0] *= k; v[2] *= k;
-        this.events.push('slide');
-      }
+    // sprint: needs forward input, stops while you shoot, aim or crouch
+    const want = !!inp.sprint && !P.walk && inp.fwd > 0.3 && amt > 0.5 && !inp.crouch && !this.noSprint; if (this.winded && this.stam > 0.3) this.winded = false;
+    this.sprint = want && !this.winded && this.slide <= 0 && (this.grounded || this.sprint); this.walking = !!(P.walk && inp.sprint);
+    if (this.sprint && this.grounded) { this.stam -= dt / 7; this.stamT = 0.7; if (this.stam <= 0) { this.stam = 0; this.winded = true; } } else { this.stamT -= dt; if (this.stamT <= 0) this.stam = Math.min(1, this.stam + dt / 3.2); }
+
+    // crouch, or slide when you're moving fast
+    if (crouchHit && this.grounded && this.slide <= 0 && this.slideCd <= 0 && !P.walk && this.hspeed() > P.run * this.speedMul * 1.08) {
+      const hs = this.hspeed(), k = Math.max(hs, MV.slideV * Math.min(1, this.speedMul)) / hs; v[0] *= k; v[2] *= k; this.slide = 1.25; this.slideCd = 0.55; this.events.push('slide');
     }
-    if (!wantCrouch) {
-      if (this.crouch || this.slide > 0) {
-        // stand up only if there's room
-        if (!this.blocked(this.p, MV.H)) { this.crouch = false; this.slide = 0; }
-      }
-    } else if (this.slide <= 0) this.crouch = true;
-    if (this.slide > 0) { this.slide -= dt; if (this.slide <= 0 || this.hspeed() < 4) { this.slide = 0; this.crouch = wantCrouch; } }
+    if (!inp.crouch) { if ((this.crouch || this.slide > 0) && !this.blocked(this.p, MV.H)) { this.crouch = false; this.slide = 0; } } else if (this.slide <= 0) this.crouch = true;
+    if (this.slide > 0) { this.slide -= dt; if (this.slide <= 0 || this.hspeed() < 3.6) { this.slide = 0; this.crouch = !!inp.crouch || !!this.blocked(this.p, MV.H); } }
 
-    // jumping (auto bunny-hop while held)
-    const jumpPressed = inp.jump && !this.jumpHeld;
-    this.jumpHeld = !!inp.jump;
-    if (this.wall && jumpPressed) {
-      const n = this.wall.n;
-      v[0] += n[0] * 7.5; v[2] += n[2] * 7.5; v[1] = MV.jump * 1.02;
-      this.wall = null; this.wallCd = 0.35; this.jumps = 1; this.events.push('walljump');
-    } else if (this.grounded && inp.jump) {
-      v[1] = MV.jump; this.grounded = false; this.events.push('jump');
-      if (this.slide > 0) { this.slide = 0; this.crouch = false; } // slide-hop keeps momentum
-    } else if (!this.grounded && jumpPressed && this.jumps > 0) {
-      this.jumps--; v[1] = MV.djump; this.events.push('djump');
-      // double jump lets you redirect a little
-      if (wl > 0) { const hs = this.hspeed(); const nx = v[0] * 0.55 + wx * hs * 0.45, nz = v[2] * 0.55 + wz * hs * 0.45; const nl = Math.hypot(nx, nz) || 1; v[0] = nx / nl * hs; v[2] = nz / nl * hs; }
+    // jump, with a little forgiveness at ledges and just before landing
+    if (this.buf > 0 && (this.grounded || this.coyote > 0)) {
+      this.buf = 0; this.coyote = 0; v[1] = MV.jump; this.grounded = false; this.events.push('jump'); if (this.slide > 0) { this.slide = 0; if (!this.blocked(this.p, MV.H)) this.crouch = false; }
     }
 
-    if (this.grounded) {
-      // friction (skipped while sliding)
-      const sp = this.hspeed();
-      if (sp > 0) {
-        const fr = this.slide > 0 ? MV.slideFric : MV.friction;
-        const drop = Math.max(sp, MV.stop) * fr * dt;
-        const ns = Math.max(0, sp - drop) / sp; v[0] *= ns; v[2] *= ns;
-      }
-      if (this.slide <= 0) {
-        const wish = (this.crouch ? MV.crouch : MV.run) * this.speedMul;
-        accelerate(v, wx, wz, wl > 0 ? wish : 0, MV.accel, dt);
-      }
-    } else if (this.wall) {
-      // wall-run: hug the wall, fall slowly
-      this.wallT += dt;
-      v[1] = Math.max(v[1] - MV.grav * 0.12 * dt, -1.2);
-      if (v[1] > 2) v[1] -= MV.grav * dt;
-      const n = this.wall.n;
-      const into = v[0] * n[0] + v[2] * n[2];
-      v[0] -= n[0] * into; v[2] -= n[2] * into;
-      const hs = this.hspeed();
-      if (hs < 14 * this.speedMul) { const k = (hs + 8 * dt) / (hs || 1); v[0] *= k; v[2] *= k; }
-      if (this.wallT > 1.7 || inp.fwd <= 0 || hs < 4) { this.wall = null; this.wallCd = 0.4; }
-    } else {
-      accelerateAir(v, wx, wz, wl > 0 ? MV.run * this.speedMul : 0, dt);
+    if (this.grounded && this.slide > 0) {
+      const hs = this.hspeed() || 1, ns = Math.max(0, hs - MV.slideDrag * dt) / hs; v[0] *= ns; v[2] *= ns; v[0] += wx * amt * 5 * dt; v[2] += wz * amt * 5 * dt;
+      const n = this.world.hf?.normal(this.p[0], this.p[2]); if (n && n[1] < 0.985) { v[0] += n[0] * 26 * dt; v[2] += n[2] * 26 * dt; if (n[0] * v[0] + n[2] * v[2] > 0) this.slide = Math.max(this.slide, 0.25); }      // downhill keeps going
+    } else if (this.grounded) {
+      const sp = (this.crouch ? P.crouch : this.sprint ? P.sprint : this.walking ? P.walk : P.run) * this.speedMul * amt, back = inp.fwd < -0.2 ? 0.88 : 1; let tx = wx * sp * back, tz = wz * sp * back;
+      toward(v, tx, tz, (wl > 0 ? MV.accel : MV.stop) * dt);
+    } else if (wl > 0) {      // in the air you steer, but never gain speed
+      const hs = this.hspeed(), cap = Math.max(hs, P.run * this.speedMul); v[0] += wx * MV.air * dt; v[2] += wz * MV.air * dt; const ns = this.hspeed(); if (ns > cap) { v[0] *= cap / ns; v[2] *= cap / ns; }
     }
-    if (!this.wall) v[1] -= MV.grav * dt;
-    // cap horizontal speed
-    const hs = this.hspeed();
-    if (hs > MV.maxH) { v[0] *= MV.maxH / hs; v[2] *= MV.maxH / hs; }
-
-    this.move(dt, inp, fx, fz);
+    v[1] -= MV.grav * dt; if (v[1] < -42) v[1] = -42; this.fallV = v[1];
+    const hs = this.hspeed(); if (hs > 26) { v[0] *= 26 / hs; v[2] *= 26 / hs; }
+    this.move(dt, inp, wx, wz, wl); this.setEye(dt);
   }
+  setEye(dt) { const e = this.crouch || this.slide > 0 ? 1.0 : 1.62; this.eyeH += (e - this.eyeH) * Math.min(1, dt * 14); }
 
-  move(dt, inp, fx, fz) {
-    const p = this.p, v = this.v, w = this.world;
-    const h = this.height();
-    const wasGrounded = this.grounded;
-    // X then Z with step-up
+  move(dt, inp, wx, wz, wl) {
+    const p = this.p, v = this.v, w = this.world, h = this.height(), was = this.grounded, hf = w.hf, y0 = hf ? hf.at(p[0], p[2]) : 0; let hitBox = null;
     for (const a of [0, 2]) {
-      const old = p[a];
-      p[a] += v[a] * dt;
-      const hit = this.blocked(p, h);
-      if (hit) {
-        // try stepping up
-        if (wasGrounded || this.airT < 0.15) {
-          const up = hit.max[1] - p[1];
-          if (up > 0 && up <= MV.stepH) {
-            const q = [p[0], hit.max[1] + 0.01, p[2]];
-            if (!this.blocked(q, h)) { p[1] = q[1]; continue; }
-          }
-        }
-        p[a] = old;
-        // wall-run check
-        if (!this.grounded && a !== 1 && this.wallCd <= 0 && !this.wall && inp.fwd > 0 && this.hspeed() > 6.5 && hit.max[1] - hit.min[1] > 2.2) {
-          const n = [0, 0, 0]; n[a] = v[a] > 0 ? -1 : 1;
-          // only if running roughly along the wall
-          const along = Math.abs(fx * n[2] - fz * n[0]);
-          if (along > 0.35) { this.wall = { n, box: hit }; this.wallT = 0; this.jumps = 1; if (v[1] < 0) v[1] = 0; this.events.push('wallrun'); }
-        }
-        v[a] = 0;
-      }
+      const old = p[a]; p[a] += v[a] * dt; if (hf) { const g = hf.at(p[0], p[2]), run = Math.abs(p[a] - old); if (g > p[1] + 0.02 && g - Math.max(y0, p[1] - 0.05) > run * 1.35 + 0.01) { p[a] = old; v[a] = 0; continue; } }
+      const hit = this.blocked(p, h); if (!hit) continue;
+      if (was || this.airT < 0.12) { const up = hit.max[1] - p[1]; if (up > 0 && up <= MV.stepH) { const q = [p[0], hit.max[1] + 0.01, p[2]]; if (!this.blocked(q, h)) { p[1] = q[1]; continue; } } }
+      p[a] = old; hitBox = { hit, a, s: Math.sign(v[a]) }; v[a] = 0;
     }
-    // start a wall-run when a tall wall is right beside us mid-air
-    if (!this.grounded && !this.wall && this.wallCd <= 0 && inp.fwd > 0 && this.hspeed() > 6.5 && this.airT > 0.08) {
-      for (const [ax, sgn] of [[0, 1], [0, -1], [2, 1], [2, -1]]) {
-        const q = [p[0], p[1] + 0.2, p[2]]; q[ax] += sgn * 0.45;
-        const hb = this.blocked(q, h - 0.4);
-        if (!hb || hb.max[1] - hb.min[1] < 2.2 || hb.max[1] < p[1] + 1.2) continue;
-        const n = [0, 0, 0]; n[ax] = -sgn;
-        const along = Math.abs(fx * n[2] - fz * n[0]);
-        if (along < 0.35) continue;
-        this.wall = { n, box: hb }; this.wallT = 0; this.jumps = 1; if (v[1] < 0) v[1] = 0; this.events.push('wallrun');
-        break;
-      }
+    // grab the ledge when you jump at something you can't step onto
+    if (hitBox && !was && wl > 0 && (inp.jump || v[1] < 1) && this.airT > 0.05 && !hitBox.hit.noclimb) {
+      const { hit, a, s } = hitBox, into = (a ? wz : wx) * s, top = hit.max[1], up = top - p[1];
+      if (into > 0.45 && up > 0.25 && up <= MV.mantle) { const q = [p[0], top + 0.02, p[2]]; q[a] += s * 0.62; if (!this.blocked(q, MV.HC)) { this.mantle = { t: 0, d: 0.2 + up * 0.12, a: [...p], b: q }; this.events.push('mantle'); this.slide = 0; v[0] = v[1] = v[2] = 0; return; } }
     }
-    // keep wall-run only while still touching the wall
-    if (this.wall) {
-      const n = this.wall.n, probe = [p[0] - n[0] * 0.5, p[1] + 0.2, p[2] - n[2] * 0.5];
-      if (!this.blocked(probe, h - 0.4)) { this.wall = null; this.wallCd = 0.2; }
-    }
-    // Y
-    p[1] += v[1] * dt;
-    const hitY = this.blocked(p, h);
-    this.grounded = false;
-    if (hitY) {
-      if (v[1] <= 0) {
-        p[1] = hitY.max[1] + 0.001;
-        if (!wasGrounded && this.airT > 0.25) this.events.push('land');
-        this.grounded = true; this.jumps = 1; this.wall = null;
-      } else p[1] = hitY.min[1] - h - 0.001;
-      v[1] = 0;
-    } else if (wasGrounded && v[1] <= 0) {
-      // stick to ground when walking down steps
-      const q = [p[0], p[1] - 0.3, p[2]];
-      const hb = this.blocked(q, h);
-      if (hb && hb.max[1] <= p[1] + 0.01) { p[1] = hb.max[1] + 0.001; this.grounded = true; v[1] = 0; }
-    }
-    this.airT = this.grounded ? 0 : this.airT + dt;
-    // jump pads
-    if (this.grounded) for (const pad of w.def.pads) {
-      if (Math.abs(p[1] - pad.p[1]) < 0.6 && Math.hypot(p[0] - pad.p[0], p[2] - pad.p[2]) < 1.5) {
-        v[0] = pad.v[0]; v[1] = pad.v[1]; v[2] = pad.v[2]; p[1] += 0.05; this.grounded = false; this.jumps = 1; this.events.push('pad');
-      }
-    }
+    p[1] += v[1] * dt; this.grounded = false; const hitY = this.blocked(p, h);
+    if (hitY) { if (v[1] <= 0) { p[1] = hitY.max[1] + 0.001; this.grounded = true; } else p[1] = hitY.min[1] - h - 0.001; v[1] = 0; }
+    else if (was && v[1] <= 0) { const hb = this.blocked([p[0], p[1] - 0.3, p[2]], h); if (hb && hb.max[1] <= p[1] + 0.01) { p[1] = hb.max[1] + 0.001; this.grounded = true; v[1] = 0; } }
+    if (hf) { const g = hf.at(p[0], p[2]); if (p[1] <= g || (was && v[1] <= 0 && !this.grounded && p[1] - g < 0.45)) { p[1] = g; this.grounded = true; if (v[1] < 0) v[1] = 0; } }
+    if (this.grounded) { if (!was && this.airT > 0.3) this.events.push('land'); this.airT = 0; } else { if (was && v[1] <= 0) this.coyote = 0.1; this.airT += dt; }
+    if (this.grounded) for (const pad of w.def.pads) if (Math.abs(p[1] - pad.p[1]) < 0.6 && Math.hypot(p[0] - pad.p[0], p[2] - pad.p[2]) < 1.5) { v[0] = pad.v[0]; v[1] = pad.v[1]; v[2] = pad.v[2]; p[1] += 0.05; this.grounded = false; this.slide = 0; this.events.push('pad'); }
   }
+  climb(dt) {
+    const m = this.mantle; m.t += dt; const k = Math.min(1, m.t / m.d), y = Math.min(1, k * 1.5), f = Math.max(0, (k - 0.45) / 0.55); this.p[1] = m.a[1] + (m.b[1] - m.a[1]) * (1 - (1 - y) * (1 - y)); this.p[0] = m.a[0] + (m.b[0] - m.a[0]) * f; this.p[2] = m.a[2] + (m.b[2] - m.a[2]) * f;
+    if (k >= 1) { this.mantle = null; const L = m.d * 1.6; this.v = [(m.b[0] - m.a[0]) / L * 1.6, 0, (m.b[2] - m.a[2]) / L * 1.6]; this.grounded = true; this.airT = 0; this.crouch = !!this.blocked(this.p, MV.H); }
+  }
+  // 1 = falling from the drop ship, 2 = glider open
+  soar(dt, wx, wz, wl, jump) {
+    const p = this.p, v = this.v, g = Math.max(this.floor(p), this.world.waterY ?? -1e9), alt = p[1] - g, dive = this.fly === 1; if (dive && (alt < 34 || (jump && alt < 120))) { this.fly = 2; this.events.push('glide'); }
+    const sp = dive ? 17 : 13.5, k = Math.min(1, dt * (dive ? 2.2 : 2.6)), down = dive ? -24 - Math.max(0, -this.pitch) * 14 : -5.2 - Math.max(0, -this.pitch) * 3.5; v[0] += ((wl > 0 ? wx * sp : 0) - v[0]) * k; v[2] += ((wl > 0 ? wz * sp : 0) - v[2]) * k; v[1] += (down - v[1]) * Math.min(1, dt * (dive ? 1.4 : 5));
+    for (const a of [0, 2]) { const o = p[a]; p[a] += v[a] * dt; if (this.blocked(p, MV.H)) { p[a] = o; v[a] = 0; } } p[1] += v[1] * dt; const hb = this.blocked(p, MV.H), gy = this.floor(p);
+    if (hb && hb.max[1] - p[1] < 1.2) { p[1] = hb.max[1] + 0.001; this.landFly(); } else if (hb) { p[1] -= v[1] * dt; } else if (p[1] <= gy) { p[1] = gy; this.landFly(); } this.grounded = !this.fly;
+  }
+  landFly() { this.fly = 0; this.v[1] = 0; this.airT = 0; this.grounded = true; this.events.push('land'); }
 }
-
-function accelerate(v, wx, wz, wish, accel, dt) {
-  const cur = v[0] * wx + v[2] * wz;
-  const add = wish - cur;
-  if (add <= 0) return;
-  const a = Math.min(accel * wish * dt, add);
-  v[0] += a * wx; v[2] += a * wz;
-}
-function accelerateAir(v, wx, wz, wish, dt) {
-  if (!wish) return;
-  const cur = v[0] * wx + v[2] * wz;
-  const add = Math.min(wish, MV.airCap) - cur;
-  if (add <= 0) return;
-  const a = Math.min(MV.airAccel * wish * dt * 0.1, add);
-  v[0] += a * wx; v[2] += a * wz;
-}
+function toward(v, tx, tz, max) { const dx = tx - v[0], dz = tz - v[2], d = Math.sqrt(dx * dx + dz * dz); if (d <= max || d < 1e-6) { v[0] = tx; v[2] = tz; } else { v[0] += dx / d * max; v[2] += dz / d * max; } }

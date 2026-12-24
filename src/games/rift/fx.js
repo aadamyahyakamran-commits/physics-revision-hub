@@ -65,6 +65,7 @@ export const snd = {
   ability() { play('ability', { vol: 0.4, wet: 0.3 }); },
   boom(vol = 1, pan = 0) { play('boom', { vol: 0.8 * vol, rate: rv(0.06), pan, wet: 0.35 }); },
   zap() { play('zap', { vol: 0.8, wet: 0.4 }); },
+  beep(v, fast) { blip(fast ? 1240 : 980, 0.07, { vol: 0.16 * v, slide: 1, wet: 0.25 }); },
   pad() { blip(300, 0.3, { slide: 3, vol: 0.1, wet: 0.2 }); },
   empty() { blip(900, 0.03, { type: 'square', vol: 0.04 }); },
   ui() { blip(620, 0.04, { vol: 0.05 }); },
@@ -192,7 +193,7 @@ export class FX {
     this.decals.count = Math.max(this.decals.count, i + 1);
     this.decals.instanceMatrix.needsUpdate = true;
   }
-  blood(p) { this.spark(p, 10, [0.9, 0.12, 0.12], 3.5, 0.4); this.puff(p, [0, 0.3, 0], 0.4, 0x7a1414); }
+  blood(p) { this.spark(p, 12, [1, 0.92, 0.6], 5, 0.3); }      // a clean pop of light, no blood
   flash(obj3d) {
     let f = obj3d.userData.fl;
     if (!f) {
