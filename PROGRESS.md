@@ -5,37 +5,47 @@ Live: https://dezmos.org (Cloudflare Pages) and https://aadamyahyakamran-commits
 
 Older notes (previous versions of each game) are in this file's git history.
 
-## The five games
+## The six games
 
 | Page | Game | Code |
 |---|---|---|
-| topics/fields | Rift Protocol, shooter | src/games/rift |
-| topics/logic | Gambit, chess | src/games/gambit |
-| topics/motion | Velocity Line, racer | src/games/velocity |
-| topics/stellar | Starforge, clicker | src/games/starforge |
+| topics/fields | Rift Protocol, online shooter | src/games/rift |
+| topics/forces | Apex GP, realistic single-seater racing | src/games/apex |
+| topics/motion | Velocity Line, arcade racer | src/games/velocity |
 | topics/aero | Skyfront, jets | src/games/skyfront |
+| topics/stellar | Starforge, clicker | src/games/starforge |
+| topics/logic | Gambit, chess | src/games/gambit |
 
-## Done: "one more go" (24 December)
+## Done: PvP shooter, plain chess, Apex GP (24 December, later)
 
-Asked for: the old chessboard back, jets that are easier to fly, games that are harder to put down.
+Asked for: PvP in the shooter, chess put back to normal chess, the racer kept, and a second racer that's realistic F1 with very good graphics.
 
-**Every game now has a short run you can restart at once** (src/core/run.js)
-- Same shape each time: play a few minutes, pick one of three upgrades as you go, lose, see how close you were to your best, press Space.
-- Best runs go on an online table per game when you're signed in. They sit in the existing `records` collection, so the Firestore rules didn't change.
-- One unlock road across all five games: a reward at 20 of the first 50 levels (paints, tracers, boards, gun skins, dark matter). The next one is shown on every results screen.
-- Kept out on purpose: punishments for missing a day, paid loot, anything that takes progress away.
+**Shooter: online PvP is now the main thing**
+- PLAY ONLINE puts you straight into a public match: up to 10 people, bots fill the empty seats and leave as people join. Everyone votes on the next map between matches.
+- If the person hosting leaves, someone else takes over and the score is kept.
+- Rating (Bronze to Apex) with an online table. Name box on the menu. Public servers only allow ready-made chat lines.
+- Practice (bots, Overrun) and Friends (private room, no bots, so two people is a 1v1) are separate tabs.
+- Relay change: a plain GET on a room returns how many people are in it. Already deployed.
 
-**Chess**: the flat green board is the default again. 3D is a button and isn't downloaded unless it's chosen. Puzzle Rush (3 minutes, 3 lives, streaks add time). After beating a bot the main button is the next bot. Ocean, rosewood and frost boards unlock.
+**Chess**: put back to how it was before the extras. Flat green board, bots, play a friend, move ratings. Puzzle Rush, the 3D board and the unlockable boards are gone.
 
-**Jets**: Easy flying is the default. Point the mouse and the jet goes there; it can't stall or hit the ground, flares go off by themselves, and holding E chases the nearest enemy. Pro has the old full controls. You start next to a fight. Kills give salvage, salvage gives levels, levels give upgrades (13 of them) without leaving the air. Bots get better or worse with how you're doing.
+**Apex GP** (topics/forces)
+- One made-up circuit (3.9 km, 13 corners), 11 made-up teams with their own colours, 15 rivals. Real F1 names, logos and liveries were left out on purpose.
+- Grand Prix (3, 5 or 10 laps, five red lights, slipstream, DRS, boost battery, tyre wear, pit stops with a crew, track limits, damage) and Time Trial (your ghost, splits, online table).
+- The car is a two-axle grip model run 240 times a second: downforce, weight transfer, braking and turning sharing the same grip.
+- Three levels of help. Easy brakes and follows the road, the arrows choose where on the road you are, and it puts you back if you get stuck. Normal: you brake and steer, no spinning. Pro: nothing.
+- Dusk, night and golden hour, dry or wet. Four cameras, including a cockpit with a working screen on the wheel.
+- Graphics: the car was built and shaded in Blender; the light on the whole circuit was ray-traced offline (tools/gp/bake.py) and is stored as pictures, so it costs almost nothing to draw. Every person in the near stands is drawn upright from the camera's side, the rooms over the garages have depth, and High adds motion blur and live reflections.
+- 6.9 MB of files, only downloaded when you open that page.
+- Rebuild the files: `tools/gp/` (car_build.py and bake.py need Blender, the rest is Python).
 
-**Racer**: Rush, the new default. An endless ring road full of traffic: pass close for points and nitro, chain passes for a multiplier, smash through cars on nitro, three hits and it's over. 11 upgrades. Races, Grand Prix, Time Trial and rooms are still there.
+## Done: "one more go" (24 December, earlier)
 
-**Shooter**: Overrun, the new default. Waves of grunts, blades, heavies and snipers with a boss every fifth, 17 perks to stack. Aim assist against bots (never against real players), on by default because a trackpad is hard to aim with; the switch is in Settings and on the pause screen. Fixed an old bug where the katana lunge could throw someone out of the map. The other modes are still there.
-
-**Clicker**: faster start, weak spots on the star that chain, a mutation to pick at each star stage, comets twice as often, first supernova in the first session instead of after hours. Old saves carry over.
-
-**Also fixed**: in the jets, when the host left the next player could end up alone offline; in race rooms the results could say "You win" to whoever came second.
+- Every game has a short run you can restart at once (src/core/run.js), with upgrade picks and an online best-run table. One unlock road across the games. No punishment for missing a day, no paid loot.
+- Jets: Easy flying is the default. Point the mouse and the jet goes there. Pro has the full controls.
+- Racer: Rush, an endless traffic run, is the default. Races, Grand Prix, Time Trial and rooms are still there.
+- Shooter: Overrun waves with 17 perks (now under Practice). Aim assist against bots only, never against people.
+- Clicker: faster start, weak spots, mutations, first supernova in the first session.
 
 ## Done: the earlier December rework
 
@@ -53,8 +63,6 @@ Asked for: the old chessboard back, jets that are easier to fly, games that are 
 
 **Clicker**: 3D star that reacts where you hit it and changes through six stages up to a black hole. Machines you buy appear in orbit. Overcharge, lucky hits, 28 goals, 10 permanent perks bought with dark matter, animated supernova. Old saves carry over.
 
-**Chess**: optional 3D board and Staunton set (tools/chess_build.py). Puzzles made for this site by running Stockfish over its own games (tools/puzzles.mjs) with a puzzle rating and streaks. A sentence on why a move was bad, an arrow for the better one, a graph of the whole game, a 3D checkmate scene, a bot ladder. The per-rating flying-piece animations are on the 2D board; the full-screen Brilliant and Great scenes play on both.
-
 ## Done earlier and still in place
 - Topic pages open on revision notes; a game loads when you press "Open interactive".
 - Google sign-in and cloud saves (Firebase project `physics-hub-aadam`), racing leaderboard.
@@ -67,38 +75,33 @@ Speed with JavaScript compiling switched off and the CPU slowed 2.5×, to imitat
 
 | Screen | fps |
 |---|---|
-| Shooter, Overrun with 8 enemies | 76 |
-| Racer, Rush | 152 |
-| Racer, race with five rivals | 90 |
-| Jets, in a fight | 80 |
-| Clicker | 199 |
-| Chess, Puzzle Rush | 111 |
+| Apex GP, 16 cars at the start, dry | 105 |
+| Apex GP, the same in the wet | 101 |
+| Shooter, online match full of bots | 82 |
+| Racer, Rush | 152 (earlier today) |
+| Racer, race with five rivals | 90 (earlier today) |
+| Jets, in a fight | 80 (earlier today) |
+| Clicker | 199 (earlier today) |
 
-The jets still have the odd hitch of just under a tenth of a second.
-
-- Every game: menu, a full run in the new mode, upgrade cards, results, instant restart, and the older modes, with no page errors.
-- Two browsers over the live relay: shooter (team match, positions, kill, respawn, host leaving), racer (lobby, start, positions, result order), jets (see each other, hits, kills, host leaving and coming back), chess (join, moves both ways).
-- Jets on Easy with a test player that only holds E and Space: 10 to 13 kills in about a minute, never below 58 m when diving at the ground.
-- Overrun and Rush were tuned with simulated players of three skill levels, not with people.
-- Racer: two full races driven by a test bot, and a Grand Prix clicked through to the end by skipping each race to its last few metres.
-- Chess: castling, en passant and promotion in both views, dragging in 3D, puzzles, checkmate, review.
-- Controller in shooter, racer and jets, using a simulated pad.
-- Clicker: all six stages, comet, supernova, old-save loading path.
+- Shooter PvP, three and four browsers over the live relay: joining, bots stepping out, positions agreeing, shots and kills between players, the host closing the tab with the score kept, voting, the next map loading.
+- Apex GP: full 3 and 5 lap races by two test drivers at Club and Pro, wet and dry, results, Space to go again; a pit stop; Time Trial with a new best, ghost and split times; pause, changing help, camera and reset keys; all four cameras; all three times of day. No page errors.
+- Apex GP handling, simulated: on Easy, mashing the arrow keys at random for five laps never spun or left the road. On Normal, a simulated keyboard player with 0.15 s reactions lapped without spinning. On Pro the same player spun often, which is what Pro is for.
 
 ## Not checked
-- **The real Chromebook.** The numbers above only imitate its processor. Its graphics chip is far weaker than the PC's; from GPU timings I expect the games to hold up because the resolution adjusts itself, but that's an estimate.
-- **How it sounds.** Everything plays without errors, but I can't hear it. Volumes and the music may need changing.
-- A physical controller, touch screens, and more than two people in one room.
-- The online best-run tables with a signed-in account. Guests see their own best only.
-- Whether people really do find it harder to put down. That needs your testers.
+- **The real Chromebook.** The numbers above only imitate its processor. Its graphics chip is far weaker than the PC's. The resolution adjusts itself, but that's an estimate.
+- **How it sounds.** Everything plays without errors, but I can't hear it. The engine note in Apex GP may need work.
+- A physical controller, touch screens, and more than four people in one match.
+- The online tables with a signed-in account.
+- Chess after the rollback: the menu and board were looked at, but a full game and a friend room weren't replayed.
+- Whether people find the games fun. That needs your testers.
 
 ## Known limitations
-- These are browser games built to run on a cheap Chromebook, so not literally AAA: no motion capture, voice acting or story.
-- Rivals in the racer follow a line rather than using the player's full car physics.
-- Controllers work in the shooter, racer and jets. Chess and the clicker are mouse and keyboard.
-- Jets have no touch controls.
-- The shooter's old compass and suit panels were removed on purpose to clear the screen.
-- Hits are decided by the shooter's browser, so there's no cheat protection. If a host leaves a shooter or race room, that match ends; the jets' world hands over to someone else.
+- Browser games built to run on a cheap Chromebook, so not literally AAA or a full simulator.
+- Apex GP has one circuit and no online racing yet. Rivals follow a line at the speed the car can carry, not the full physics you drive with. Pit stops drive themselves.
+- Very little traffic means a shooter match is mostly bots until people join.
+- Hits are decided by the shooter's browser, so there's no cheat protection.
+- Rivals in the arcade racer also follow a line. If a host leaves a race room, that race ends.
+- Controllers work in the shooter, both racers and the jets. Jets and Apex GP have no touch controls.
 - The relay is on Cloudflare's free plan: about 100k requests a day.
 - Racer ghosts are saved per browser. The backup chess engine is about club level.
 - School filters: no guarantee either way.

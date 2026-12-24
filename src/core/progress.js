@@ -9,6 +9,7 @@ export const rankName = l => RANKS.filter(r => l >= r[0]).pop()[1];
 const DAILY = {
   rift: [['pvp', 5, 'Beat 5 real players online'], ['kills', 25, 'Get 25 eliminations'], ['heads', 8, 'Land 8 headshot kills'], ['wins', 2, 'Win 2 matches'], ['streak5', 1, 'Reach a 5 streak'], ['gunwin', 1, 'Win a Gun Game']],
   velocity: [['medals', 2, 'Earn 2 medals'], ['racewins', 1, 'Beat every rival in a race'], ['drift', 3000, 'Score 3,000 drift points'], ['laps', 4, 'Finish 4 races']],
+  apex: [['passes', 10, 'Gain 10 places in races'], ['podium', 1, 'Finish on the podium'], ['laps', 8, 'Complete 8 laps'], ['pb', 1, 'Beat your best lap']],
   skyfront: [['kills', 6, 'Shoot down 6 jets'], ['gunkills', 3, 'Get 3 gun kills'], ['missiles', 3, 'Get 3 missile kills']],
   starforge: [['clicks', 400, 'Click the star 400 times'], ['comets', 5, 'Catch 5 comets'], ['builds', 60, 'Build 60 things']],
 };

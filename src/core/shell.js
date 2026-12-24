@@ -51,7 +51,7 @@ export function mountShell({ topic = '', home = '../index.html', accent = '#c6ff
   };
 }
 function drawDaily() {
-  bar.querySelector('.gpop.daily').innerHTML = `<h4>Today's challenges</h4>` + dailies().map(d => `<div class="dl ${d.done ? 'ok' : ''}"><span>${esc(d.text)}<small>${{ rift: 'Fields', velocity: 'Motion', skyfront: 'Aerodynamics', starforge: 'Stellar', gambit: 'Logic' }[d.game]}</small></span><em>${d.done ? 'Done' : `${fmt(d.have)}/${fmt(d.n)}`}</em><i><u style="width:${d.have / d.n * 100}%"></u></i></div>`).join('') + `<p>New ones every day. Each is worth 200 XP and 75 coins.</p><h4 class="nh">Next unlocks</h4>` + (nextUnlocks(4).map(u => `<div class="nu"><b>${u.level}</b><span>${esc(u.text)}<small>${u.where}</small></span></div>`).join('') || '<p>You have everything. Wow.</p>');
+  bar.querySelector('.gpop.daily').innerHTML = `<h4>Today's challenges</h4>` + dailies().map(d => `<div class="dl ${d.done ? 'ok' : ''}"><span>${esc(d.text)}<small>${{ rift: 'Fields', velocity: 'Motion', skyfront: 'Aerodynamics', starforge: 'Stellar', gambit: 'Logic', apex: 'Forces' }[d.game]}</small></span><em>${d.done ? 'Done' : `${fmt(d.have)}/${fmt(d.n)}`}</em><i><u style="width:${d.have / d.n * 100}%"></u></i></div>`).join('') + `<p>New ones every day. Each is worth 200 XP and 75 coins.</p><h4 class="nh">Next unlocks</h4>` + (nextUnlocks(4).map(u => `<div class="nu"><b>${u.level}</b><span>${esc(u.text)}<small>${u.where}</small></span></div>`).join('') || '<p>You have everything. Wow.</p>');
 }
 export function pop(title, text, sub = '', big = false) {
   if (!pops) return; const p = document.createElement('div'); p.className = 'gp' + (big ? ' big' : '');

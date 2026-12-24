@@ -104,6 +104,8 @@ const SONGS = {
   velocity: { bpm: 124, chords: [[33, [57, 60, 64, 69]], [29, [53, 57, 60, 65]], [36, [55, 60, 64, 67]], [31, [55, 59, 62, 67]]], pad: 'warm', bass: 'octave', drums: 'four', lead: 'arp' },
   // heroic
   skyfront: { bpm: 112, chords: [[38, [50, 57, 62, 66]], [35, [47, 54, 59, 62]], [31, [50, 55, 59, 62]], [33, [49, 52, 57, 61]]], pad: 'strings', bass: 'pulse', drums: 'march', lead: 'horn' },
+  // grid build-up: driving strings
+  apex: { bpm: 128, chords: [[38, [50, 53, 57, 62]], [34, [46, 53, 58, 62]], [41, [48, 53, 57, 60]], [36, [48, 52, 55, 60]]], pad: 'strings', bass: 'pulse', drums: 'march', lead: 'horn' },
   // drifting space ambient
   starforge: { bpm: 72, chords: [[36, [55, 60, 64, 71]], [33, [52, 57, 60, 67]], [29, [53, 57, 60, 64]], [31, [50, 55, 59, 66]]], pad: 'warm', bass: 'soft', drums: 'none', lead: 'bells' },
   // late-night chess

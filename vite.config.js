@@ -17,6 +17,7 @@ export default defineConfig({
         motion: resolve(__dirname, 'topics/motion.html'),
         stellar: resolve(__dirname, 'topics/stellar.html'),
         aero: resolve(__dirname, 'topics/aero.html'),
+        forces: resolve(__dirname, 'topics/forces.html'),
       },
       // hash-only bundle names so no module name (shooter code, bloom passes etc.) shows up in a URL
       output: { entryFileNames: 'assets/[hash].js', chunkFileNames: 'assets/[hash].js', assetFileNames: 'assets/[hash][extname]' },

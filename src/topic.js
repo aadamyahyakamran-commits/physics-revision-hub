@@ -9,6 +9,7 @@ const LOAD = {
   stellar: () => import('./games/starforge/main.js'),
   fields: () => import('./games/rift/main.js'),
   logic: () => import('./games/gambit/main.js'),
+  forces: () => import('./games/apex/main.js'),
 };
 const notes = document.getElementById('notes');
 // works with /topics/motion.html and with hosts that drop the .html (dezmos.org serves /topics/motion)

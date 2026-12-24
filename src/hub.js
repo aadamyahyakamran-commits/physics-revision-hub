@@ -3,10 +3,11 @@
 import { mountHeader, esc } from './core/ui.js';
 
 const TOPICS = [
+  { slug: 'forces', name: 'Forces', tag: 'Interactive model', line: 'Grip, braking, downforce and circular motion.', color: '#b8ff14' },
+  { slug: 'fields', name: 'Fields', tag: 'Interactive model', line: 'Movement, reaction time and projectile paths in 3D.', color: '#ff3d7f' },
   { slug: 'aero', name: 'Aerodynamics', tag: 'Interactive model', line: 'Lift, drag, thrust and how speed changes a turn.', color: '#4ab0ff' },
   { slug: 'motion', name: 'Motion', tag: 'Interactive model', line: 'Speed, momentum and the forces on a banked curve.', color: '#36dcff' },
   { slug: 'stellar', name: 'Stellar', tag: 'Interactive model', line: 'The life cycle of a star, from fusion to supernova.', color: '#ffc531' },
-  { slug: 'fields', name: 'Fields', tag: 'Interactive model', line: 'Movement, reaction time and projectile paths in 3D.', color: '#ff3d7f' },
   { slug: 'logic', name: 'Logic', tag: 'Interactive model', line: 'Strategy, calculation and analysing every step.', color: '#81b64c' },
 ];
 
@@ -16,9 +17,9 @@ const css = `
 #intro p { margin: 0 0 14px; color: #c9cdd9; font-size: 16px; line-height: 1.7; }
 .topics { max-width: 1320px; margin: 0 auto; padding: 22px max(16px,3vw) 40px; }
 .topics h2 { font: 700 22px var(--head); margin: 10px 0 14px; max-width: 860px; margin-left: auto; margin-right: auto; }
-.grid { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: 16px; }
-.card { position: relative; display: flex; flex-direction: column; justify-content: flex-end; min-height: 280px; border-radius: 18px; overflow: hidden; text-decoration: none; color: #fff; background: #11131b; border: 1px solid var(--line); grid-column: span 2; isolation: isolate; transition: transform .2s, border-color .2s; }
-.card.big { grid-column: span 3; min-height: 360px; }
+.grid { display: grid; grid-template-columns: repeat(12, minmax(0,1fr)); gap: 16px; }
+.card { position: relative; display: flex; flex-direction: column; justify-content: flex-end; min-height: 280px; border-radius: 18px; overflow: hidden; text-decoration: none; color: #fff; background: #11131b; border: 1px solid var(--line); grid-column: span 3; isolation: isolate; transition: transform .2s, border-color .2s; }
+.card.big { grid-column: span 6; min-height: 360px; }
 .card:hover { transform: translateY(-3px); border-color: var(--c); }
 .card .shot { position: absolute; inset: 0; z-index: -2; background-size: cover; background-position: center; transition: transform .5s; }
 .card:hover .shot { transform: scale(1.04); }
