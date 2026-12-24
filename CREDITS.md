@@ -2,7 +2,8 @@
 - 3D models (agents, guns, race car) and the Rift key art: modelled and rendered in Blender for this project. Source file: art/rift_characters.blend.
 - Skyfront aircraft (F-16C, MiG-29A, Su-27S, Mirage 2000C, B-2A): modelled in Blender for this project from the real aircraft's shapes and proportions. Source file: art/skyfront_jets.blend. Aircraft names are used only to identify the types.
 - Rift Protocol agents: designed and built for this project (tools/rift) on Quaternius' Universal Base Characters, animated with clips from Universal Animation Library 1 and 2 (all CC0). https://quaternius.com
-- Rift Protocol outdoor maps: modelled, painted and lit in code for this project (tools/rift).
+- Rift Protocol outdoor and indoor maps (Terrace, Island, Miami, Datacenter, Terminal): modelled, painted and lit in code for this project (tools/rift). Indoor surfaces are built from the Poly Haven textures listed below. Every shop, hotel and sign in them is made up.
+- Lettering on the indoor signs: Saira Condensed (SIL Open Font License, from Google Fonts), tools/rift/fonts.
 - Textures: Poly Haven (CC0) - painted_metal_shutter by Charlotte Baglioni, Dario Barresi, Rico Cilliers, asphalt_01 by Charlotte Baglioni and Dario Barresi, leafy_grass by Charlotte Baglioni. https://polyhaven.com
 - Rift map textures: Poly Haven (CC0) - hangar_concrete_floor, brushed_concrete, concrete_slab_wall, concrete_slab_wall_02, concrete_wall_008, corrugated_iron_02, metal_plate_02 (Facility); factory_brick, box_profile_metal_sheet, concrete_floor_painted, metal_grate_rusty, rusty_painted_metal (Reactor); long_white_tiles, terrazzo_tiles, large_grey_tiles (Metro). https://polyhaven.com
 - Apex GP car, circuit, buildings, crowd and adverts: made for this project (tools/gp). Every team, driver and brand in it is made up.

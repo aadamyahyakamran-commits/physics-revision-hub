@@ -16,7 +16,51 @@ Older notes (previous versions of each game) are in this file's git history.
 | topics/stellar | Starforge, clicker | src/games/starforge |
 | topics/logic | Gambit, chess | src/games/gambit |
 
-## Done: the shooter rebuilt round Valorant and Fortnite (25 December)
+## Done: Breach goes indoors, Miami for Royale (25 December, later)
+
+Asked for: Breach more like SANGUINE and Siege (indoors, tight rooms mixed with big ones, modern maps, starting with a datacenter), Miami for Royale with an interior in every building, more maps for both, and graphics like SANGUINE's that still run smoothly on a Chromebook. SANGUINE was only a look reference. None of its code, maps, models, names or HUD is used.
+
+**Breach: two new indoor maps**
+- **Datacenter**: tall server halls with walkways, low corridors, offices, a battery room, a loading dock.
+- **Terminal**: an airport at night. Check-in, security, a baggage hall, lounges, a control room.
+- The first map is picked at random online, then everyone votes. Practice has a map picker.
+- Terrace is an Arena map now, it no longer comes up in Breach.
+
+**Breach: how it plays now**
+- Thin walls and window boards break. Bullets go through thin walls at 70% damage.
+- Defenders get two steel plates a round to cover a wall. Attackers get one charge that blows a wall open, plated or not. Both on F.
+- Q and E lean. Abilities moved to G and T in Breach only.
+- Slower and tenser: a headshot from a player kills, shooting from the hip is loose, aiming is tight.
+- Bots plate walls, smash boards and blow their own way in.
+
+**Royale: Miami**
+- 256 m of streets, beach, hotels, shops, a nightclub, an office tower, a building site and villas. You can go inside every building on the map, upstairs too, and most roofs. The low-detail skyline across the water is scenery.
+- Online starts on Miami or the Island at random, then a vote.
+
+**Fixed on the way**
+- Online Breach was broken from round 2 for everyone except the host: the "new round" message was being thrown away. This was live since the last update. Seven rounds with a side swap now match on both screens.
+- Damage you deal to other real players and to the host's bots now counts on the scoreboard.
+
+**How it's built**
+- Indoor maps: `tools/rift/datacenter.py` and `terminal.py` on top of `inkit.py`, `inprops.py`, `realtex.py`. Light is ray-traced offline by `bake2.c` (gcc line at the top of the file). Drawn by `indoor.js`, breakable walls in `walls.js`.
+- Miami: `tools/rift/miami.py` on top of `city.py`, drawn by `openmap.js`. Full bake is about 8 minutes, `python3 miami.py fast` for a quick look.
+- Run `tools/rift/squeeze.py` after any bake. It gzips the map files, which makes them about five times smaller.
+
+**Checked**
+- Three real browsers on Terminal, Datacenter and Miami: walls, plates, charges, leaning, loot, kills, late joiners, the vote, and the host leaving mid-match.
+- Whole matches simulated with bots on all three maps.
+- Low quality, JavaScript JIT off, processor slowed 2.5x, on the PC: Datacenter 114 fps, Terminal 117 fps, Miami 69 to 81 fps depending on where you stand.
+
+**Known limitations**
+- Not tried on the real Chromebook. Its graphics chip is far weaker than the PC's. Low drops its resolution by itself if it struggles.
+- Only marked walls break, not every wall, and floors and ceilings don't.
+- No drones, cameras or rappelling.
+- Furniture in Miami is simple, and the insides of buildings only draw when you're within 30 m on Low.
+- Royale still has no ammo to collect, no teams and no vehicles. Cars are cover.
+- First-person arms are still the older gauntlet model.
+- Sound was not listened to.
+
+## Done: the shooter rebuilt round Valorant and Fortnite (25 December, earlier)
 
 Asked for: the shooter modelled on Valorant and Fortnite, no building, just the movement, base mechanics and vibe. Everything in it is original: no Epic or Riot characters, maps, names or art.
 
@@ -44,7 +88,7 @@ Asked for: the shooter modelled on Valorant and Fortnite, no building, just the 
 **Known limitations**
 - Not tried on the real Chromebook. Its graphics chip is far weaker than the PC's; Low drops its resolution by itself if it struggles.
 - Royale has no ammo to collect, no teams and no vehicles. Guns reload from an endless reserve.
-- Breach has one map, and dropped guns can't be picked up.
+- Dropped guns can't be picked up in Breach.
 - First-person arms are still the older gauntlet model, recoloured per agent.
 - Sound was not listened to.
 
