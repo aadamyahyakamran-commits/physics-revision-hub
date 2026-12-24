@@ -1,7 +1,8 @@
 // Collision, ray casts and bot navigation over the map's boxes.
+const GROUND = { min: [0, -99, 0], max: [0, -99, 0], mat: 'ground' };
 export class World {
   constructor(boxes, def) {
-    this.def = def;
+    this.def = def; this.hf = def.hf || null; this.waterY = def.waterY;
     this.static = boxes;
     this.dynamic = []; // barrier walls etc: {min,max,until,team}
     this.smokes = [];  // {p:[x,y,z], r, until}
@@ -76,6 +77,7 @@ export class World {
     }
     let best = null;
     if (bi >= 0) { const n = [0, 0, 0]; n[bax] = (bax === 0 ? dx : bax === 1 ? dy : dz) > 0 ? -1 : 1; best = { t: bt, n, box: this.static[bi] }; }
+    if (this.hf) { const t = this.hf.ray(o, d, best ? best.t : maxT); if (t !== null && (!best || t < best.t)) { const n = this.hf.normal(o[0] + d[0] * t, o[2] + d[2] * t); best = { t, n: [n[0], n[1], n[2]], box: GROUND }; } }
     for (const b of this.dynamic) {
       let tmin = 0, tmax = best ? best.t : maxT, nAxis = -1, nSign = 0, hit = true;
       for (let a = 0; a < 3; a++) {
@@ -112,7 +114,20 @@ export class World {
   }
 
   // ---------- navigation graph
+  // the island ships with its walking map: a grid of cells with the neighbours you can reach, plus door and stair points
+  ground(x, z) { const h = this.hf.at(x, z), w = this.waterY - 0.95; return h > w ? h : w; }      // deep water is waded, never swum
+  loadNav(m) {
+    if (this.def.navCache) { Object.assign(this, this.def.navCache); return this.nodes; } const { n, g: G, x, l } = m, b = Uint8Array.from(atob(m.m), c => c.charCodeAt(0)), half = this.hf.half, id = new Int32Array(n * n).fill(-1), nodes = [], D = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]], g = new Map();
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (b[j * n + i]) { const X = -half + (i + 0.5) * G, Z = -half + (j + 0.5) * G; id[j * n + i] = nodes.length; nodes.push({ p: [X, this.hf.at(X, Z), Z], n: [] }); }
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const v = b[j * n + i], a = id[j * n + i]; if (a < 0) continue; for (let k = 0; k < 8; k++) if (v >> k & 1) { const q = id[(j + D[k][1]) * n + i + D[k][0]]; if (q >= 0) nodes[a].n.push({ j: q, c: (k & 1 ? 1.4142 : 1) * G, jump: false }); } }
+    const base = nodes.length, dist = (a, c) => Math.hypot(a[0] - c[0], (a[1] - c[1]) * 2, a[2] - c[2]), join = (a, c) => { const w = dist(nodes[a].p, nodes[c].p); nodes[a].n.push({ j: c, c: w }); nodes[c].n.push({ j: a, c: w }); }; for (const p of x) nodes.push({ p, n: [] }); for (const [a, c] of l) join(base + a, base + c);
+    const kf = p => `${Math.round(p[0] / G)},${Math.round(p[2] / G)}`; nodes.forEach((q, i) => { const k = kf(q.p); if (!g.has(k)) g.set(k, []); g.get(k).push(i); });
+    for (let i = base; i < nodes.length; i++) { const p = nodes[i].p, near = []; if (Math.abs(p[1] - this.hf.at(p[0], p[2])) > 0.7) continue; const cx = Math.round(p[0] / G), cz = Math.round(p[2] / G); for (let a = -2; a <= 2; a++) for (let c = -2; c <= 2; c++) for (const q of g.get(`${cx + a},${cz + c}`) || []) if (q < base && this.clearWalk(p, nodes[q].p)) near.push(q); near.sort((a, c) => dist(nodes[a].p, p) - dist(nodes[c].p, p)); for (const q of near.slice(0, 4)) join(i, q); }
+    this.nodes = nodes; this.navGrid = g; this.navS = G; this.def.navCache = { nodes, navGrid: g, navS: G }; return nodes;
+  }
+  clearWalk(a, b) { const L = Math.hypot(b[0] - a[0], b[2] - a[2]), n = Math.ceil(L / 0.5); for (let i = 1; i < n; i++) { const t = i / n, x = a[0] + (b[0] - a[0]) * t, z = a[2] + (b[2] - a[2]) * t, y = Math.max(a[1] + (b[1] - a[1]) * t, this.hf ? this.hf.at(x, z) : -99); if (this.overlap6(x - 0.4, y + 0.66, z - 0.4, x + 0.4, y + 1.7, z + 0.4)) return false; } return true; }
   buildNav() {
+    if (this.def.nav) return this.loadNav(this.def.nav);
     const nodes = [];
     const S = this.def?.navStep || 2.2, R = 0.42, H = 1.8;
     const tops = this.static.filter(b => b.max[1] < 40 && !b.nonav);

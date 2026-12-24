@@ -29,8 +29,8 @@ export function createHUD({ parent, match, map, colour }) {
   const el = { hp: $('.hpn b'), sh: $('.shv'), v: $('.hpb .v'), lag: $('.hpb .lag'), s: $('.hpb .s'), life: $('.life'), am: $('.amm b'), mg: $('.amm span'), arm: $('.arm'), wn: $('.wn'), slots: $('.slots2'), xh: $('.xh'), xs: [...h.querySelectorAll('.xh i')], hm: $('.hm'), feed: $('.feed2'), marks: $('.marks'), dead: $('.deadc'), sb: $('.sbw'), scope: $('.scope'), clk: $('.clk b'), clks: $('.clk span'), stam: $('.stam'), meds: [...h.querySelectorAll('.meds i')], ult: $('.ult'), dirs: $('.dirs'), dmgs: $('.dmgs'), medal: $('.medal'), strb: $('.streakb') };
   const ab = ['q', 'e'].map(k => { const e = h.querySelector(`.abx[data-k="${k}"]`); return { k, e, c: e.querySelector('circle'), t: e.querySelector('em'), max: ag[k].cd }; });
   // ---- minimap backdrop: walls and cover from the collision boxes
-  const cv = $('.mini canvas'), g = cv.getContext('2d'), PX = 5, bg = document.createElement('canvas'); let ox = 0, oz = 0;
-  { let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const b of map.boxes) { x0 = Math.min(x0, b.min[0]); x1 = Math.max(x1, b.max[0]); z0 = Math.min(z0, b.min[2]); z1 = Math.max(z1, b.max[2]); }
+  const cv = $('.mini canvas'), g = cv.getContext('2d'), ISL = !!match.world.def.hf, PX = ISL ? 3 : 5, bg = document.createElement('canvas'); let ox = 0, oz = 0;
+  if (ISL) { bg.width = bg.height = 768; ox = oz = -128; const im = new Image(); im.onload = () => bg.getContext('2d').drawImage(im, 0, 0, 768, 768); im.src = new URL('../rift/island_map.webp', location.href).href; } else { let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const b of map.boxes) { x0 = Math.min(x0, b.min[0]); x1 = Math.max(x1, b.max[0]); z0 = Math.min(z0, b.min[2]); z1 = Math.max(z1, b.max[2]); }
     bg.width = (x1 - x0) * PX; bg.height = (z1 - z0) * PX; ox = x0; oz = z0; const c = bg.getContext('2d'); c.fillStyle = '#141a26'; c.fillRect(0, 0, bg.width, bg.height);
     for (const b of map.boxes) { const top = b.max[1], bot = b.min[1]; if (top <= 0.05 || bot > 2.2) continue; c.fillStyle = top > 2.4 ? '#8fa2c4' : b.stair ? '#3a4660' : '#4a5a7a'; c.fillRect((b.min[0] - x0) * PX, (b.min[2] - z0) * PX, Math.max(1.5, (b.max[0] - b.min[0]) * PX), Math.max(1.5, (b.max[2] - b.min[2]) * PX)); } }
   // names: your team always, an enemy only while you're looking right at them. Real players get a dot
@@ -47,12 +47,13 @@ export function createHUD({ parent, match, map, colour }) {
   let mapT = 0, slowT = 0, feedKey = '', hurtT = 0, vis = null;
   const dot = (x, z, col, r, yaw) => { g.save(); g.translate(x, z); if (yaw != null) { g.rotate(yaw); g.beginPath(); g.moveTo(0, -r * 1.7); g.lineTo(r * 1.1, r); g.lineTo(0, r * 0.45); g.lineTo(-r * 1.1, r); g.closePath(); } else { g.beginPath(); g.arc(0, 0, r, 0, 6.3); } g.fillStyle = col; g.fill(); g.restore(); };
   function drawMap() {
-    const mv = me.mover, W = cv.width, c = W / 2, k = 1.25; g.clearRect(0, 0, W, W); g.save(); g.beginPath(); g.arc(c, c, c - 1, 0, 6.3); g.clip(); g.fillStyle = '#0b0f18'; g.fillRect(0, 0, W, W);
+    const mv = me.mover, W = cv.width, c = W / 2, k = ISL ? 0.62 : 1.25, ds = 1.25 / k; g.clearRect(0, 0, W, W); g.save(); g.beginPath(); g.arc(c, c, c - 1, 0, 6.3); g.clip(); g.fillStyle = ISL ? '#2f7f9c' : '#0b0f18'; g.fillRect(0, 0, W, W);
     g.translate(c, c); g.rotate(mv.yaw); g.scale(k, k); g.drawImage(bg, (ox - mv.p[0]) * PX, (oz - mv.p[2]) * PX);
+    if (R?.ring) { const O = (q, col, w) => { g.beginPath(); g.arc((q.x - mv.p[0]) * PX, (q.z - mv.p[2]) * PX, Math.max(0.1, q.r * PX), 0, 6.3); g.strokeStyle = col; g.lineWidth = w / k; g.stroke(); }, r = R.ring(); if (R.clock > 12) O(r, '#b06bff', 3); O(R.next(), '#ffffff', 2); }
     for (const a of match.actors) {
-      if (a.dead || a === me) continue; const en = match.isEnemy(me, a);
+      if (a.dead || a === me || a.aboard) continue; const en = match.isEnemy(me, a);
       if (en && a.revealUntil < match.time && !(a.shotAt && match.time - a.shotAt < 1.2)) continue;
-      let x = (a.mover.p[0] - mv.p[0]) * PX, z = (a.mover.p[2] - mv.p[2]) * PX; const L = Math.hypot(x, z), M = (c - 8) / k; if (L > M) { x *= M / L; z *= M / L; } dot(x, z, en ? '#ff4d5e' : '#46b4ff', 4, en ? null : -a.mover.yaw);
+      let x = (a.mover.p[0] - mv.p[0]) * PX, z = (a.mover.p[2] - mv.p[2]) * PX; const L = Math.hypot(x, z), M = (c - 8) / k; if (L > M) { x *= M / L; z *= M / L; } dot(x, z, en ? '#ff4d5e' : '#46b4ff', 4 * ds, en ? null : -a.mover.yaw);
     }
     g.restore(); g.save(); g.translate(c, c); const gr = g.createRadialGradient(0, 0, 4, 0, 0, c); gr.addColorStop(0, '#ffffff38'); gr.addColorStop(1, '#ffffff00'); g.fillStyle = gr; g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, c, -Math.PI / 2 - 0.65, -Math.PI / 2 + 0.65); g.fill(); g.restore(); dot(c, c, '#fff', 5, 0);
     $('.mini b').style.transform = `translate(-50%,-50%) rotate(${mv.yaw}rad) translateY(-80px) rotate(${-mv.yaw}rad)`;
@@ -73,7 +74,7 @@ export function createHUD({ parent, match, map, colour }) {
       set('stam', mv.stam >= 0.995 ? -1 : Math.round(mv.stam * 50), v => { el.stam.classList.toggle('on', v >= 0); el.stam.firstChild.style.width = Math.max(0, v) * 2 + '%'; });
       set('over', me.over > 0, v => h.classList.toggle('over', v));
       set('scope', scoped, v => { el.scope.style.display = v ? 'block' : 'none'; });
-      set('xh', !(scoped || ads) && !me.dead, v => { el.xh.style.display = v ? '' : 'none'; });
+      set('xh', !(scoped || ads) && !me.dead && !me.aboard && !mv.fly, v => { el.xh.style.display = v ? '' : 'none'; });
       const gap = Math.round(4 + Math.min(16, Math.max(0, mv.hspeed() - 2) * 1.5 * (me.ads ? 0.5 : 1) + (mv.grounded ? 0 : 8) + me.shots * 0.6));
       set('gap', gap, v => { el.xs[0].style.transform = `translate(${-v - 9}px,-1px)`; el.xs[1].style.transform = `translate(${v}px,-1px)`; el.xs[2].style.transform = `translate(-1px,${-v - 9}px)`; el.xs[3].style.transform = `translate(-1px,${v}px)`; });
       drawTags(dt, camera, tmp); mapT -= dt; if (mapT <= 0) { mapT = 0.083; drawMap(); }
@@ -83,7 +84,7 @@ export function createHUD({ parent, match, map, colour }) {
       if (slowT <= 0) {
         slowT = 0.15;
         if (run && match.run) { const r = match.run; set('wv', r.wave, v => { $('.wv b').textContent = 'WAVE ' + Math.max(1, v); }); set('wl', r.state === 'fight' ? r.left + ' left' : r.state === 'clear' ? 'Cleared' : 'Get ready', v => { $('.wv span').textContent = v; }); set('rs', r.score, v => { $('.rsc2 b').textContent = v.toLocaleString('en-US'); }); set('rm', r.mult > 1.05 ? '×' + r.mult.toFixed(1) : '', v => { $('.rsc2 span').textContent = v; }); set('rb', match.runBest && r.score <= match.runBest ? 'best ' + match.runBest.toLocaleString('en-US') : match.runBest ? 'new best' : '', v => { $('.rsc2 em').textContent = v; }); const b = r.boss; set('bn', b ? b.name : '', v => { $('.bossb').classList.toggle('on', !!v); $('.bossb em').textContent = v; }); if (b) set('bh', Math.max(0, b.hp / b.maxHp).toFixed(3), v => { $('.bossb u').style.width = v * 100 + '%'; }); }
-        else set('clk', clock(Math.max(0, R ? Math.ceil(R.t) : match.duration - match.time)), v => { el.clk.textContent = v; });
+        else set('clk', clock(Math.max(0, R ? Math.ceil(R.left2 ? R.left2()[0] : R.t) : match.duration - match.time)), v => { el.clk.textContent = v; });
         api.mode?.(set);
         if (tdm) { const s = match.score, mine = me.team, th = mine === 'a' ? 'b' : 'a'; for (const [k, t] of [['a', mine], ['b', th]]) set('s' + k, s[t], v => { const e = $('.sd.' + k); e.querySelector('b').textContent = v; e.querySelector('u').style.width = v / match.limit * 100 + '%'; }); }
         else if (!run && !roy) { const top = [...match.actors].sort((a, b) => gun ? b.gg - a.gg : b.kills - a.kills), i = top.indexOf(me); set('place', `${['1ST', '2ND', '3RD'][i] || i + 1 + 'TH'} · ${gun ? me.gg : me.kills}/${match.limit}`, v => { el.clks.textContent = v; }); }

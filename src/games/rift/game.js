@@ -74,7 +74,7 @@ export class Actor {
   }
   state() {
     const mv = this.mover, sp = mv.hspeed(); let mw = sp > 0.4 ? Math.atan2(-mv.v[0], -mv.v[2]) - mv.yaw : 0; mw -= Math.round(mw / 6.28318) * 6.28318;
-    return { move: mw, sprint: mv.sprint || (this.net && sp > 8), vy: mv.v[1], mantle: mv.mantle ? 1 : 0, glide: mv.fly > 0, scoped: this.scoped || this.ads, fire: this.wantFire, emote: this.emote, floor: this.floorY, p: mv.p, yaw: mv.yaw, pitch: mv.pitch, speed: mv.hspeed(), crouch: mv.crouch, slide: mv.slide > 0, air: !mv.grounded, wall: mv.wall ? 1 : 0, dead: this.dead, swing: this.swingT > 0 ? 1 - this.swingT / this.swingDur : 0, reload: this.reloadT > 0 && !this.weapon().melee ? Math.min(1, 1 - this.reloadT / this.weapon().reload) : 0, swingKind: WEAPONS[this.swingW]?.swing || 'punch', melee: !!this.weapon().melee };
+    return { dive: mv.fly === 1, move: mw, sprint: mv.sprint || (this.net && sp > 8), vy: mv.v[1], mantle: mv.mantle ? 1 : 0, glide: mv.fly > 0, scoped: this.scoped || this.ads, fire: this.wantFire, emote: this.emote, floor: this.floorY, p: mv.p, yaw: mv.yaw, pitch: mv.pitch, speed: mv.hspeed(), crouch: mv.crouch, slide: mv.slide > 0, air: !mv.grounded, wall: mv.wall ? 1 : 0, dead: this.dead, swing: this.swingT > 0 ? 1 - this.swingT / this.swingDur : 0, reload: this.reloadT > 0 && !this.weapon().melee ? Math.min(1, 1 - this.reloadT / this.weapon().reload) : 0, swingKind: WEAPONS[this.swingW]?.swing || 'punch', melee: !!this.weapon().melee };
   }
 }
 
@@ -117,7 +117,7 @@ export class Match {
   spawnPoint(a) {
     if (this.rules?.spawnFor) return this.rules.spawnFor(a);
     const sp = this.world.def.spawns, fr = this.world.def.free || [];
-    let pool = !this.teams ? [...sp.a, ...sp.b, ...fr, ...this.world.nodes.filter((_, i) => i % 37 === 0).map(n => n.p)] : [...sp[a.team], ...(this.time > 5 ? fr : [])];
+    let pool = !this.teams ? [...sp.a, ...sp.b, ...fr, ...this.world.nodes.filter((_, i) => i % 37 === 0).map(n => n.p)] : [...sp[a.team], ...(this.time > 5 ? fr : [])]; if (!pool.length) pool = this.world.nodes.filter((_, i) => i % 37 === 0).map(n => n.p);
     // farthest from enemies
     let best = pool[0], bd = -1;
     for (const p of pool) {
@@ -394,7 +394,7 @@ export class Match {
   useAbility(a, key) {
     if (a.dead || a.cd[key] > 0 || this.over || a.mover.fly || a.voidT > 0 || this.rules?.noAbil?.(a, key)) return false;
     const ab = a.agent[key];
-    a.cd[key] = ab.cd * (a.mods?.cd ?? 1);
+    a.cd[key] = ab.cd * (a.mods?.cd ?? this.rules?.cdK ?? 1);
     const mv = a.mover, eye = mv.eye();
     const dir = [-Math.sin(mv.yaw) * Math.cos(mv.pitch), Math.sin(mv.pitch), -Math.cos(mv.yaw) * Math.cos(mv.pitch)];
     const flat = [-Math.sin(mv.yaw), 0, -Math.cos(mv.yaw)];
@@ -512,16 +512,17 @@ export class Match {
         if (a.respawnT <= 0) this.respawn(a);
         continue;
       }
+      if (this.rules?.hold?.(a, a.local ? localInput : null)) continue;
       let inp, sdt = dt;
       if (a.local) inp = localInput;
       else {   // bots think and move every 2nd or 3rd tick, staggered so the work is spread out
         a.simT += dt;
-        if ((this.tick + a.idx) % this.botEvery) continue;
+        if ((this.tick + a.idx) % (a.farBot ? this.botEvery * 3 : this.botEvery)) continue;
         sdt = a.simT; a.simT = 0;
         inp = a.brain.update(sdt);
       }
       if (this.rules?.frozen?.(a)) inp = { ...inp, fwd: 0, right: 0, jump: false, fire: false, sprint: false };
-      a.mover.noSprint = a.wantFire || a.ads || a.scoped || a.reloadT > 0 && this.cfg.mode !== 'royale' && a.weapon().slot === 1 && a.weapon().id === 'lmg'; a.mover.speedMul = (a.voidT > 0 ? 1.35 : 1) * a.weapon().speedMul * (a.scoped ? 0.55 : a.ads ? 0.72 : 1) * (a.over > 0 ? 1.15 : 1) * a.speedK * (a.mods?.speed || 1);
+      a.mover.noSprint = a.wantFire || a.ads || a.scoped || a.reloadT > 0 && this.cfg.mode !== 'royale' && a.weapon().slot === 1 && a.weapon().id === 'lmg'; a.mover.speedMul = (a.voidT > 0 ? 1.35 : 1) * (a.use ? 0.5 : 1) * a.weapon().speedMul * (a.scoped ? 0.55 : a.ads ? 0.72 : 1) * (a.over > 0 ? 1.15 : 1) * a.speedK * (a.mods?.speed || 1);
       // grapple pull
       if (a.grapple) {
         const g = a.grapple, mv = a.mover; g.t += sdt;
@@ -563,11 +564,11 @@ export class Match {
   // visual update every frame. Soldiers outside the view aren't posed or drawn; distant ones are
   // posed every other frame.
   animate(dt) {
-    this.pathBudget = 1; this.frameN++;
+    this.pathBudget = this.rules?.sight ? 2 : 1; this.frameN++;
     const cam = this.camera, me = this.me?.mover.p;
     if (cam) { cam.updateMatrixWorld(); _pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); _fr.setFromProjectionMatrix(_pv); _cp.setFromMatrixPosition(cam.matrixWorld); }
     for (const a of this.actors) {
-      const mv = a.mover; if (a.gone) { a.rig.root.visible = a.inView = false; continue; }
+      const mv = a.mover; a.farBot = !!(this.rules?.sight && a.isBot && me && (Math.abs(mv.p[0] - me[0]) > 75 || Math.abs(mv.p[2] - me[2]) > 75)); if (a.aboard) { a.rig.root.visible = a.inView = false; continue; } if (a.gone) { a.rig.root.visible = a.inView = false; continue; }
       if (a.net && !this.owns(a)) {
         const n = a.net, q = a.snaps, t = performance.now() - a.off - 100; let i = q.length - 1; while (i > 0 && q[i].T > t) i--;
         const A = q[i], B = q[i + 1];
@@ -585,7 +586,7 @@ export class Match {
       a.inView = vis; a.animT += dt;
       a.rig.root.visible = vis;
       if (vis && (far < 144 || ((this.frameN + a.idx) & 1) === 0)) {
-        if (a.rig.u) { const s = a.state(), g = a.rig; CH.setLod(g, far < (this.shadows ? 420 : 80)); g.u.uFade.value = a.voidT > 0 ? (this.isEnemy(this.me || a, a) ? 0.12 : 0.45) : 1; if (s.air) { if (far < 900 && ((this.frameN + a.idx) & 3) === 0) { const h = this.world.ray([mv.p[0], mv.p[1] + 0.3, mv.p[2]], [0, -1, 0], 14); a.floorY = h ? mv.p[1] + 0.3 - h.t : undefined; } } else a.floorY = undefined; if (this.world.def.sun && far < 3600 && ((this.frameN + a.idx * 3) % 14 === 0 || g.lit === undefined)) g.lit = this.world.ray([mv.p[0], mv.p[1] + 1.1, mv.p[2]], this.world.def.sun, 40) ? 0.08 : 1; if (g.lit !== undefined) g.u.uLit.value += (g.lit - g.u.uLit.value) * Math.min(1, a.animT * 8); CH.animateChar(g, s, a.animT); } else if (a.rig.glb) R3.animateAgent(a.rig, a.state(), a.animT); else animateRig(a.rig, a.state(), a.animT);
+        if (a.rig.u) { const s = a.state(), g = a.rig; CH.setLod(g, far < (this.shadows ? 420 : 80)); g.u.uFade.value = a.voidT > 0 ? (this.isEnemy(this.me || a, a) ? 0.12 : 0.45) : 1; if (s.air) { if (far < 900 && ((this.frameN + a.idx) & 3) === 0) { const h = this.world.ray([mv.p[0], mv.p[1] + 0.3, mv.p[2]], [0, -1, 0], 14); a.floorY = h ? mv.p[1] + 0.3 - h.t : undefined; } } else a.floorY = undefined; if (this.world.def.sun && far < 3600 && ((this.frameN + a.idx * 3) % 14 === 0 || g.lit === undefined)) g.lit = this.world.ray([mv.p[0], mv.p[1] + 1.1, mv.p[2]], this.world.def.sun, 40) ? 0.08 : 1; if (g.lit !== undefined) g.u.uLit.value += (g.lit - g.u.uLit.value) * Math.min(1, a.animT * 8); CH.animateChar(g, s, a.animT); const gl = mv.fly === 2; if (gl && !a.glider && this.makeGlider) { a.glider = this.makeGlider(a); g.root.add(a.glider); } if (a.glider) a.glider.visible = gl; } else if (a.rig.glb) R3.animateAgent(a.rig, a.state(), a.animT); else animateRig(a.rig, a.state(), a.animT);
         a.animT = 0;
       } else if (vis) { a.rig.root.position.set(mv.p[0], mv.p[1], mv.p[2]); }
       // footsteps for nearby enemies

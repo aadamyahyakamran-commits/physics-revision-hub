@@ -16,14 +16,37 @@ Older notes (previous versions of each game) are in this file's git history.
 | topics/stellar | Starforge, clicker | src/games/starforge |
 | topics/logic | Gambit, chess | src/games/gambit |
 
-## In progress: the shooter rebuilt round Valorant and Fortnite (25 December)
+## Done: the shooter rebuilt round Valorant and Fortnite (25 December)
 
-**Stage 1, live**
-- Six new agents (own designs, new outfits), new movement (sprint with stamina, slide, mantle), recoil you can learn, accuracy when you stop, one ultimate per agent on Z.
-- Breach: 5v5 rounds with a buy phase, credits, two sites, set or shut down the Core. New sunny map, Terrace. Online with its own servers, or against bots in Practice.
-- Arena keeps team deathmatch, gun game and free for all, with fast respawns.
+Asked for: the shooter modelled on Valorant and Fortnite, no building, just the movement, base mechanics and vibe. Everything in it is original: no Epic or Riot characters, maps, names or art.
 
-**Next**: Royale, the last-one-standing island mode.
+**Three online queues, each with its own public servers**
+- **Royale** (Fortnite side): third person. Drop from an airship, glide in, loot guns in five rarities from chests and the floor, shields and medkits, a storm that closes in five steps, last one standing. 16 seats, bots in the empty ones.
+- **Breach** (Valorant side): first person 5v5. Buy phase with credits, two sites, set or shut down the Core, one life a round, sides swap after round 4, first to 5.
+- **Arena**: team deathmatch, gun game and free for all with fast respawns, on the old maps plus Terrace.
+
+**Shared**
+- Six new agents with original outfits. Two abilities each, plus an ultimate on Z that charges with time and kills.
+- Sprint with stamina, slide, mantle, wading. Recoil climbs then sways in a fixed pattern. Guns are accurate when you stop.
+- Two new outdoor maps: the Island (256 m, seven places, houses you can enter) and Terrace.
+- Bots buy, set and shut down the Core, loot, heal, and run from the storm.
+
+**How it's built**
+- Agents: `tools/rift/agents.py` + `agent_specs.py` (Blender as a Python module), then `pack.py`. Drawn and animated by `src/games/rift/chars.js`.
+- Maps: `tools/rift/terrace.py` and `island.py`, lit offline by `bake.c` (build it with the gcc line at the top of the file). Drawn by `openmap.js`, terrain in `terrain.js`.
+- Rules: `breach.js`, `royale.js`. HUD for both: `modehud.js`.
+
+**Checked**
+- Three real browsers in one Breach match and one Royale match: same clock, loot, chests, guns and kills on all of them, and both carried on after the host closed the tab.
+- Whole matches of every mode simulated with bots.
+- Low quality with JavaScript JIT off: Breach 116 fps, Royale 87 fps (on the PC, processor slowed 2.5x).
+
+**Known limitations**
+- Not tried on the real Chromebook. Its graphics chip is far weaker than the PC's; Low drops its resolution by itself if it struggles.
+- Royale has no ammo to collect, no teams and no vehicles. Guns reload from an endless reserve.
+- Breach has one map, and dropped guns can't be picked up.
+- First-person arms are still the older gauntlet model, recoloured per agent.
+- Sound was not listened to.
 
 ## Done: PvP shooter, plain chess, Apex GP (24 December, later)
 

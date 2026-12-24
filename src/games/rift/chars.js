@@ -125,7 +125,7 @@ export function animateChar(r, s, dt) {
   sample(clips[r.cur], r.t, LOOP[r.cur], q, Oa);
   if (r.f < 1) { r.f = Math.min(1, r.f + dt / r.fd); if (r.prev) { r.pt += dt; sample(clips[r.prev], r.pt, LOOP[r.prev], A, Ob); const w = 1 - ss(r.f); mixInto(q, A, w); for (let k = 0; k < 3; k++) Oa[k] += (Ob[k] - Oa[k]) * w; } }
   if (r.landT > 0) { const k = Math.sin(r.landT / 0.22 * Math.PI) * 0.12; Oa[1] -= k; }
-  const free = s.dead || s.emote || r.cur === 'mantle', hy = r.hipYaw;
+  r.mesh.rotation.x = s.dive ? -1.15 : 0; r.mesh.position.set(0, s.dive ? 0.9 : 0, s.dive ? 0.8 : 0); const free = s.dead || s.emote || r.cur === 'mantle', hy = r.hipYaw;
   if (hy) { for (let i = 14; i < NB; i++) turn(q, i, hy, 0); turn(q, 0, hy, 0); turn(q, 1, hy * 0.6, 0); turn(q, 2, hy * 0.25, 0); const c = Math.cos(hy), n = Math.sin(hy), x = Oa[0]; Oa[0] = c * x + n * Oa[2]; Oa[2] = c * Oa[2] - n * x; }
   // ---- upper body: steadier than the clip, facing where you aim
   let armsFree = free, actW = 0;
@@ -137,7 +137,7 @@ export function animateChar(r, s, dt) {
     for (let i = 6; i < 14; i++) turn(q, i, 0, P * 0.62 - bend + kk);
     if (r.act) { r.actT += dt; const c = clips[r.act], L = r.actD || c.t, a = r.actT / L; if (a >= 1) r.act = null; else { actW = ss(a / 0.12) * ss((1 - a) / 0.15); sample(c, a * c.t, false, A2, Ob); mixInto(q, A2, actW, 6, 14); mixInto(q, A2, actW * 0.5, 2, 5); } }
   } else if (s.dead) r.kick = 0;
-  if (s.glide) { turn(q, 7, 0, 0, 1.15); turn(q, 11, 0, 0, -1.15); }
+  if (s.glide) { const u = s.dive ? 0.15 : 1.15; for (const i of [7, 8, 9]) { q[i * 4] = q[i * 4 + 1] = q[i * 4 + 2] = 0; q[i * 4 + 3] = 1; turn(q, i, 0, 0, u); } for (const i of [11, 12, 13]) { q[i * 4] = q[i * 4 + 1] = q[i * 4 + 2] = 0; q[i * 4 + 3] = 1; turn(q, i, 0, 0, -u); } }
   // ---- joints
   for (let i = 0; i < 88; i += 4) { const l = 1 / Math.hypot(q[i], q[i + 1], q[i + 2], q[i + 3]); q[i] *= l; q[i + 1] *= l; q[i + 2] *= l; q[i + 3] *= l; }
   const p = r.p; p[0] = J[0][0] + Oa[0] * r.ph; p[1] = J[0][1] + Oa[1] * r.ph; p[2] = J[0][2] + Oa[2] * r.ph;

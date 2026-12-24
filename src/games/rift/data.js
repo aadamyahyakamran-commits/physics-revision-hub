@@ -87,6 +87,7 @@ export function rollSkin(crate) {
 export const DUPE_REFUND = { common: 40, rare: 90, epic: 200, legendary: 450, mythic: 900 };
 
 export const MAPS = [
+  { id: 'island', name: 'The Island', blurb: 'A town, docks, a farm, a fort and a storm closing in.', open: true, only: 'royale' },
   { id: 'terrace', name: 'Terrace', blurb: 'A sunny harbour town: two sites, a long mid and rooftops full of flags.', open: true },
   { id: 'facility', name: 'Facility', blurb: 'Research complex: labs, offices, server room and a two-level atrium.' },
   { id: 'reactor', name: 'Reactor', blurb: 'Power plant: turbine halls, pump rooms and a glowing core with galleries.' },

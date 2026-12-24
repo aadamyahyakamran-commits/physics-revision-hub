@@ -19,7 +19,7 @@ export class Mover {
   eye() { return [this.p[0], this.p[1] + this.eyeH, this.p[2]]; }
   hspeed() { const v = this.v; return Math.sqrt(v[0] * v[0] + v[2] * v[2]); }
   blocked(p, h) { return this.world.overlap6(p[0] - MV.R, p[1], p[2] - MV.R, p[0] + MV.R, p[1] + h, p[2] + MV.R); }
-  floor(p) { return this.world.hf ? this.world.hf.at(p[0], p[2]) : -1e9; }
+  floor(p) { return this.world.hf ? this.world.ground(p[0], p[2]) : -1e9; }
 
   step(dt, inp) {
     const v = this.v, P = this.pace; this.yaw = inp.yaw; this.pitch = inp.pitch;
@@ -50,7 +50,7 @@ export class Mover {
       const hs = this.hspeed() || 1, ns = Math.max(0, hs - MV.slideDrag * dt) / hs; v[0] *= ns; v[2] *= ns; v[0] += wx * amt * 5 * dt; v[2] += wz * amt * 5 * dt;
       const n = this.world.hf?.normal(this.p[0], this.p[2]); if (n && n[1] < 0.985) { v[0] += n[0] * 26 * dt; v[2] += n[2] * 26 * dt; if (n[0] * v[0] + n[2] * v[2] > 0) this.slide = Math.max(this.slide, 0.25); }      // downhill keeps going
     } else if (this.grounded) {
-      const sp = (this.crouch ? P.crouch : this.sprint ? P.sprint : this.walking ? P.walk : P.run) * this.speedMul * amt, back = inp.fwd < -0.2 ? 0.88 : 1; let tx = wx * sp * back, tz = wz * sp * back;
+      const sp = (this.crouch ? P.crouch : this.sprint ? P.sprint : this.walking ? P.walk : P.run) * this.speedMul * amt * (this.world.waterY !== undefined && this.p[1] < this.world.waterY - 0.45 ? 0.65 : 1), back = inp.fwd < -0.2 ? 0.88 : 1; let tx = wx * sp * back, tz = wz * sp * back;
       toward(v, tx, tz, (wl > 0 ? MV.accel : MV.stop) * dt);
     } else if (wl > 0) {      // in the air you steer, but never gain speed
       const hs = this.hspeed(), cap = Math.max(hs, P.run * this.speedMul); v[0] += wx * MV.air * dt; v[2] += wz * MV.air * dt; const ns = this.hspeed(); if (ns > cap) { v[0] *= cap / ns; v[2] *= cap / ns; }
@@ -62,9 +62,9 @@ export class Mover {
   setEye(dt) { const e = this.crouch || this.slide > 0 ? 1.0 : 1.62; this.eyeH += (e - this.eyeH) * Math.min(1, dt * 14); }
 
   move(dt, inp, wx, wz, wl) {
-    const p = this.p, v = this.v, w = this.world, h = this.height(), was = this.grounded, hf = w.hf, y0 = hf ? hf.at(p[0], p[2]) : 0; let hitBox = null;
+    const p = this.p, v = this.v, w = this.world, h = this.height(), was = this.grounded, hf = w.hf, y0 = hf ? w.ground(p[0], p[2]) : 0; let hitBox = null;
     for (const a of [0, 2]) {
-      const old = p[a]; p[a] += v[a] * dt; if (hf) { const g = hf.at(p[0], p[2]), run = Math.abs(p[a] - old); if (g > p[1] + 0.02 && g - Math.max(y0, p[1] - 0.05) > run * 1.35 + 0.01) { p[a] = old; v[a] = 0; continue; } }
+      const old = p[a]; p[a] += v[a] * dt; if (hf) { const g = w.ground(p[0], p[2]), run = Math.abs(p[a] - old); if (g > p[1] + 0.02 && g - Math.max(y0, p[1] - 0.05) > run * 1.35 + 0.01) { p[a] = old; v[a] = 0; continue; } }
       const hit = this.blocked(p, h); if (!hit) continue;
       if (was || this.airT < 0.12) { const up = hit.max[1] - p[1]; if (up > 0 && up <= MV.stepH) { const q = [p[0], hit.max[1] + 0.01, p[2]]; if (!this.blocked(q, h)) { p[1] = q[1]; continue; } } }
       p[a] = old; hitBox = { hit, a, s: Math.sign(v[a]) }; v[a] = 0;
@@ -77,7 +77,7 @@ export class Mover {
     p[1] += v[1] * dt; this.grounded = false; const hitY = this.blocked(p, h);
     if (hitY) { if (v[1] <= 0) { p[1] = hitY.max[1] + 0.001; this.grounded = true; } else p[1] = hitY.min[1] - h - 0.001; v[1] = 0; }
     else if (was && v[1] <= 0) { const hb = this.blocked([p[0], p[1] - 0.3, p[2]], h); if (hb && hb.max[1] <= p[1] + 0.01) { p[1] = hb.max[1] + 0.001; this.grounded = true; v[1] = 0; } }
-    if (hf) { const g = hf.at(p[0], p[2]); if (p[1] <= g || (was && v[1] <= 0 && !this.grounded && p[1] - g < 0.45)) { p[1] = g; this.grounded = true; if (v[1] < 0) v[1] = 0; } }
+    if (hf) { const g = w.ground(p[0], p[2]); if (p[1] <= g || (was && v[1] <= 0 && !this.grounded && p[1] - g < 0.45)) { p[1] = g; this.grounded = true; if (v[1] < 0) v[1] = 0; } }
     if (this.grounded) { if (!was && this.airT > 0.3) this.events.push('land'); this.airT = 0; } else { if (was && v[1] <= 0) this.coyote = 0.1; this.airT += dt; }
     if (this.grounded) for (const pad of w.def.pads) if (Math.abs(p[1] - pad.p[1]) < 0.6 && Math.hypot(p[0] - pad.p[0], p[2] - pad.p[2]) < 1.5) { v[0] = pad.v[0]; v[1] = pad.v[1]; v[2] = pad.v[2]; p[1] += 0.05; this.grounded = false; this.slide = 0; this.events.push('pad'); }
   }

@@ -118,6 +118,8 @@ export class Breach {
     }
     const i = m.actors.filter(x => x.team === a.team).indexOf(a), k = i % 5; return k === 4 ? spot('mid', -5, -19, 5, -8) : site(k < 2 ? 'a' : 'b');
   }
+  clk() { return [this.phase, +this.t.toFixed(1)]; }
+  setClk(c) { if (c[0] === 'live' && this.phase === 'buy') this.go('live', c[1]); if (c[0] === this.phase && Math.abs(this.t - c[1]) > 0.4) this.t = c[1]; }
   specTarget() { const l = this.m.actors.filter(a => !a.dead && !a.gone && a.team === this.m.me.team && !a.local); return l.length ? l[((this.spec % l.length) + l.length) % l.length] : null; }
 }
 function coreMesh() {

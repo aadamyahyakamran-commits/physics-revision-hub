@@ -69,7 +69,7 @@ export function createOnline({ G, entry, start, ui }) {
   // ---------------- hosting
   const seat = (r, team) => ({ ...r, team, k: r.k || 0, d: r.d || 0, hs: r.hs || 0, dmg: r.dmg || 0, gg: r.gg || 0 });
   function round(c, people = null) {
-    O.cfg = { mode: c.mode, map: c.map, diff: 'normal', online: true }; O.mid = Math.random().toString(36).slice(2, 8); O.votes = null; O.hostId = PID; O.host = true;
+    O.cfg = { mode: c.mode, map: c.map, diff: 'normal', online: true, seed: (Math.random() * 1e9) | 0 }; O.mid = Math.random().toString(36).slice(2, 8); O.votes = null; O.hostId = PID; O.host = true;
     const list = (people || [entry(PID, null)]).map(r => ({ ...r })), tdm = teamMode(), SEATS = Qu().seats;
     if (tdm) list.sort(() => Math.random() - 0.5); list.forEach((r, i) => { r.team = tdm ? 'ab'[i % 2] : r.id; r.k = r.d = r.hs = r.dmg = r.gg = 0; });
     const n = { a: list.filter(r => r.team === 'a').length, b: list.filter(r => r.team === 'b').length }, need = Math.max(0, SEATS - list.length + (tdm && list.length % 2 && list.length >= SEATS ? 1 : 0));
@@ -157,6 +157,8 @@ export function createOnline({ G, entry, start, ui }) {
     if (!O.host) { if (now - O.heard > 8000) { skip.set(O.code, now + 60000); ui.system('The host stopped answering. Finding another match…'); join(); } return; }
     for (const a of humans()) if (!a.local && now - (a.seen || (a.seen = now)) > 9000) drop(a.id);
   }
-  Object.assign(O, { join, leave, vote, ended, left, tick, humans, sync });
+  // done watching: leave this server alone for a while and look for the next one
+  const elsewhere = () => { skip.set(O.code, performance.now() + 100000); const q = O.q; leave(); return join(q); };
+  Object.assign(O, { elsewhere, join, leave, vote, ended, left, tick, humans, sync });
   return O;
 }

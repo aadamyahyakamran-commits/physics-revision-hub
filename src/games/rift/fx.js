@@ -65,6 +65,7 @@ export const snd = {
   ability() { play('ability', { vol: 0.4, wet: 0.3 }); },
   boom(vol = 1, pan = 0) { play('boom', { vol: 0.8 * vol, rate: rv(0.06), pan, wet: 0.35 }); },
   zap() { play('zap', { vol: 0.8, wet: 0.4 }); },
+  chest(v) { blip(520, 0.12, { vol: 0.12 * v, slide: 1.5, wet: 0.3 }); setTimeout(() => blip(780, 0.16, { vol: 0.12 * v, slide: 1.4, wet: 0.35 }), 90); setTimeout(() => blip(1170, 0.3, { vol: 0.11 * v, slide: 1.2, wet: 0.45 }), 190); },
   beep(v, fast) { blip(fast ? 1240 : 980, 0.07, { vol: 0.16 * v, slide: 1, wet: 0.25 }); },
   pad() { blip(300, 0.3, { slide: 3, vol: 0.1, wet: 0.2 }); },
   empty() { blip(900, 0.03, { type: 'square', vol: 0.04 }); },
